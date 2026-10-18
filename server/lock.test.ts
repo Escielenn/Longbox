@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import middleware from '../middleware';
-import { PASSWORD_FIELD, SESSION_COOKIE, createSession, gate, passwordMatches, readCookie, returnPath, verifySession } from './lock';
+import { PASSWORD_FIELD, SESSION_COOKIE, createSession, gate, isPublicPath, passwordMatches, readCookie, returnPath, verifySession } from './lock';
 
 const SITE = 'https://longbox.example';
 const PASSWORD = 'correct horse battery staple';
@@ -44,13 +44,24 @@ describe('password lock', () => {
     expect(html).toContain('<form method="post">');
     expect(html).not.toContain('<script');
 
-    const script = (await gate(new Request(`${SITE}/assets/index-abc.js`, { headers: { 'sec-fetch-dest': 'script' } }), { password: PASSWORD, now: NOW }))!;
-    expect(script.status).toBe(401);
-    expect(await script.text()).toBe('Locked');
+    const other = (await gate(new Request(`${SITE}/data/thing.json`, { headers: { 'sec-fetch-dest': 'empty' } }), { password: PASSWORD, now: NOW }))!;
+    expect(other.status).toBe(401);
+    expect(await other.text()).toBe('Locked');
+    const index = (await gate(page('/index.html'), { password: PASSWORD, now: NOW }))!;
+    expect(index.status).toBe(401);
 
     const api = (await gate(new Request(`${SITE}/api/comicvine?kind=search&q=saga`), { password: PASSWORD, now: NOW }))!;
     expect(api.status).toBe(401);
     expect(await api.json()).toEqual({ error: 'locked' });
+  });
+
+  it('lets the service worker and the app code through so an old offline copy can update', async () => {
+    for (const path of ['/sw.js', '/workbox-377689fb.js', '/registerSW.js', '/assets/index-abc.js', '/assets/unrar-De7VYsPt.wasm', '/fonts/zilla-slab-600.woff2', '/manifest.webmanifest', '/icon-192.png', '/favicon.svg']) {
+      expect(await gate(new Request(SITE + path, { headers: { 'sec-fetch-dest': 'script' } }), { password: PASSWORD, now: NOW }), path).toBeNull();
+    }
+    for (const path of ['/', '/index.html', '/assets', '/sw.js.map.html', '/api/comicvine']) {
+      expect(isPublicPath(path), path).toBe(false);
+    }
   });
 
   it('rejects a wrong password without setting a cookie', async () => {

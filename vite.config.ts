@@ -9,7 +9,8 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      // Registered from src/main.tsx, so a new version reloads open tabs.
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
         name: 'Longbox',
@@ -26,7 +27,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,wasm,woff2,svg,png}'],
+        // No HTML here: pages sit behind the password lock, and a pre-cached page
+        // would stop a locked-out device from installing updates. Pages are
+        // cached as you visit them instead (network first, see below).
+        globPatterns: ['**/*.{js,css,wasm,woff2,svg,png}'],
         globIgnores: ['fonts/**'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // Pages always try the network first, so the password lock (middleware)
@@ -42,7 +46,6 @@ export default defineConfig({
               networkTimeoutSeconds: 6,
               cacheableResponse: { statuses: [200] },
               expiration: { maxEntries: 8 },
-              precacheFallback: { fallbackURL: '/index.html' },
             },
           },
         ],

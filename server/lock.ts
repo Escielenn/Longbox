@@ -102,6 +102,20 @@ function lockScreen(status: number, failed: boolean): Response {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/**
+ * Files anyone may fetch without the password: the app's code and styles,
+ * the service worker that keeps it up to date, fonts, icons and the install
+ * manifest. None of them hold anything personal, and the service worker has
+ * to be able to update itself (and pre-cache the code) before you've typed
+ * the password, or an old offline copy would keep running forever. Pages and
+ * the ComicVine proxy stay locked.
+ */
+const PUBLIC = /^\/(?:assets\/|fonts\/|sw\.js$|workbox-[\w-]+\.js$|registerSW\.js$|favicon\.svg$|icon-[\w-]+\.png$|apple-touch-icon\.png$|manifest\.webmanifest$|robots\.txt$)/;
+
+export function isPublicPath(pathname: string): boolean {
+  return PUBLIC.test(pathname);
+}
+
 export interface GateOptions {
   password: string | undefined;
   now?: number;
@@ -119,7 +133,7 @@ export async function gate(request: Request, { password, now = Date.now(), failu
     const expires = password ? await session() : null;
     return json({ enabled: !!password, unlocked: !password || expires !== null, expires: expires ? expires * 1000 : null }, 200);
   }
-  if (!password) return null;
+  if (!password || isPublicPath(url.pathname)) return null;
 
   if (url.pathname === `${LOCK_PATH}/lock`) {
     return new Response(null, { status: 303, headers: { ...NO_STORE, Location: '/', 'Set-Cookie': cookie('', 0, secure) } });
