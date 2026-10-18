@@ -3,17 +3,25 @@
  *
  * ComicVine doesn't allow browser (CORS) requests, so Longbox asks through
  * here. The caller sends their own API key in the `x-comicvine-key` header;
- * nothing is stored server-side. Only four read-only lookups are allowed:
- * search, volume, issue, and the issues (with cover images) of one volume.
+ * nothing is stored server-side. Only these read-only lookups are allowed:
+ * series search, one series (volume), one issue, a series' issues (with cover
+ * images), issues by id, storyline (story arc) search, and one storyline.
  */
 
 const BASE = 'https://comicvine.gamespot.com/api';
 const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/longbox)';
 
-const VOLUME_FIELDS = 'id,name,start_year,publisher,count_of_issues,issues,people,image,site_detail_url,deck';
+// ComicVine's documentation calls a volume's credits character_credits and person_credits;
+// its answers have used characters and people. Both are asked for.
+const VOLUME_FIELDS =
+  'id,name,start_year,publisher,count_of_issues,issues,people,person_credits,characters,character_credits,image,site_detail_url,deck,description';
 const SEARCH_FIELDS = 'id,name,start_year,publisher,count_of_issues,image,site_detail_url,deck';
-const ISSUE_FIELDS = 'id,issue_number,name,cover_date,person_credits,story_arc_credits,volume';
+// person_credits is left out: asking for it with story_arc_credits has emptied the arcs before.
+const ISSUE_FIELDS = 'id,issue_number,name,cover_date,deck,description,character_credits,team_credits,story_arc_credits,volume,site_detail_url';
 const COVER_FIELDS = 'id,issue_number,image';
+const ISSUE_LIST_FIELDS = 'id,issue_number,name,cover_date,store_date,volume,image';
+const ARC_SEARCH_FIELDS = 'id,name,deck,publisher,image,site_detail_url,count_of_issue_appearances,first_appeared_in_issue';
+const ARC_FIELDS = 'id,name,deck,description,publisher,image,site_detail_url,count_of_issue_appearances,first_appeared_in_issue,issues';
 
 function json(body: unknown, status = 200, cache = 'no-store'): Response {
   return new Response(JSON.stringify(body), {
@@ -29,29 +37,38 @@ export async function GET(request: Request): Promise<Response> {
   if (!/^[0-9a-f]{40}$/i.test(key)) return json({ error: 'Add a valid ComicVine API key in Longbox settings.' }, 400);
 
   let target: URL;
-  if (kind === 'search') {
+  if (kind === 'search' || kind === 'arcs') {
     const query = (url.searchParams.get('query') ?? '').trim().slice(0, 120);
     if (!query) return json({ error: 'Missing search text.' }, 400);
     target = new URL(`${BASE}/search/`);
     target.searchParams.set('query', query);
-    target.searchParams.set('resources', 'volume');
+    target.searchParams.set('resources', kind === 'arcs' ? 'story_arc' : 'volume');
     target.searchParams.set('limit', '20');
-    target.searchParams.set('field_list', SEARCH_FIELDS);
-  } else if (kind === 'volume' || kind === 'issue') {
+    target.searchParams.set('field_list', kind === 'arcs' ? ARC_SEARCH_FIELDS : SEARCH_FIELDS);
+  } else if (kind === 'volume' || kind === 'issue' || kind === 'arc') {
     const id = url.searchParams.get('id') ?? '';
     if (!/^\d{1,9}$/.test(id)) return json({ error: 'Missing or invalid id.' }, 400);
-    target = new URL(kind === 'volume' ? `${BASE}/volume/4050-${id}/` : `${BASE}/issue/4000-${id}/`);
-    target.searchParams.set('field_list', kind === 'volume' ? VOLUME_FIELDS : ISSUE_FIELDS);
+    const path = kind === 'volume' ? `volume/4050-${id}` : kind === 'issue' ? `issue/4000-${id}` : `story_arc/4045-${id}`;
+    target = new URL(`${BASE}/${path}/`);
+    target.searchParams.set('field_list', kind === 'volume' ? VOLUME_FIELDS : kind === 'issue' ? ISSUE_FIELDS : ARC_FIELDS);
   } else if (kind === 'issues') {
-    // A run's issues with their cover images, 100 at a time.
-    const volume = url.searchParams.get('volume') ?? '';
-    const offset = url.searchParams.get('offset') ?? '0';
-    if (!/^\d{1,9}$/.test(volume) || !/^\d{1,5}$/.test(offset)) return json({ error: 'Missing or invalid volume.' }, 400);
+    const ids = url.searchParams.get('ids');
     target = new URL(`${BASE}/issues/`);
-    target.searchParams.set('filter', `volume:${volume}`);
-    target.searchParams.set('field_list', COVER_FIELDS);
     target.searchParams.set('limit', '100');
-    target.searchParams.set('offset', offset);
+    if (ids != null) {
+      // Up to 100 issues by id (a storyline's issues), with their series, number and date.
+      if (!/^\d{1,9}(\|\d{1,9}){0,99}$/.test(ids)) return json({ error: 'Missing or invalid issue ids.' }, 400);
+      target.searchParams.set('filter', `id:${ids}`);
+      target.searchParams.set('field_list', ISSUE_LIST_FIELDS);
+    } else {
+      // A run's issues with their cover images, 100 at a time.
+      const volume = url.searchParams.get('volume') ?? '';
+      const offset = url.searchParams.get('offset') ?? '0';
+      if (!/^\d{1,9}$/.test(volume) || !/^\d{1,5}$/.test(offset)) return json({ error: 'Missing or invalid volume.' }, 400);
+      target.searchParams.set('filter', `volume:${volume}`);
+      target.searchParams.set('field_list', COVER_FIELDS);
+      target.searchParams.set('offset', offset);
+    }
   } else {
     return json({ error: 'Unknown lookup.' }, 400);
   }

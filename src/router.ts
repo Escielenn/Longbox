@@ -4,8 +4,12 @@ export type Route =
   | { name: 'home' }
   | { name: 'series' }
   | { name: 'seriesDetail'; key: string }
+  | { name: 'storylines' }
+  | { name: 'storylineDetail'; key: string }
   | { name: 'creators' }
   | { name: 'creatorDetail'; key: string }
+  | { name: 'characters' }
+  | { name: 'characterDetail'; key: string }
   | { name: 'gaps' }
   | { name: 'bookmarks' }
   | { name: 'search'; q: string }
@@ -40,6 +44,12 @@ export function parseHash(hash: string): Loc {
     case 'creators':
       route = parts[1] ? { name: 'creatorDetail', key: parts[1] } : { name: 'creators' };
       break;
+    case 'storylines':
+      route = parts[1] ? { name: 'storylineDetail', key: parts[1] } : { name: 'storylines' };
+      break;
+    case 'characters':
+      route = parts[1] ? { name: 'characterDetail', key: parts[1] } : { name: 'characters' };
+      break;
     case 'gaps':
       route = { name: 'gaps' };
       break;
@@ -71,6 +81,14 @@ export function routeHref(route: Route): string {
       return '#/creators';
     case 'creatorDetail':
       return `#/creators/${encodeURIComponent(route.key)}`;
+    case 'storylines':
+      return '#/storylines';
+    case 'storylineDetail':
+      return `#/storylines/${encodeURIComponent(route.key)}`;
+    case 'characters':
+      return '#/characters';
+    case 'characterDetail':
+      return `#/characters/${encodeURIComponent(route.key)}`;
     case 'gaps':
       return '#/gaps';
     case 'bookmarks':

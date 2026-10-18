@@ -6,6 +6,8 @@ import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
+import { clearLookupProgress, lookUpIssues, stopLookups } from '../lib/cvDetails';
+import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { bulkProgress, countCovers, findMissingCovers, forgetCovers, stopFindingCovers, subscribeBulk, type BulkProgress } from '../lib/covers';
 import { configuredAppKey } from '../lib/dropbox/auth';
 import { ago, bytes, plural } from '../lib/format';
@@ -262,7 +264,10 @@ export function SettingsView() {
         />
       </Section>
 
-      <Section title="ComicVine" description="Optional. Match a series to ComicVine for its full issue list, credits, and covers of the issues you don’t have. Uses your own free API key.">
+      <Section
+        title="ComicVine"
+        description="Optional. Match a series to ComicVine for its full issue list, description, credits, cast, and covers of the issues you don’t have; look up its issues for what each one is about, who’s in it and its storylines. Uses your own free API key."
+      >
         <form
           className="inline-form"
           onSubmit={async (e) => {
@@ -301,6 +306,10 @@ export function SettingsView() {
             </>
           )}
         </p>
+      </Section>
+
+      <Section title="Issue details" description="What each issue is about, who’s in it and the storylines it’s part of, from ComicVine, for series you’ve matched.">
+        <IssueDetails />
       </Section>
 
       <Section title="Reading" description="Defaults for this device. The reader’s own controls change them too.">
@@ -445,6 +454,60 @@ export function SettingsView() {
           }
         />
       </Modal>
+    </div>
+  );
+}
+
+/** Look up every matched issue on ComicVine, within its hourly limit. */
+function IssueDetails() {
+  const comics = useStore((s) => s.library.comics);
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const progress = useLookupProgress();
+  const matched = comics.filter((c) => c.cvIssueId);
+  const todo = matched.filter((c) => !c.cvDetail);
+  if (!cvKey) return <p className="muted">Add a ComicVine key above first.</p>;
+  if (!matched.length) return <p className="muted">Match a series on ComicVine (from its page’s menu) and its issues can be looked up here.</p>;
+  return (
+    <div className="settings-stack">
+      <p>
+        {(matched.length - todo.length).toLocaleString()} of {plural(matched.length, 'issue')} in matched series have their details.
+      </p>
+      {progress?.running ? (
+        <div className="cover-run" role="status">
+          <span>
+            Looking up {progress.done.toLocaleString()} of {progress.total.toLocaleString()}
+            {progress.failed ? `, ${progress.failed} failed` : ''}
+            {progress.pausedUntil ? `. ${pausedText(progress)}.` : ''}
+          </span>
+          <button type="button" className="button button-small" onClick={stopLookups}>
+            Stop
+          </button>
+        </div>
+      ) : (
+        <div className="button-row">
+          {todo.length ? (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                clearLookupProgress();
+                lookUpIssues(todo.map((c) => c.cvIssueId!));
+              }}
+            >
+              Look up {plural(todo.length, 'issue')}
+            </button>
+          ) : null}
+          {progress && !progress.running ? (
+            <span className="muted">
+              {progress.error ? progress.error : `Looked up ${progress.done.toLocaleString()}${progress.failed ? `, ${progress.failed} failed` : ''}.`}
+            </span>
+          ) : null}
+        </div>
+      )}
+      <p className="muted">
+        ComicVine allows about 200 issue lookups an hour, so a big library fills in over a few hours while Longbox is open. The issue cards you open
+        are looked up first.
+      </p>
     </div>
   );
 }

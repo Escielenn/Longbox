@@ -28,6 +28,123 @@ function lib(files: FileEntry[], extra: Partial<LibraryInput> = {}) {
   });
 }
 
+describe('storylines and characters', () => {
+  const xmen = [141, 142].map((n) => file(`/Comics/Marvel/Uncanny X-Men (1963)/Uncanny X-Men ${n} (1981).cbr`));
+  const saga = [file('/Comics/Image/Saga (2012)/Saga 001 (2012).cbz'), file('/Comics/Image/Saga (2012)/Saga 002 (2012).cbz')];
+  const arc = {
+    id: 55691,
+    name: 'Days of Future Past',
+    publisher: 'Marvel',
+    deck: 'A dark future.',
+    description: 'Kitty Pryde travels back.',
+    image: null,
+    url: null,
+    issues: [
+      { id: 1, volumeId: 2133, volumeName: 'Uncanny X-Men', number: '141', coverDate: '1981-01-01' },
+      { id: 2, volumeId: 2133, volumeName: 'Uncanny X-Men', number: '142', coverDate: '1981-02-01' },
+      { id: 3, volumeId: 9999, volumeName: 'Excalibur', number: '52', coverDate: '1992-07-01', image: 'scale_medium/x/e52.jpg' },
+    ],
+    fetchedAt: 1,
+    updatedAt: 1,
+  };
+
+  it('maps a ComicVine storyline onto your series by name and year, with the issues you lack', () => {
+    const l = lib([...xmen, ...saga], { arcs: { '55691': arc } });
+    const st = l.storylinesByKey.get('cv-55691')!;
+    expect(st.complete).toBe(true);
+    expect(st.entries.map((e) => (e.kind === 'comic' ? e.comic.label : `missing ${e.seriesName} ${e.number}`))).toEqual([
+      'Uncanny X-Men #141',
+      'Uncanny X-Men #142',
+      'missing Excalibur 52',
+    ]);
+    expect(st.owned).toBe(2);
+    expect(st.total).toBe(3);
+    expect(st.seriesCount).toBe(2);
+    expect(st.seriesKeys).toHaveLength(1);
+    expect(st.years).toEqual([1981, 1992]);
+    const gap = st.entries[2];
+    expect(gap.kind === 'missing' && gap.image).toBe('https://comicvine.gamespot.com/a/uploads/scale_medium/x/e52.jpg');
+    expect(l.byId.get(xmen[0].id)!.storylines).toEqual([{ key: 'cv-55691', name: 'Days of Future Past' }]);
+  });
+
+  it("doesn't put a storyline's issue in a same-named series from another era", () => {
+    const later = [file('/Comics/Marvel/Uncanny X-Men (2013)/Uncanny X-Men 141 (2016).cbz')];
+    const l = lib([...xmen, ...later], { arcs: { '55691': arc } });
+    const ids = l.storylinesByKey.get('cv-55691')!.entries.flatMap((e) => (e.kind === 'comic' ? [e.comic.id] : []));
+    expect(ids).toEqual([xmen[0].id, xmen[1].id]);
+  });
+
+  it('hides a storyline you took off', () => {
+    const l = lib(xmen, { arcs: { '55691': { ...arc, hidden: true } } });
+    expect(l.storylines).toHaveLength(0);
+  });
+
+  it('groups StoryArc tags across series, in part order', () => {
+    const meta = {
+      [saga[0].hash]: { v: 1, scannedAt: 1, info: { series: 'Saga', number: '1', storyArc: ['Big Crossover'], storyArcNumber: ['2'], characters: ['Hazel', 'Alana'], creators: {} } },
+      [xmen[0].hash]: { v: 1, scannedAt: 1, info: { series: 'Uncanny X-Men', number: '141', storyArc: ['Big Crossover'], storyArcNumber: ['1'], teams: ['X-Men'], characters: ['Kitty Pryde'], creators: {} } },
+    } satisfies Record<string, ComicMeta>;
+    const l = lib([...xmen, ...saga], { meta });
+    const st = l.storylinesByKey.get('tag-big crossover')!;
+    expect(st.sources).toEqual(['tags']);
+    expect(st.entries.map((e) => (e.kind === 'comic' ? e.comic.label : ''))).toEqual(['Uncanny X-Men #141', 'Saga #1']);
+    expect(st.seriesKeys).toHaveLength(2);
+    expect(l.charactersByKey.get('hazel')?.comicIds).toEqual([saga[0].id]);
+    expect(l.charactersByKey.get('x men')?.team).toBe(true);
+  });
+
+  it('uses ComicVine issue details for summaries, casts and storylines', () => {
+    const key = lib(xmen).series[0].key;
+    const l = lib(xmen, {
+      seriesOverrides: { [key]: { cvId: 2133, updatedAt: 1 } },
+      cv: {
+        '2133': {
+          id: 2133,
+          name: 'Uncanny X-Men',
+          startYear: 1963,
+          publisher: 'Marvel',
+          countOfIssues: 544,
+          issues: ['141', '142'],
+          people: [],
+          url: null,
+          image: null,
+          fetchedAt: 1,
+          characters: [{ id: 7, name: 'Wolverine', count: 300 }],
+          issueIds: { '141': 1, '142': 2 },
+          detailV: 1,
+        },
+      },
+      cvIssues: {
+        '1': {
+          id: 1,
+          volumeId: 2133,
+          number: '141',
+          name: 'Days of Future Past',
+          deck: null,
+          description: 'Kitty Pryde wakes in 2013.',
+          coverDate: '1981-01-01',
+          characters: [{ id: 8, name: 'Kitty Pryde' }],
+          teams: [{ id: 9, name: 'X-Men' }],
+          arcs: [{ id: 55691, name: 'Days of Future Past' }],
+          url: null,
+          fetchedAt: 1,
+        },
+      },
+    });
+    const c141 = l.byId.get(xmen[0].id)!;
+    expect(c141.cvIssueId).toBe(1);
+    expect(c141.summary).toEqual({ text: 'Kitty Pryde wakes in 2013.', source: 'comicvine' });
+    expect(c141.characters).toEqual(['Kitty Pryde']);
+    expect(c141.storylines).toEqual([{ key: 'cv-55691', name: 'Days of Future Past' }]);
+    const st = l.storylinesByKey.get('cv-55691')!;
+    expect(st.complete).toBe(false);
+    expect(st.owned).toBe(1);
+    const wolverine = l.charactersByKey.get('wolverine')!;
+    expect(wolverine.comicIds).toEqual([]);
+    expect(wolverine.series).toEqual([{ key, count: 300 }]);
+  });
+});
+
 describe('ComicVine covers', () => {
   it('gives missing issues and owned comics their ComicVine cover', () => {
     const files = [file('/Comics/Image/Saga (2012)/Saga 001 (2012).cbz'), file('/Comics/Image/Saga (2012)/Saga 002 (2012).cbz')];

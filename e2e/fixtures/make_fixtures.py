@@ -55,8 +55,18 @@ def write_pages(tmp, title, n, names=None, spread_at=None):
     return files
 
 
-def comic_info(series, number, volume=None, year=None, writer=None, penciller=None, publisher=None, count=None, manga=None, title=None):
+def comic_info(series, number, volume=None, year=None, writer=None, penciller=None, publisher=None, count=None, manga=None, title=None, characters=None, teams=None, story_arc=None, story_arc_number=None, summary=None):
     parts = ['<?xml version="1.0" encoding="utf-8"?>', "<ComicInfo>"]
+    if summary:
+        parts.append(f"  <Summary>{summary}</Summary>")
+    if characters:
+        parts.append(f"  <Characters>{characters}</Characters>")
+    if teams:
+        parts.append(f"  <Teams>{teams}</Teams>")
+    if story_arc:
+        parts.append(f"  <StoryArc>{story_arc}</StoryArc>")
+    if story_arc_number:
+        parts.append(f"  <StoryArcNumber>{story_arc_number}</StoryArcNumber>")
     if title:
         parts.append(f"  <Title>{title}</Title>")
     parts.append(f"  <Series>{series}</Series>")
@@ -230,9 +240,19 @@ def main():
     # 144 is solid with ComicInfo ahead of the first page (the start of the file is enough).
     make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 142 (1981).cbr"), "X-Men 142", 6, extras_first=notes(17))
     make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 144 (1981).cbr"), "X-Men 144", 6, info=xm, info_first=True, solid=True)
-    make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 01 (of 04) (1994).cbr"), "Hellboy 1", 5)
+    # Tagged with a story arc, characters and a summary, the way ComicTagger writes them.
+    hellboy = lambda n: comic_info(
+        "Hellboy - Seed of Destruction",
+        n,
+        characters="Hellboy, Abe Sapien, Liz Sherman",
+        teams="B.P.R.D.",
+        story_arc="Seed of Destruction",
+        story_arc_number=str(n),
+        summary=f"Part {n} of the first Hellboy story.\nThe B.P.R.D. investigates Cavendish Hall.",
+    )
+    make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 01 (of 04) (1994).cbr"), "Hellboy 1", 5, info=hellboy(1))
     # A cover date in front of the name, the way some collections sort their files.
-    make_cbz(os.path.join(LIB, "1994-04 Hellboy - Seed of Destruction 02 (of 04).cbz"), "Hellboy 2", 5)
+    make_cbz(os.path.join(LIB, "1994-04 Hellboy - Seed of Destruction 02 (of 04).cbz"), "Hellboy 2", 5, info=hellboy(2))
     akira = comic_info("Akira", 1, year=1988, writer="Katsuhiro Otomo", penciller="Katsuhiro Otomo", publisher="Kodansha", manga="YesAndRightToLeft")
     make_cbz(os.path.join(LIB, "Manga/Akira v01 (TPB).cbz"), "Akira 1", 6, info=akira)
 
@@ -245,6 +265,8 @@ def main():
     for n in (1, 3, 4):
         page(f"Saga {n}", "from ComicVine", n + 1).resize((320, 480)).save(os.path.join(cv, f"saga-{n}.jpg"), "JPEG", quality=80)
     page("Saga", "from ComicVine", 5).resize((200, 300)).save(os.path.join(cv, "saga-volume.jpg"), "JPEG", quality=80)
+    page("Excalibur 52", "from ComicVine", 4).resize((320, 480)).save(os.path.join(cv, "excalibur-52.jpg"), "JPEG", quality=80)
+    page("Days of Future Past", "from ComicVine", 3).resize((200, 300)).save(os.path.join(cv, "dofp.jpg"), "JPEG", quality=80)
 
     total = 0
     for root, _dirs, files in os.walk(OUT):

@@ -3,7 +3,7 @@
  * carries an updatedAt timestamp and the newer record wins, so two devices
  * that were both used offline end up with everything either of them did.
  */
-import type { ComicMeta, CvVolume, SyncedCollection, SyncedMeta, SyncedState } from './types';
+import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SyncedCollection, SyncedMeta, SyncedState } from './types';
 
 type Stamped = { updatedAt: number };
 
@@ -60,12 +60,35 @@ export function mergeVolume(a: CvVolume | undefined, b: CvVolume): CvVolume {
   return base;
 }
 
+/** Storylines: the more recent change wins (a refresh, or taking it off your storylines). */
+function mergeArcs(a: Record<string, CvArc> = {}, b: Record<string, CvArc> = {}): Record<string, CvArc> {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) if (!out[k] || (v.updatedAt ?? 0) > (out[k].updatedAt ?? 0)) out[k] = v;
+  return out;
+}
+
+/** Issue details: the more recently fetched copy wins. */
+function mergeIssueDetails(a: Record<string, CvIssueDetail> = {}, b: Record<string, CvIssueDetail> = {}): Record<string, CvIssueDetail> {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) if (!out[k] || (v.fetchedAt ?? 0) > (out[k].fetchedAt ?? 0)) out[k] = v;
+  return out;
+}
+
 export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
   const comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
   for (const [k, v] of Object.entries(remote.comics ?? {})) if (betterMeta(comics[k], v)) comics[k] = v;
   const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
   for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
-  return { version: 1, comics, cv };
+  return {
+    // Keep anything a newer version of Longbox wrote that this one doesn't know about.
+    ...remote,
+    ...local,
+    version: 1,
+    comics,
+    cv,
+    arcs: mergeArcs(local.arcs, remote.arcs),
+    cvIssues: mergeIssueDetails(local.cvIssues, remote.cvIssues),
+  };
 }
 
 function newerRecords<T extends Stamped>(local: Record<string, T>, remote: Record<string, T>): boolean {
@@ -93,11 +116,19 @@ export function collectionHasNews(local: SyncedCollection, remote: SyncedCollect
 }
 
 export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
-  if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0;
+  if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0 || Object.keys(local.arcs ?? {}).length > 0;
   for (const [k, v] of Object.entries(local.comics)) if (betterMeta(remote.comics?.[k], v) && JSON.stringify(remote.comics?.[k]) !== JSON.stringify(v)) return true;
   for (const [k, v] of Object.entries(local.cv)) {
     const r = remote.cv?.[k];
     if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0) || (v.coversAt ?? 0) > (r.coversAt ?? 0)) return true;
+  }
+  for (const [k, v] of Object.entries(local.arcs ?? {})) {
+    const r = remote.arcs?.[k];
+    if (!r || (v.updatedAt ?? 0) > (r.updatedAt ?? 0)) return true;
+  }
+  for (const [k, v] of Object.entries(local.cvIssues ?? {})) {
+    const r = remote.cvIssues?.[k];
+    if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0)) return true;
   }
   return false;
 }

@@ -4,7 +4,7 @@ import type { Library } from './library';
 
 interface Doc {
   id: string;
-  kind: 'series' | 'comic' | 'creator';
+  kind: 'series' | 'comic' | 'creator' | 'character' | 'storyline';
   name: string;
   extra: string;
   people: string;
@@ -28,12 +28,23 @@ function build(library: Library): MiniSearch<Doc> {
   }
   for (const c of library.comics) {
     const people = CREATOR_ROLES.flatMap((r) => c.creators[r] ?? []);
-    const extra = [c.number ? `#${c.number} ${c.number}` : '', c.title, c.year, c.info?.storyArc?.join(' '), c.info?.characters?.join(' '), c.file.name]
+    const extra = [
+      c.number ? `#${c.number} ${c.number}` : '',
+      c.title,
+      c.year,
+      c.storylines.map((x) => x.name).join(' '),
+      c.info?.storyArc?.join(' '),
+      c.characters.join(' '),
+      c.teams.join(' '),
+      c.file.name,
+    ]
       .filter(Boolean)
       .join(' ');
     docs.push({ id: `c:${c.id}`, kind: 'comic', name: c.seriesName, extra, people: people.join(' ') });
   }
   for (const p of library.creators) docs.push({ id: `p:${p.key}`, kind: 'creator', name: p.name, extra: '', people: '' });
+  for (const ch of library.characters) docs.push({ id: `h:${ch.key}`, kind: 'character', name: ch.name, extra: ch.team ? 'team' : '', people: '' });
+  for (const st of library.storylines) docs.push({ id: `a:${st.key}`, kind: 'storyline', name: st.name, extra: [st.publisher, st.years?.[0]].filter(Boolean).join(' '), people: '' });
   index.addAll(docs);
   return index;
 }
@@ -42,18 +53,23 @@ export interface SearchHits {
   series: string[];
   comics: string[];
   creators: string[];
+  characters: string[];
+  storylines: string[];
 }
 
 export function searchLibrary(library: Library, query: string): SearchHits {
   if (!cached || cached.library !== library) cached = { library, index: build(library) };
   const q = query.trim();
-  const hits: SearchHits = { series: [], comics: [], creators: [] };
+  const hits: SearchHits = { series: [], comics: [], creators: [], characters: [], storylines: [] };
   if (!q) return hits;
   for (const r of cached.index.search(q)) {
     const id = String(r.id);
-    if (id.startsWith('s:')) hits.series.push(id.slice(2));
-    else if (id.startsWith('c:')) hits.comics.push(id.slice(2));
-    else hits.creators.push(id.slice(2));
+    const rest = id.slice(2);
+    if (id.startsWith('s:')) hits.series.push(rest);
+    else if (id.startsWith('c:')) hits.comics.push(rest);
+    else if (id.startsWith('h:')) hits.characters.push(rest);
+    else if (id.startsWith('a:')) hits.storylines.push(rest);
+    else hits.creators.push(rest);
   }
   return hits;
 }

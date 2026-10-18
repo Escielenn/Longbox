@@ -12,9 +12,11 @@ import { CREATOR_ROLES } from '../lib/comicInfo';
 import { clearCustomCover, setCustomCover } from '../lib/covers';
 import { DropboxError } from '../lib/dropbox/api';
 import { coverDate, issueLabel, plural } from '../lib/format';
-import { noteKey, type Comic } from '../lib/library';
+import { lookUpIssue } from '../lib/cvDetails';
+import { noteKey, type Comic, type Series } from '../lib/library';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
+import { CastChips, Expandable, StorylineChips } from './About';
 import { StarInput } from './Collection';
 import { useCoverProblem } from '../hooks/useCover';
 import { Cover, CvImage } from './Cover';
@@ -71,6 +73,73 @@ export function DialogHost() {
         {names ? <NamesDialog onClose={() => useDialogs.setState({ names: false })} /> : null}
       </Suspense>
     </>
+  );
+}
+
+/**
+ * What an issue is about, who's in it and the storylines it's part of: from
+ * the file's tags, and from ComicVine (looked up when the card opens, for a
+ * matched series).
+ */
+function IssueAbout({ series, comic, gapKey, onNavigate }: { series: Series; comic: Comic | undefined; gapKey: string | null; onNavigate: () => void }) {
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const ensureCvDetails = useStore((s) => s.ensureCvDetails);
+  const cvIssueId = comic ? comic.cvIssueId : gapKey ? (series.cv?.issueIds?.[gapKey] ?? null) : null;
+  const gapDetail = useStore((s) => (!comic && cvIssueId ? (s.meta.cvIssues?.[String(cvIssueId)] ?? null) : null));
+  const detail = comic ? comic.cvDetail : gapDetail;
+  const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
+  const cv = series.cv;
+
+  useEffect(() => {
+    if (!cv || !cvKey) return;
+    if (!cv.issueIds) {
+      // Matched before Longbox kept ComicVine's issue ids: get them first.
+      setStatus({ loading: true, error: null });
+      ensureCvDetails(cv.id).catch((err) => setStatus({ loading: false, error: (err as Error).message }));
+      return;
+    }
+    if (!cvIssueId || detail) {
+      setStatus({ loading: false, error: null });
+      return;
+    }
+    let live = true;
+    setStatus({ loading: true, error: null });
+    lookUpIssue(cvIssueId).then(
+      () => live && setStatus({ loading: false, error: null }),
+      (err) => live && setStatus({ loading: false, error: (err as Error).message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [cv, cvKey, cvIssueId, detail, ensureCvDetails]);
+
+  const summary =
+    comic?.summary ?? (detail && (detail.description || detail.deck) ? { text: detail.description || detail.deck || '', source: 'comicvine' as const } : null);
+  const cast = comic ? [...comic.teams, ...comic.characters] : [...(detail?.teams ?? []), ...(detail?.characters ?? [])].map((r) => r.name);
+  const storylines = comic ? comic.storylines : (detail?.arcs ?? []).map((a) => ({ key: `cv-${a.id}`, name: a.name }));
+
+  if (!summary && !cast.length && !storylines.length && !status.loading && !status.error) {
+    if (cv) return null;
+    return <p className="sheet-about-hint">Match {series.name} on ComicVine (from the series page) to see what this issue is about, who’s in it and the storylines it’s part of.</p>;
+  }
+  return (
+    <section className="sheet-about" aria-label="About this issue">
+      {summary ? <Expandable text={summary.text} source={summary.source} url={detail?.url ?? null} /> : null}
+      {status.loading && !summary ? <p className="muted">Getting the details from ComicVine…</p> : null}
+      {status.error ? <p className="muted">{status.error}</p> : null}
+      {cast.length ? (
+        <div className="sheet-about-row">
+          <span className="field-label">In it</span>
+          <CastChips names={cast} onNavigate={onNavigate} />
+        </div>
+      ) : null}
+      {storylines.length ? (
+        <div className="sheet-about-row">
+          <span className="field-label">Part of</span>
+          <StorylineChips storylines={storylines} onNavigate={onNavigate} />
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -352,6 +421,8 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
         />
         <Check checked={print} title="I own the print copy" hint={shown ? 'Counts toward your print shelf' : 'Ticks it off your want list'} onChange={(v) => setNote({ print: v })} />
       </div>
+
+      <IssueAbout series={series} comic={shown} gapKey={gapKey} onNavigate={close} />
 
       {shown ? (
         <section className="sheet-bookmarks" aria-label="Bookmarks">

@@ -6,6 +6,7 @@
  */
 import { CREATOR_ROLES, type ComicInfo, type CreatorRole, type Creators } from './comicInfo';
 import { cvImageUrl } from './comicvine';
+import { summaryText } from './cvText';
 import { computeRun, issueKey, type IssueStatus, type RunResult } from './gaps';
 import { naturalCompare } from './naturalSort';
 import {
@@ -19,6 +20,9 @@ import type {
   Bookmark,
   ComicMeta,
   ComicOverride,
+  CvArc,
+  CvArcIssue,
+  CvIssueDetail,
   CvVolume,
   FileEntry,
   GapStart,
@@ -58,6 +62,17 @@ export interface Comic {
   bookmarks: Bookmark[];
   /** ComicVine's cover for this issue, when the series is matched (a fallback for files that can't give one). */
   cvCover: string | null;
+  /** ComicVine's id for this issue, when the series is matched. */
+  cvIssueId: number | null;
+  /** This issue's ComicVine details, once looked up. */
+  cvDetail: CvIssueDetail | null;
+  /** What the issue is about: the file's own summary, or ComicVine's description. */
+  summary: { text: string; source: 'tags' | 'comicvine' } | null;
+  /** Characters and teams in it, from the file's tags and ComicVine. */
+  characters: string[];
+  teams: string[];
+  /** Storylines it's part of. */
+  storylines: Array<{ key: string; name: string }>;
 }
 
 export interface Series {
@@ -99,6 +114,59 @@ export interface CreatorEntry {
   seriesKeys: string[];
 }
 
+export interface CharacterEntry {
+  key: string;
+  name: string;
+  /** A team (X-Men) rather than one character. */
+  team: boolean;
+  /** Issues you have with them, from file tags and ComicVine issue details. */
+  comicIds: string[];
+  /** Series ComicVine lists them in, with how many issues of that run they're in. */
+  series: Array<{ key: string; count: number }>;
+}
+
+/** A missing issue in a storyline: one you don't have. */
+export interface StorylineGap {
+  kind: 'missing';
+  /** Stable id within the storyline. */
+  id: string;
+  seriesName: string;
+  number: string | null;
+  /** The series of yours it belongs to, when there is one. */
+  seriesKey: string | null;
+  coverDate: string | null;
+  image: string | null;
+  title: string | null;
+}
+
+export type StorylineEntry = { kind: 'comic'; comic: Comic } | StorylineGap;
+
+/** A storyline (crossover or arc), which can run through many series. */
+export interface Storyline {
+  key: string;
+  name: string;
+  cvId: number | null;
+  publisher: string | null;
+  deck: string | null;
+  description: string | null;
+  url: string | null;
+  image: string | null;
+  /** The whole storyline from ComicVine, issues you don't have included. Otherwise only yours. */
+  complete: boolean;
+  /** Reading order. */
+  entries: StorylineEntry[];
+  owned: number;
+  read: number;
+  /** How many issues ComicVine lists in it; null when only tags or issue details name it. */
+  total: number | null;
+  years: [number, number] | null;
+  sources: Array<'comicvine' | 'tags'>;
+  /** Series of yours it runs through. */
+  seriesKeys: string[];
+  /** How many series it runs through, yours or not. */
+  seriesCount: number;
+}
+
 export interface Library {
   comics: Comic[];
   byId: Map<string, Comic>;
@@ -106,6 +174,10 @@ export interface Library {
   seriesByKey: Map<string, Series>;
   creators: CreatorEntry[];
   creatorsByKey: Map<string, CreatorEntry>;
+  characters: CharacterEntry[];
+  charactersByKey: Map<string, CharacterEntry>;
+  storylines: Storyline[];
+  storylinesByKey: Map<string, Storyline>;
   /** Every live bookmark, most recently made first. */
   bookmarks: Array<{ comic: Comic; bookmark: Bookmark }>;
   /** Publishers as shown, with the spellings and groups each one covers. */
@@ -130,6 +202,10 @@ export interface LibraryInput {
   comicOverrides: Record<string, ComicOverride>;
   seriesOverrides: Record<string, SeriesOverride>;
   cv: Record<string, CvVolume>;
+  /** ComicVine issue details, by ComicVine issue id. */
+  cvIssues?: Record<string, CvIssueDetail>;
+  /** Storylines fetched from ComicVine, by story arc id. */
+  arcs?: Record<string, CvArc>;
   gapStart: GapStart;
   notes?: Record<string, IssueNote>;
   bookmarks?: Record<string, Bookmark>;
@@ -554,6 +630,10 @@ export function buildLibrary(input: LibraryInput): Library {
       const creators: Creators = { ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
       const publisher = resolvePublisher(i.override?.publisher ?? i.info?.publisher);
       const label = i.number != null ? `${displayName} #${i.number}` : displayName;
+      const cvIssueId = i.number != null ? (cv?.issueIds?.[ik] ?? null) : null;
+      const cvDetail = cvIssueId ? (input.cvIssues?.[String(cvIssueId)] ?? null) : null;
+      const tagSummary = summaryText(i.info?.summary);
+      const cvSummary = cvDetail?.description || cvDetail?.deck || '';
       return {
         id: i.file.id,
         file: i.file,
@@ -561,7 +641,7 @@ export function buildLibrary(input: LibraryInput): Library {
         seriesName: displayName,
         number: i.number,
         numberValue: i.numberValue,
-        title: i.title,
+        title: i.title ?? cvDetail?.name ?? null,
         year: i.year,
         month: i.month,
         format: i.format,
@@ -580,6 +660,12 @@ export function buildLibrary(input: LibraryInput): Library {
         print: !!note?.print,
         bookmarks: bookmarksByFile.get(i.file.id) ?? [],
         cvCover: i.number != null ? (cvCovers?.[ik] ?? null) : null,
+        cvIssueId,
+        cvDetail,
+        summary: tagSummary ? { text: tagSummary, source: 'tags' } : cvSummary ? { text: cvSummary, source: 'comicvine' } : null,
+        characters: mergeNames(i.info?.characters, cvDetail?.characters.map((r) => r.name)),
+        teams: mergeNames(i.info?.teams, cvDetail?.teams.map((r) => r.name)),
+        storylines: [],
       };
     });
     seriesComics.sort(compareComics);
@@ -748,6 +834,9 @@ export function buildLibrary(input: LibraryInput): Library {
     .filter((p) => p.seriesCount > 0 || p.mergedKeys.length > 0)
     .sort((a, b) => naturalCompare(a.name, b.name));
 
+  const storylines = buildStorylines(comics, series, seriesByKey, input.arcs ?? {});
+  const characters = buildCharacters(comics, series);
+
   return {
     comics,
     byId,
@@ -755,9 +844,293 @@ export function buildLibrary(input: LibraryInput): Library {
     seriesByKey,
     creators,
     creatorsByKey: new Map(creators.map((c) => [c.key, c])),
+    characters,
+    charactersByKey: new Map(characters.map((c) => [c.key, c])),
+    storylines,
+    storylinesByKey: new Map(storylines.map((s) => [s.key, s])),
     bookmarks,
     publishers,
   };
+}
+
+/** The next issue of yours after this one in a storyline, and the ones you don't have in between. */
+export function nextInStoryline(st: Storyline, comicId: string): { next: Comic | null; skipped: StorylineGap[] } {
+  const at = st.entries.findIndex((e) => e.kind === 'comic' && e.comic.id === comicId);
+  if (at < 0) return { next: null, skipped: [] };
+  const skipped: StorylineGap[] = [];
+  for (let i = at + 1; i < st.entries.length; i++) {
+    const e = st.entries[i];
+    if (e.kind === 'comic') return { next: e.comic, skipped };
+    skipped.push(e);
+  }
+  return { next: null, skipped };
+}
+
+/** "Excalibur No. 52" for a storyline issue you don't have. */
+export function gapLabel(g: StorylineGap): string {
+  return [g.seriesName || 'Unknown series', g.number ? `No. ${g.number}` : null].filter(Boolean).join(' ');
+}
+
+/** Names from two lists, the first list's spelling winning, without repeats. */
+function mergeNames(a: string[] | undefined, b: string[] | undefined): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const n of [...(a ?? []), ...(b ?? [])]) {
+    const k = creatorKey(n);
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+/** The year a series started, from its volume label or its earliest issue. */
+function startYear(s: Series): number | null {
+  if (s.volumeLabel && /^\d{4}$/.test(s.volumeLabel)) return parseInt(s.volumeLabel, 10);
+  return s.years?.[0] ?? null;
+}
+
+function yearOf(date: string | null | undefined): number | null {
+  const y = date ? parseInt(date.slice(0, 4), 10) : NaN;
+  return Number.isFinite(y) && y > 1800 ? y : null;
+}
+
+/** Where a comic falls in time, for ordering issues that only tags put together. */
+function comicDate(c: Comic): string {
+  return c.year ? `${c.year}-${String(c.month ?? 1).padStart(2, '0')}` : '9999';
+}
+
+/**
+ * Storylines across series: ComicVine story arcs you added (every issue, in
+ * reading order, with the ones you don't have), arcs that ComicVine's issue
+ * details put your comics in, and StoryArc tags in your files.
+ */
+function buildStorylines(comics: Comic[], series: Series[], seriesByKey: Map<string, Series>, arcs: Record<string, CvArc>): Storyline[] {
+  const byCvIssue = new Map<number, Comic>();
+  const byVolumeIssue = new Map<string, Comic>();
+  const byVolume = new Map<number, Series>();
+  const byName = new Map<string, Series[]>();
+  for (const s of series) {
+    if (s.cvId) byVolume.set(s.cvId, s);
+    if (s.format !== 'collected') {
+      const nk = seriesKey(s.name);
+      byName.set(nk, [...(byName.get(nk) ?? []), s]);
+    }
+    for (const c of s.comics) {
+      if (c.cvIssueId) byCvIssue.set(c.cvIssueId, c);
+      if (s.cvId && c.number != null) byVolumeIssue.set(`${s.cvId}|${issueKey(c.number, c.numberValue)}`, c);
+    }
+  }
+
+  /** Your comic for an issue in a ComicVine storyline, or at least the series it would be in. */
+  const locate = (issue: CvArcIssue): { comic: Comic | null; series: Series | null } => {
+    const direct = byCvIssue.get(issue.id);
+    if (direct) return { comic: direct, series: seriesByKey.get(direct.seriesKey) ?? null };
+    if (!issue.number) return { comic: null, series: issue.volumeId ? (byVolume.get(issue.volumeId) ?? null) : null };
+    const n = normalizeIssueNumber(issue.number);
+    const ik = n ? issueKey(n.number, n.value) : issue.number.toUpperCase();
+    if (issue.volumeId) {
+      const viaCv = byVolumeIssue.get(`${issue.volumeId}|${ik}`);
+      if (viaCv) return { comic: viaCv, series: seriesByKey.get(viaCv.seriesKey) ?? null };
+      const matched = byVolume.get(issue.volumeId);
+      if (matched) return { comic: null, series: matched };
+    }
+    if (!issue.volumeName) return { comic: null, series: null };
+    // A series of yours by the same name that isn't matched to another ComicVine series:
+    // the one that started most recently before this issue came out.
+    const year = yearOf(issue.coverDate);
+    let candidates = (byName.get(seriesKey(issue.volumeName)) ?? []).filter((s) => !s.cvId || s.cvId === issue.volumeId);
+    if (year && candidates.length > 1) {
+      const dated = candidates.filter((s) => {
+        const y = startYear(s);
+        return y != null && y <= year + 1;
+      });
+      if (dated.length) {
+        const latest = Math.max(...dated.map((s) => startYear(s)!));
+        candidates = dated.filter((s) => startYear(s) === latest);
+      }
+    }
+    for (const s of candidates) {
+      const c = s.comics.find((x) => x.number != null && issueKey(x.number, x.numberValue) === ik);
+      if (c && (!year || !c.year || Math.abs(c.year - year) <= 2)) return { comic: c, series: s };
+    }
+    return { comic: null, series: candidates.length === 1 ? candidates[0] : null };
+  };
+
+  const out: Storyline[] = [];
+  const finish = (s: Omit<Storyline, 'owned' | 'read' | 'years' | 'seriesKeys' | 'seriesCount'>): Storyline => {
+    const yours = s.entries.filter((e): e is { kind: 'comic'; comic: Comic } => e.kind === 'comic');
+    const years = [
+      ...yours.map((e) => e.comic.year).filter((y): y is number => y != null),
+      ...s.entries.map((e) => (e.kind === 'missing' ? yearOf(e.coverDate) : null)).filter((y): y is number => y != null),
+    ];
+    const seriesKeys = [...new Set(s.entries.map((e) => (e.kind === 'comic' ? e.comic.seriesKey : e.seriesKey)).filter((k): k is string => !!k))];
+    const runs = new Set(
+      s.entries.map((e) => (e.kind === 'comic' ? `k:${e.comic.seriesKey}` : e.seriesKey ? `k:${e.seriesKey}` : `n:${seriesKey(e.seriesName)}`)),
+    );
+    return {
+      ...s,
+      seriesCount: runs.size,
+      owned: yours.length,
+      read: yours.filter((e) => e.comic.status === 'read').length,
+      years: years.length ? [Math.min(...years), Math.max(...years)] : null,
+      seriesKeys,
+    };
+  };
+
+  // Your comics that ComicVine's issue details put in each arc.
+  const detailArcs = new Map<number, { name: string; comics: Comic[] }>();
+  for (const c of comics) {
+    for (const a of c.cvDetail?.arcs ?? []) {
+      const e = detailArcs.get(a.id) ?? { name: a.name, comics: [] as Comic[] };
+      e.comics.push(c);
+      detailArcs.set(a.id, e);
+    }
+  }
+  const byDate = (a: Comic, b: Comic) =>
+    (a.cvDetail?.coverDate ?? comicDate(a)).localeCompare(b.cvDetail?.coverDate ?? comicDate(b)) || naturalCompare(a.seriesName, b.seriesName) || compareComics(a, b);
+
+  // 1. Storylines fetched from ComicVine.
+  for (const arc of Object.values(arcs)) {
+    if (!arc || arc.hidden) continue;
+    const entries: StorylineEntry[] = [];
+    const used = new Set<string>();
+    for (const issue of arc.issues) {
+      const { comic, series: s } = locate(issue);
+      if (comic) {
+        if (!used.has(comic.id)) entries.push({ kind: 'comic', comic });
+        used.add(comic.id);
+      } else {
+        entries.push({
+          kind: 'missing',
+          id: `cv${issue.id}`,
+          seriesName: issue.volumeName ?? s?.name ?? '',
+          number: issue.number ?? null,
+          seriesKey: s?.key ?? null,
+          coverDate: issue.coverDate ?? null,
+          image: issue.image ? cvImageUrl(issue.image) : null,
+          title: issue.name ?? null,
+        });
+      }
+    }
+    for (const c of (detailArcs.get(arc.id)?.comics ?? []).sort(byDate)) {
+      if (!used.has(c.id)) entries.push({ kind: 'comic', comic: c });
+      used.add(c.id);
+    }
+    out.push(
+      finish({
+        key: `cv-${arc.id}`,
+        name: arc.name,
+        cvId: arc.id,
+        publisher: arc.publisher,
+        deck: arc.deck,
+        description: arc.description || null,
+        url: arc.url,
+        image: arc.image ? cvImageUrl(arc.image) : null,
+        complete: true,
+        entries,
+        total: arc.issues.length,
+        sources: ['comicvine'],
+      }),
+    );
+  }
+
+  // 2. Arcs ComicVine names in your issues' details, not fetched whole yet.
+  for (const [id, e] of detailArcs) {
+    if (arcs[String(id)]) continue;
+    out.push(
+      finish({
+        key: `cv-${id}`,
+        name: e.name,
+        cvId: id,
+        publisher: null,
+        deck: null,
+        description: null,
+        url: null,
+        image: null,
+        complete: false,
+        entries: e.comics.sort(byDate).map((comic) => ({ kind: 'comic', comic })),
+        total: null,
+        sources: ['comicvine'],
+      }),
+    );
+  }
+
+  // 3. StoryArc tags in your files. Comics already in a ComicVine storyline of the same name stay there.
+  const tagged = new Map<string, { names: Map<string, number>; items: Array<{ comic: Comic; part: number | null }> }>();
+  for (const c of comics) {
+    (c.info?.storyArc ?? []).forEach((name, at) => {
+      const k = creatorKey(name);
+      if (!k) return;
+      const e = tagged.get(k) ?? { names: new Map<string, number>(), items: [] as Array<{ comic: Comic; part: number | null }> };
+      e.names.set(name, (e.names.get(name) ?? 0) + 1);
+      const part = parseFloat(c.info?.storyArcNumber?.[at] ?? '');
+      e.items.push({ comic: c, part: Number.isFinite(part) ? part : null });
+      tagged.set(k, e);
+    });
+  }
+  for (const [k, e] of tagged) {
+    const inCv = new Set(
+      out.filter((s) => s.cvId && creatorKey(s.name) === k).flatMap((s) => s.entries.flatMap((x) => (x.kind === 'comic' ? [x.comic.id] : []))),
+    );
+    const rest = e.items.filter((x) => !inCv.has(x.comic.id));
+    if (!rest.length) continue;
+    rest.sort((a, b) => (a.part ?? Infinity) - (b.part ?? Infinity) || comicDate(a.comic).localeCompare(comicDate(b.comic)) || naturalCompare(a.comic.seriesName, b.comic.seriesName) || compareComics(a.comic, b.comic));
+    out.push(
+      finish({
+        key: `tag-${k}`,
+        name: [...e.names.entries()].sort((a, b) => b[1] - a[1])[0][0],
+        cvId: null,
+        publisher: mostCommon(rest.map((x) => x.comic.publisher)),
+        deck: null,
+        description: null,
+        url: null,
+        image: null,
+        complete: false,
+        entries: rest.map((x) => ({ kind: 'comic', comic: x.comic })),
+        total: null,
+        sources: ['tags'],
+      }),
+    );
+  }
+
+  for (const s of out) for (const e of s.entries) if (e.kind === 'comic') e.comic.storylines.push({ key: s.key, name: s.name });
+  return out.sort((a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) || (a.years?.[0] ?? 0) - (b.years?.[0] ?? 0));
+}
+
+/** Characters and teams: who's in the issues you have, and the casts ComicVine lists for matched series. */
+function buildCharacters(comics: Comic[], series: Series[]): CharacterEntry[] {
+  const map = new Map<string, { names: Map<string, number>; teamVotes: number; charVotes: number; comics: Set<string>; series: Map<string, number> }>();
+  const touch = (name: string, team: boolean) => {
+    const k = creatorKey(name);
+    if (!k) return null;
+    let e = map.get(k);
+    if (!e) map.set(k, (e = { names: new Map(), teamVotes: 0, charVotes: 0, comics: new Set(), series: new Map() }));
+    e.names.set(name, (e.names.get(name) ?? 0) + 1);
+    if (team) e.teamVotes++;
+    else e.charVotes++;
+    return e;
+  };
+  for (const c of comics) {
+    for (const n of c.characters) touch(n, false)?.comics.add(c.id);
+    for (const n of c.teams) touch(n, true)?.comics.add(c.id);
+  }
+  for (const s of series) {
+    for (const ch of s.cv?.characters ?? []) {
+      const e = touch(ch.name, false);
+      if (e) e.series.set(s.key, Math.max(e.series.get(s.key) ?? 0, ch.count));
+    }
+  }
+  return [...map.entries()]
+    .map(([key, e]) => ({
+      key,
+      name: [...e.names.entries()].sort((a, b) => b[1] - a[1])[0][0],
+      team: e.teamVotes > e.charVotes,
+      comicIds: [...e.comics],
+      series: [...e.series.entries()].map(([k, count]) => ({ key: k, count })).sort((a, b) => b.count - a.count),
+    }))
+    .sort((a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)));
 }
 
 export function creatorKey(name: string): string {

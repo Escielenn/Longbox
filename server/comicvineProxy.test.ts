@@ -51,3 +51,56 @@ describe('ComicVine proxy: issue covers', () => {
     expect((await res.json()).error).toBe('Rate limit exceeded');
   });
 });
+
+describe('ComicVine proxy: storylines and issue details', () => {
+  function capture() {
+    const seen: URL[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (target: URL) => {
+        seen.push(new URL(target));
+        return new Response(JSON.stringify({ status_code: 1, results: [] }));
+      }),
+    );
+    return seen;
+  }
+
+  it('searches story arcs', async () => {
+    const seen = capture();
+    expect((await ask('kind=arcs&query=Secret%20Wars')).status).toBe(200);
+    expect(seen[0].pathname).toBe('/api/search/');
+    expect(seen[0].searchParams.get('resources')).toBe('story_arc');
+    expect(seen[0].searchParams.get('field_list')).toContain('count_of_issue_appearances');
+  });
+
+  it('fetches one story arc with its issues', async () => {
+    const seen = capture();
+    await ask('kind=arc&id=55691');
+    expect(seen[0].pathname).toBe('/api/story_arc/4045-55691/');
+    expect(seen[0].searchParams.get('field_list')).toContain('issues');
+  });
+
+  it('fetches issues by id, up to 100', async () => {
+    const seen = capture();
+    await ask('kind=issues&ids=1|22|333');
+    expect(seen[0].searchParams.get('filter')).toBe('id:1|22|333');
+    expect(seen[0].searchParams.get('field_list')).toBe('id,issue_number,name,cover_date,store_date,volume,image');
+    expect((await ask(`kind=issues&ids=${Array.from({ length: 101 }, (_, i) => i + 1).join('|')}`)).status).toBe(400);
+    expect((await ask('kind=issues&ids=1|x')).status).toBe(400);
+  });
+
+  it('asks for one issue’s cast and storylines, not its people', async () => {
+    const seen = capture();
+    await ask('kind=issue&id=105');
+    const fields = seen[0].searchParams.get('field_list')!.split(',');
+    expect(fields).toEqual(expect.arrayContaining(['character_credits', 'team_credits', 'story_arc_credits', 'description']));
+    expect(fields).not.toContain('person_credits');
+  });
+
+  it('asks for a series description and cast under both names', async () => {
+    const seen = capture();
+    await ask('kind=volume&id=2133');
+    const fields = seen[0].searchParams.get('field_list')!.split(',');
+    expect(fields).toEqual(expect.arrayContaining(['description', 'characters', 'character_credits', 'people', 'person_credits', 'issues']));
+  });
+});

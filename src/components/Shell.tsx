@@ -7,7 +7,8 @@ import { Icon, Mark, type IconName } from './Icon';
 const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['name'][] }> = [
   { route: { name: 'home' }, label: 'Reading', icon: 'book', match: ['home'] },
   { route: { name: 'series' }, label: 'Series', icon: 'grid', match: ['series', 'seriesDetail'] },
-  { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail'] },
+  { route: { name: 'storylines' }, label: 'Storylines', icon: 'storyline', match: ['storylines', 'storylineDetail'] },
+  { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail', 'characters', 'characterDetail'] },
   { route: { name: 'gaps' }, label: 'Gaps', icon: 'gaps', match: ['gaps'] },
   { route: { name: 'bookmarks' }, label: 'Bookmarks', icon: 'bookmark', match: ['bookmarks'] },
 ];

@@ -675,9 +675,123 @@ def main():
             page.get_by_role("menuitem", name="Refresh from ComicVine").click()
             expect(page.locator(".toast")).to_contain_text("Updated from ComicVine: 4 issues, 3 covers")
             assert cv.count("volume") == 2 and cv.count("issues") == 2, cv.calls
-            assert all("t" in q for k, q in cv.calls[-2:]), cv.calls[-2:]  # past the day-long cache
+            refreshed = [q for k, q in cv.calls if k in ("volume", "issues")][-2:]
+            assert all("t" in q for q in refreshed), refreshed  # past the day-long cache
             expect(gap).to_have_count(1)
             fake.unreadable.discard(saga4)
+
+        _()
+
+        @step("ComicVine descriptions, characters, and storylines across series")
+        def _():
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            # Matched in the last step: ComicVine's description (without its appendix) and cast.
+            about = page.get_by_role("region", name="About the series")
+            expect(about).to_contain_text("Space opera about two soldiers")
+            expect(about).not_to_contain_text("Collected Editions")
+            expect(page.locator(".card-fields")).to_contain_text("Alana")
+
+            # An issue card looks the issue up: what it's about, who's in it, its storyline.
+            page.get_by_role("button", name="No. 1: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 1")
+            about1 = sheet.get_by_role("region", name="About this issue")
+            expect(about1).to_contain_text("flee with their newborn daughter", timeout=10000)
+            expect(about1.get_by_role("link", name="Hazel")).to_be_visible()
+            expect(about1.get_by_role("link", name="Saga Chapter One")).to_be_visible()
+            r.shot(page, "40-issue-about")
+            page.keyboard.press("Escape")
+
+            # Look up the rest of the series' issues in one go.
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name=re.compile(r"^Look up \d+ issues? on ComicVine")).click()
+            expect(page.locator(".toast")).to_contain_text("on ComicVine")
+            deadline = time.time() + 15
+            while not all(any(k == "issue" and q.get("id") == str(700000 + n) for k, q in cv.calls) for n in (1, 2, 4)) and time.time() < deadline:
+                page.wait_for_timeout(300)
+            assert all(any(k == "issue" and q.get("id") == str(700000 + n) for k, q in cv.calls) for n in (1, 2, 4)), cv.calls
+            expect(page.locator(".issue", has_text="No. 2")).to_contain_text("Chapter Two", timeout=10000)
+
+            # Search by character, from ComicVine's issue details and from file tags.
+            box = page.get_by_role("searchbox", name="Search your collection")
+            box.fill("lying cat")
+            page.locator(".chip", has_text="Lying Cat").click()
+            expect(page.locator(".page-title")).to_have_text("Lying Cat")
+            expect(page.locator(".issue", has_text="No. 4")).to_have_count(1)
+            box.fill("abe sapien")
+            page.locator(".chip", has_text="Abe Sapien").click()
+            expect(page.locator(".creator-series")).to_contain_text("Hellboy")
+            expect(page.get_by_role("region", name="Storylines")).to_contain_text("Seed of Destruction")
+            page.wait_for_timeout(400)
+            r.shot(page, "46-character", full=True)
+            page.goto(BASE + "#/characters")
+            expect(page.locator(".creator-row", has_text="B.P.R.D.")).to_contain_text("Team")
+
+            # Storylines: one from tags, one ComicVine found in the issue details.
+            page.goto(BASE + "#/storylines")
+            expect(page.locator(".storyline-card", has_text="Seed of Destruction")).to_contain_text("From your files’ tags")
+            page.locator(".storyline-card", has_text="Saga Chapter One").click()
+            # Opening it fetches the whole storyline, including the issue you don't have.
+            expect(page.locator(".storyline-order .order-row")).to_have_count(4, timeout=10000)
+            expect(page.locator(".order-row.is-missing")).to_contain_text("Saga No. 3")
+            expect(page.locator(".storyline-progress")).to_contain_text("3 of 4 issues on hand")
+
+            # Add a crossover by name: it runs through a series that isn't matched and one you don't have.
+            page.goto(BASE + "#/storylines")
+            page.get_by_role("button", name="Add a storyline").first.click()
+            add = page.get_by_role("dialog", name="Add a storyline")
+            add.get_by_role("textbox", name="Storyline to look up").fill("Days of Future")
+            add.get_by_role("button", name="Search").click()
+            add.get_by_role("button", name=re.compile(r"^Days of Future Past")).click()
+            expect(page.locator(".series-title")).to_have_text("Days of Future Past")
+            rows = page.locator(".storyline-order .order-row")
+            expect(rows).to_have_count(3)
+            expect(rows.nth(0)).to_contain_text("Uncanny X-Men No. 141")
+            expect(rows.nth(1)).to_contain_text("Uncanny X-Men No. 142")
+            expect(rows.nth(2)).to_contain_text("Excalibur No. 52")
+            expect(rows.nth(2).locator(".order-cv-cover")).to_have_attribute("src", re.compile(r"excalibur-52\.jpg$"))
+            expect(page.locator(".storyline-progress")).to_contain_text("2 of 3 issues on hand")
+            expect(page.locator(".storyline-head")).not_to_contain_text("Collected Editions")
+            page.wait_for_timeout(400)
+            r.shot(page, "41-storyline", full=True)
+
+            # Reading from the storyline follows its order.
+            rows.nth(0).get_by_role("button", name=re.compile(r"^(Read|Continue|Read again)$")).click()
+            expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
+            page.keyboard.press("End")
+            page.keyboard.press("ArrowRight")
+            end = page.get_by_role("region", name="End of issue")
+            nxt = end.get_by_role("button", name=re.compile(r"^Next in Days of Future Past: Uncanny X-Men No\. 142"))
+            expect(nxt).to_be_visible()
+            r.shot(page, "42-reader-next-in-storyline")
+            nxt.click()
+            expect(page.get_by_role("dialog", name=re.compile("Reading Uncanny X-Men No. 142"))).to_be_visible()
+            expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
+            page.keyboard.press("End")
+            page.keyboard.press("ArrowRight")
+            expect(end).to_contain_text("That’s the last issue of Days of Future Past in your collection")
+            for _try in range(3):
+                if page.locator(".reader").count() == 0:
+                    break
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+            expect(page.locator(".reader")).to_have_count(0)
+
+            # Take it off your storylines, then undo.
+            page.get_by_role("button", name="More storyline options").click()
+            page.get_by_role("menuitem", name="Take off my storylines").click()
+            expect(page.get_by_role("heading", name="Days of Future Past is off your storylines")).to_be_visible()
+            page.get_by_role("button", name="Undo").click()
+            expect(page.locator(".series-title")).to_have_text("Days of Future Past")
+            page.goto(BASE + "#/storylines")
+            expect(page.locator(".storyline-card")).to_have_count(3)
+            expect(page.locator(".storyline-card", has_text="Days of Future Past")).to_contain_text("2 series")
+            page.wait_for_timeout(600)
+            r.shot(page, "43-storylines", full=True)
+            page.goto(BASE + "#/settings")
+            details = page.locator(".settings-section", has=page.get_by_role("heading", name="Issue details"))
+            expect(details).to_contain_text(re.compile(r"3 of 3 issues in matched series have their details"))
+            r.shot(page, "47-settings-comicvine", full=True)
 
         _()
 
@@ -699,6 +813,14 @@ def main():
                 page.wait_for_timeout(300)
             else:
                 raise AssertionError("the custom cover never reached the synced metadata")
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                meta = fake.json_file("/Apps/Longbox/metadata.json") or {}
+                if not (meta.get("arcs") or {}).get("55691", {}).get("hidden", True):
+                    break
+                page.wait_for_timeout(300)
+            else:
+                raise AssertionError("the storyline never reached the synced metadata")
             ctx2 = r.context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
             ctx2.add_init_script(
                 """
@@ -745,6 +867,10 @@ def main():
             p2.wait_for_timeout(400)
             r.shot(p2, "31-mobile-issue-sheet")
             p2.keyboard.press("Escape")
+            # Storylines added on the first device are here too.
+            p2.goto(BASE + "#/storylines")
+            expect(p2.locator(".storyline-card", has_text="Days of Future Past")).to_contain_text("2 of 3 issues on hand", timeout=20000)
+            r.shot(p2, "44-mobile-storylines", full=True)
             # The cover image chosen on the first device shows here too.
             p2.goto(BASE + "#/series")
             p2.locator(".series-card", has_text="Hellboy").click()
@@ -802,6 +928,10 @@ def main():
             wait_covers(p3, 3, timeout=30000)
             p3.wait_for_timeout(800)
             r.shot(p3, "32-dark-series-page", full=True)
+            p3.goto(BASE + "#/storylines/cv-55691")
+            expect(p3.locator(".storyline-order .order-row")).to_have_count(3, timeout=20000)
+            p3.wait_for_timeout(800)
+            r.shot(p3, "45-dark-storyline", full=True)
             ctx3.close()
 
         _()

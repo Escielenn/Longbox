@@ -18,6 +18,20 @@ const ROLE_FILTERS: Record<RoleFilter, { label: string; roles: CreatorRoleOrCont
   editor: { label: 'Editors', roles: ['editor'] },
 };
 
+/** Switches between the creators and characters indexes. */
+export function PeopleTabs({ current }: { current: 'creators' | 'characters' }) {
+  return (
+    <nav className="page-tabs" aria-label="People">
+      <a href="#/creators" aria-current={current === 'creators' ? 'page' : undefined}>
+        Creators
+      </a>
+      <a href="#/characters" aria-current={current === 'characters' ? 'page' : undefined}>
+        Characters
+      </a>
+    </nav>
+  );
+}
+
 export function roleLabel(role: CreatorRoleOrContributor): string {
   return role === 'contributor' ? 'Contributor' : ROLE_LABELS[role as CreatorRole];
 }
@@ -50,6 +64,7 @@ export function CreatorsView() {
     return (
       <div className="page">
         <PageHeader title="Creators" />
+        <PeopleTabs current="creators" />
         <EmptyState title="No credits yet">
           <p>
             Credits come from the ComicInfo.xml that many CBZ files carry (written by tools like ComicTagger and Mylar). Longbox reads it as covers load, so
@@ -69,6 +84,7 @@ export function CreatorsView() {
           </>
         }
       />
+      <PeopleTabs current="creators" />
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Role">
           {(Object.keys(ROLE_FILTERS) as RoleFilter[]).map((k) => (

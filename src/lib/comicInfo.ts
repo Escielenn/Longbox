@@ -52,6 +52,8 @@ export interface ComicInfo {
   characters?: string[];
   teams?: string[];
   storyArc?: string[];
+  /** Each story arc's part number, in the same order as storyArc (ComicInfo 2.1). */
+  storyArcNumber?: string[];
   creators: Creators;
 }
 
@@ -75,6 +77,7 @@ const FIELD_MAP: Record<string, keyof ComicInfo | CreatorRole> = {
   characters: 'characters',
   teams: 'teams',
   storyarc: 'storyArc',
+  storyarcnumber: 'storyArcNumber',
   writer: 'writer',
   penciller: 'penciller',
   inker: 'inker',
@@ -87,6 +90,8 @@ const FIELD_MAP: Record<string, keyof ComicInfo | CreatorRole> = {
 
 const NUMERIC_FIELDS = new Set<string>(['count', 'volume', 'year', 'month', 'pageCount']);
 const LIST_FIELDS = new Set<string>(['genre', 'characters', 'teams', 'storyArc']);
+/** Lists that keep every entry in place (StoryArcNumber lines up with StoryArc). */
+const PARALLEL_FIELDS = new Set<string>(['storyArcNumber']);
 const ROLE_SET = new Set<string>(CREATOR_ROLES);
 
 export function decodeXmlEntities(s: string): string {
@@ -142,6 +147,8 @@ export function parseComicInfo(xml: string): ComicInfo | null {
     } else if (NUMERIC_FIELDS.has(key)) {
       const n = parseInt(value, 10);
       if (Number.isFinite(n) && n > 0) (info as unknown as Record<string, unknown>)[key] = n;
+    } else if (PARALLEL_FIELDS.has(key)) {
+      (info as unknown as Record<string, unknown>)[key] = value.split(/[,;]/).map((p) => p.trim());
     } else if (LIST_FIELDS.has(key)) {
       const list = splitList(value);
       if (list.length) (info as unknown as Record<string, unknown>)[key] = list;

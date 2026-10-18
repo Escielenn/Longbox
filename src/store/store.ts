@@ -4,7 +4,8 @@
  * cached in IndexedDB, and saved to Dropbox shortly after.
  */
 import { create } from 'zustand';
-import { fetchIssueCovers, fetchVolume } from '../lib/comicvine';
+import { CV_DETAIL_VERSION, fetchArc, fetchIssueCovers, fetchVolume } from '../lib/comicvine';
+import { configureDetails } from '../lib/cvDetails';
 import { configureCovers, refreshCustomCovers, resetRemoteCoverIndex, META_VERSION } from '../lib/covers';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
@@ -30,6 +31,8 @@ import {
   type Bookmark,
   type ComicMeta,
   type ComicOverride,
+  type CvArc,
+  type CvIssueDetail,
   type CvVolume,
   type FileEntry,
   type IssueNote,
@@ -164,6 +167,14 @@ interface StoreActions {
   loadCvCovers(volumeId: number, fresh?: boolean): Promise<number>;
   /** Fetch a matched volume again: its issue list, credits and covers. */
   refreshCvVolume(volumeId: number): Promise<{ issues: number; covers: number }>;
+  /** Fetch a matched volume's description, cast and issue ids if this record predates them. */
+  ensureCvDetails(volumeId: number): Promise<void>;
+  /** Keep one issue's ComicVine details. */
+  recordCvIssue(detail: CvIssueDetail): void;
+  /** Fetch a ComicVine storyline with all its issues and add it to your storylines. */
+  addStoryline(arcId: number, fresh?: boolean): Promise<CvArc>;
+  /** Take a storyline off your storylines, or put it back. */
+  setStorylineHidden(arcId: number, hidden: boolean): void;
   setIssueNotes(targets: NoteTarget[], patch: NotePatch): void;
   /** Adds a bookmark, or removes it if the page already has one. Resolves to true when added. */
   toggleBookmark(fileId: string, page: number): boolean;
@@ -174,12 +185,26 @@ interface StoreActions {
 
 export type Store = StoreData & StoreActions;
 
-const emptyLibrary: Library = { comics: [], byId: new Map(), series: [], seriesByKey: new Map(), creators: [], creatorsByKey: new Map(), bookmarks: [], publishers: [] };
+const emptyLibrary: Library = {
+  comics: [],
+  byId: new Map(),
+  series: [],
+  seriesByKey: new Map(),
+  creators: [],
+  creatorsByKey: new Map(),
+  characters: [],
+  charactersByKey: new Map(),
+  storylines: [],
+  storylinesByKey: new Map(),
+  bookmarks: [],
+  publishers: [],
+};
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let stateSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let metaSaveDue = 0;
 let collectionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let stateDirty = false;
 let metaDirty = false;
@@ -192,6 +217,9 @@ let lastPull = 0;
 let refreshing = false;
 /** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
 const coverFetches = new Map<number, Promise<number>>();
+/** Volume detail and storyline lookups in flight, the same way. */
+const detailFetches = new Map<number, Promise<void>>();
+const arcFetches = new Map<number, Promise<CvArc>>();
 
 export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
@@ -206,6 +234,8 @@ export const useStore = create<Store>()((set, get) => {
         comicOverrides: state.comicOverrides,
         seriesOverrides: state.seriesOverrides,
         cv: meta.cv,
+        cvIssues: meta.cvIssues ?? {},
+        arcs: meta.arcs ?? {},
         gapStart: state.settings.gapStart,
         notes: collection.notes,
         bookmarks: collection.bookmarks,
@@ -333,7 +363,12 @@ export const useStore = create<Store>()((set, get) => {
 
   function scheduleMetaSave(delay = 8000) {
     metaDirty = true;
-    if (metaSaveTimer) return;
+    const due = Date.now() + delay;
+    // A save already on its way goes out sooner if this change asks for that (a storyline you
+    // added shouldn't wait behind a slow trickle of background lookups).
+    if (metaSaveTimer && due >= metaSaveDue) return;
+    if (metaSaveTimer) clearTimeout(metaSaveTimer);
+    metaSaveDue = due;
     metaSaveTimer = setTimeout(() => {
       metaSaveTimer = null;
       void saveMeta();
@@ -401,6 +436,12 @@ export const useStore = create<Store>()((set, get) => {
       if (get().phase === 'boot') set({ phase: get().state.settings.roots.length ? 'ready' : 'folders' });
     }
   }
+
+  configureDetails({
+    key: () => get().state.settings.comicvineKey,
+    has: (id) => !!get().meta.cvIssues?.[String(id)],
+    record: (detail) => get().recordCvIssue(detail),
+  });
 
   configureCovers({
     coversDir: `${STATE_DIR}/covers`,
@@ -715,6 +756,56 @@ export const useStore = create<Store>()((set, get) => {
       })().finally(() => coverFetches.delete(volumeId));
       coverFetches.set(volumeId, job);
       return job;
+    },
+
+    ensureCvDetails(volumeId) {
+      const vol = get().meta.cv[String(volumeId)];
+      if (!vol || (vol.detailV ?? 0) >= CV_DETAIL_VERSION) return Promise.resolve();
+      const running = detailFetches.get(volumeId);
+      if (running) return running;
+      const job = (async () => {
+        const key = get().state.settings.comicvineKey;
+        if (!key) return;
+        get().setCvVolume(await fetchVolume(key, volumeId));
+      })().finally(() => detailFetches.delete(volumeId));
+      detailFetches.set(volumeId, job);
+      return job;
+    },
+
+    recordCvIssue(detail) {
+      const meta = get().meta;
+      set({ meta: { ...meta, cvIssues: { ...(meta.cvIssues ?? {}), [String(detail.id)]: detail } } });
+      rebuildSoon(400);
+      persistLocal();
+      scheduleMetaSave(10000);
+    },
+
+    addStoryline(arcId, fresh) {
+      const running = arcFetches.get(arcId);
+      if (running) return running;
+      const job = (async () => {
+        const key = get().state.settings.comicvineKey;
+        if (!key) throw new Error('Add a ComicVine key in Settings first.');
+        const arc = await fetchArc(key, arcId, fresh);
+        const meta = get().meta;
+        set({ meta: { ...meta, arcs: { ...(meta.arcs ?? {}), [String(arc.id)]: { ...arc, hidden: false } } } });
+        rebuildNow();
+        persistLocal();
+        scheduleMetaSave(1000);
+        return arc;
+      })().finally(() => arcFetches.delete(arcId));
+      arcFetches.set(arcId, job);
+      return job;
+    },
+
+    setStorylineHidden(arcId, hidden) {
+      const meta = get().meta;
+      const arc = meta.arcs?.[String(arcId)];
+      if (!arc) return;
+      set({ meta: { ...meta, arcs: { ...meta.arcs, [String(arcId)]: { ...arc, hidden, updatedAt: Date.now() } } } });
+      rebuildNow();
+      persistLocal();
+      scheduleMetaSave(1000);
     },
 
     async refreshCvVolume(volumeId) {

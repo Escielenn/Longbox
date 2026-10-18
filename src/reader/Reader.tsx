@@ -4,8 +4,8 @@ import { Icon } from '../components/Icon';
 import { toast, ToastHost } from '../components/Toast';
 import { coverUrl } from '../lib/covers';
 import { bytes, issueLabel } from '../lib/format';
-import type { Comic, Series } from '../lib/library';
-import { clearReaderPage, closeReader, replaceReader, routeHref } from '../router';
+import { gapLabel, nextInStoryline, type Comic, type Series } from '../lib/library';
+import { clearReaderPage, closeReader, replaceReader, routeHref, useLocation } from '../router';
 import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
 import { useComicArchive, type LoadedPage } from './useComicArchive';
@@ -576,6 +576,11 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   }, [ready, continuous]);
 
   const { next, skipped } = nextInSeries(series, comic);
+  // Opened from a storyline: the next issue is the next one in its reading order.
+  const loc = useLocation();
+  const storyline = useStore((s) => (loc.route.name === 'storylineDetail' ? s.library.storylinesByKey.get(loc.route.key) : undefined));
+  const inStoryline = storyline ? nextInStoryline(storyline, comic.id) : null;
+  const storylineNext = inStoryline?.next ?? null;
   const cover = coverUrl(comic.file.hash);
   const title = `${comic.seriesName} ${issueLabel(comic)}`;
   const pageLabel = current.length > 1 ? `${current[0] + 1}–${current[current.length - 1] + 1}` : `${current[0] + 1}`;
@@ -749,19 +754,38 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
                 }}
               />
             </div>
-            {next ? (
+            {storyline ? (
+              storylineNext ? (
+                <>
+                  {inStoryline!.skipped.length ? (
+                    <p className="reader-end-note">
+                      {inStoryline!.skipped.length === 1
+                        ? `${gapLabel(inStoryline!.skipped[0])} comes next in ${storyline.name}, and it isn’t in your collection.`
+                        : `${inStoryline!.skipped.length} issues of ${storyline.name} come before the next one you have: ${inStoryline!.skipped.slice(0, 3).map(gapLabel).join(', ')}${inStoryline!.skipped.length > 3 ? '…' : ''}`}
+                    </p>
+                  ) : null}
+                  <button type="button" className="button button-primary button-large" onClick={() => replaceReader(storylineNext.id)} autoFocus>
+                    Next in {storyline.name}: {storylineNext.seriesName} {issueLabel(storylineNext)}
+                  </button>
+                </>
+              ) : (
+                <p className="reader-end-note">That’s the last issue of {storyline.name} in your collection.</p>
+              )
+            ) : null}
+            {next && next.id !== storylineNext?.id ? (
               <>
-                {skipped.length ? (
+                {skipped.length && !storyline ? (
                   <p className="reader-end-note">
                     {skipped.length === 1 ? `#${skipped[0]} isn’t in your collection.` : `#${skipped[0]} to #${skipped[skipped.length - 1]} aren’t in your collection.`}
                   </p>
                 ) : null}
-                <button type="button" className="button button-primary button-large" onClick={() => replaceReader(next.id)} autoFocus>
-                  Read {issueLabel(next)}
+                <button type="button" className={`button button-large${storyline ? '' : ' button-primary'}`} onClick={() => replaceReader(next.id)} autoFocus={!storyline}>
+                  {storyline ? `Next in ${series?.name ?? 'the series'}: ` : 'Read '}
+                  {issueLabel(next)}
                   {next.title ? `: ${next.title}` : ''}
                 </button>
               </>
-            ) : series && series.comics.length > 1 ? (
+            ) : !storyline && series && series.comics.length > 1 ? (
               <p className="reader-end-note">That’s the last issue of {series.name} in your collection.</p>
             ) : null}
             <div className="button-row">

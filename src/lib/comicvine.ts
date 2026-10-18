@@ -1,10 +1,16 @@
 /**
  * Optional series matching with ComicVine: the full issue list of a run (for
- * exact gaps, including #0 and point issues) and the people who worked on it.
+ * exact gaps, including #0 and point issues), the people who worked on it, its
+ * cast and description, one issue's details, and storylines (story arcs) that
+ * run through many series.
  */
+import { cvText } from './cvText';
 import { issueKey } from './gaps';
 import { normalizeIssueNumber } from './parseFilename';
-import type { CvVolume } from './types';
+import type { CvArc, CvArcIssue, CvIssueDetail, CvRef, CvVolume } from './types';
+
+/** Bumped when fetchVolume gathers more; matched series fetched before are fetched again. */
+export const CV_DETAIL_VERSION = 1;
 
 export interface CvCandidate {
   id: number;
@@ -17,17 +23,31 @@ export interface CvCandidate {
   deck: string | null;
 }
 
+interface RawRef {
+  id?: number;
+  name?: string | null;
+  count?: string | number;
+  issue_number?: string | null;
+}
+
+type RawImage = { thumb_url?: string; small_url?: string; medium_url?: string; original_url?: string } | null;
+
 interface RawVolume {
   id: number;
   name: string;
   start_year: string | null;
   publisher: { name: string } | null;
   count_of_issues: number;
-  image?: { thumb_url?: string; small_url?: string } | null;
+  image?: RawImage;
   site_detail_url?: string | null;
   deck?: string | null;
-  issues?: Array<{ issue_number: string | null }>;
-  people?: Array<{ name: string; count?: string | number }>;
+  description?: string | null;
+  issues?: RawRef[];
+  // ComicVine's documentation and its answers name these two ways; Longbox asks for both.
+  people?: RawRef[];
+  person_credits?: RawRef[];
+  characters?: RawRef[];
+  character_credits?: RawRef[];
 }
 
 async function call<T>(key: string, params: Record<string, string>): Promise<T> {
@@ -45,8 +65,13 @@ async function callFull<T>(key: string, params: Record<string, string>): Promise
   }
   const body = (await res.json().catch(() => ({}))) as { error?: string; results?: unknown };
   if (!res.ok) {
-    if (res.status === 404) throw new Error('ComicVine lookups need the deployed app (they run through a Vercel function).');
-    throw new Error(body.error || `ComicVine lookup failed (${res.status}).`);
+    const message =
+      res.status === 404
+        ? 'ComicVine lookups need the deployed app (they run through a Vercel function).'
+        : res.status === 429
+          ? 'ComicVine’s hourly limit is used up. Try again in a little while.'
+          : body.error || `ComicVine lookup failed (${res.status}).`;
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return body as T;
 }
@@ -74,13 +99,49 @@ function freshness(fresh?: boolean): Record<string, string> {
   return fresh ? { t: String(Date.now()) } : {};
 }
 
+/** Named references (characters, teams, arcs), first few only, without blanks or repeats. */
+function refs(list: RawRef[] | null | undefined, max: number): CvRef[] {
+  const seen = new Set<number>();
+  const out: CvRef[] = [];
+  for (const r of list ?? []) {
+    const name = r?.name?.trim();
+    if (!r?.id || !name || seen.has(r.id)) continue;
+    seen.add(r.id);
+    out.push({ id: r.id, name });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Where a cover image is, packed (see packCvImage), skipping ComicVine's placeholder. */
+function imageOf(image: RawImage | undefined, sizes: Array<'medium_url' | 'small_url' | 'original_url' | 'thumb_url'> = ['medium_url', 'small_url', 'original_url']): string | null {
+  for (const size of sizes) {
+    const url = image?.[size];
+    if (url && /^https?:\/\//i.test(url) && !isPlaceholderImage(url)) return packCvImage(url);
+  }
+  return null;
+}
+
 export async function fetchVolume(key: string, id: number, fresh?: boolean): Promise<CvVolume> {
   const v = await call<RawVolume>(key, { kind: 'volume', id: String(id), ...freshness(fresh) });
-  const issues = (v.issues ?? [])
-    .map((i) => i.issue_number?.trim())
-    .filter((n): n is string => !!n)
-    .map((n) => normalizeIssueNumber(n)?.number ?? n);
+  const issues: string[] = [];
+  const issueIds: Record<string, number> = {};
+  for (const i of v.issues ?? []) {
+    const raw = i.issue_number?.trim();
+    if (!raw) continue;
+    const n = normalizeIssueNumber(raw);
+    issues.push(n?.number ?? raw);
+    if (n && i.id) {
+      const k = issueKey(n.number, n.value);
+      if (!issueIds[k] || n.number === k) issueIds[k] = i.id;
+    }
+  }
   const c = toCandidate(v);
+  const characters = (v.characters ?? v.character_credits ?? [])
+    .filter((r) => r?.id && r.name?.trim())
+    .map((r) => ({ id: r.id!, name: r.name!.trim(), count: Number(r.count ?? 0) || 0 }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 50);
   return {
     id: c.id,
     name: c.name,
@@ -88,10 +149,179 @@ export async function fetchVolume(key: string, id: number, fresh?: boolean): Pro
     publisher: c.publisher,
     countOfIssues: c.count,
     issues: [...new Set(issues)],
-    people: (v.people ?? []).map((p) => ({ name: p.name, count: Number(p.count ?? 0) || 0 })),
+    people: (v.people ?? v.person_credits ?? []).filter((p) => p?.name).map((p) => ({ name: p.name!.trim(), count: Number(p.count ?? 0) || 0 })),
     url: c.url,
     image: c.image,
     fetchedAt: Date.now(),
+    deck: v.deck?.trim() || null,
+    description: cvText(v.description, 1500),
+    characters,
+    issueIds,
+    detailV: CV_DETAIL_VERSION,
+  };
+}
+
+interface RawIssueDetail {
+  id?: number;
+  issue_number?: string | null;
+  name?: string | null;
+  deck?: string | null;
+  description?: string | null;
+  cover_date?: string | null;
+  site_detail_url?: string | null;
+  volume?: { id?: number; name?: string } | null;
+  character_credits?: RawRef[];
+  team_credits?: RawRef[];
+  story_arc_credits?: RawRef[];
+}
+
+/** One issue's description, cast and storylines. */
+export async function fetchIssueDetail(key: string, issueId: number): Promise<CvIssueDetail> {
+  const i = await call<RawIssueDetail | null>(key, { kind: 'issue', id: String(issueId) });
+  if (!i) throw new Error('ComicVine has no issue with that id.');
+  const raw = i.issue_number?.trim() || null;
+  return {
+    id: i.id ?? issueId,
+    volumeId: i.volume?.id ?? null,
+    number: raw ? (normalizeIssueNumber(raw)?.number ?? raw) : null,
+    name: i.name?.trim() || null,
+    deck: i.deck?.trim() || null,
+    description: cvText(i.description, 1200),
+    coverDate: i.cover_date ?? null,
+    characters: refs(i.character_credits, 60),
+    teams: refs(i.team_credits, 20),
+    arcs: refs(i.story_arc_credits, 12),
+    url: i.site_detail_url ?? null,
+    fetchedAt: Date.now(),
+  };
+}
+
+export interface CvArcCandidate {
+  id: number;
+  name: string;
+  publisher: string | null;
+  deck: string | null;
+  /** How many issues ComicVine counts in the storyline. */
+  count: number;
+  image: string | null;
+  url: string | null;
+  /** The issue it starts in, as ComicVine names it. */
+  firstIssue: string | null;
+}
+
+interface RawArc {
+  id: number;
+  name: string;
+  publisher?: { name?: string } | null;
+  deck?: string | null;
+  description?: string | null;
+  image?: RawImage;
+  site_detail_url?: string | null;
+  count_of_issue_appearances?: number | string | null;
+  first_appeared_in_issue?: RawRef | null;
+  issues?: RawRef[];
+}
+
+/** Look for storylines (story arcs) by name. */
+export async function searchArcs(key: string, query: string): Promise<CvArcCandidate[]> {
+  const results = await call<RawArc[]>(key, { kind: 'arcs', query });
+  return (results ?? [])
+    .filter((a) => a?.id && a.name)
+    .map((a) => ({
+      id: a.id,
+      name: a.name.trim(),
+      publisher: a.publisher?.name ?? null,
+      deck: a.deck?.trim() || null,
+      count: Number(a.count_of_issue_appearances ?? 0) || 0,
+      image: a.image?.small_url ?? a.image?.thumb_url ?? null,
+      url: a.site_detail_url ?? null,
+      firstIssue: a.first_appeared_in_issue?.name?.trim() || null,
+    }));
+}
+
+interface RawIssueListItem {
+  id: number;
+  issue_number?: string | null;
+  name?: string | null;
+  cover_date?: string | null;
+  store_date?: string | null;
+  volume?: { id?: number; name?: string } | null;
+  image?: RawImage;
+}
+
+/**
+ * ComicVine doesn't promise an order for a story arc's issues. When its list
+ * already runs by date it's taken as the reading order; otherwise issues go
+ * by cover date (ties keep ComicVine's order).
+ */
+export function readingOrder(issues: CvArcIssue[]): CvArcIssue[] {
+  const dated = issues.filter((i) => i.coverDate);
+  let ordered = 0;
+  let pairs = 0;
+  for (let k = 1; k < dated.length; k++) {
+    pairs++;
+    if ((dated[k - 1].coverDate ?? '') <= (dated[k].coverDate ?? '')) ordered++;
+  }
+  if (pairs === 0 || ordered / pairs >= 0.9) return issues;
+  return issues
+    .map((issue, at) => ({ issue, at }))
+    .sort((a, b) => {
+      const ad = a.issue.coverDate ?? '9999';
+      const bd = b.issue.coverDate ?? '9999';
+      return ad < bd ? -1 : ad > bd ? 1 : a.at - b.at;
+    })
+    .map((x) => x.issue);
+}
+
+/**
+ * A storyline with every issue in it. ComicVine lists a story arc's issues
+ * by id only, so their series, numbers and dates are looked up 100 at a time.
+ */
+export async function fetchArc(key: string, arcId: number, fresh?: boolean): Promise<CvArc> {
+  const a = await call<RawArc | null>(key, { kind: 'arc', id: String(arcId), ...freshness(fresh) });
+  if (!a) throw new Error('ComicVine has no storyline with that id.');
+  const listed = (a.issues ?? []).filter((r): r is RawRef & { id: number } => !!r?.id);
+  const seen = new Set<number>();
+  const unique = listed.filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)));
+  const found = new Map<number, RawIssueListItem>();
+  for (let at = 0; at < unique.length; at += 100) {
+    const batch = unique.slice(at, at + 100).map((r) => r.id);
+    try {
+      const page = await callFull<{ results?: RawIssueListItem[] }>(key, { kind: 'issues', ids: batch.join('|'), ...freshness(fresh) });
+      for (const r of page.results ?? []) if (r?.id) found.set(r.id, r);
+    } catch (err) {
+      // The storyline still lists its issues by name without their series.
+      if (!found.size) console.warn(`ComicVine storyline issues: ${(err as Error).message}`);
+      break;
+    }
+  }
+  const issues: CvArcIssue[] = unique.map((r) => {
+    const d = found.get(r.id);
+    const raw = (d?.issue_number ?? r.issue_number ?? '').trim();
+    const entry: CvArcIssue = { id: r.id, name: (d?.name ?? r.name ?? null)?.trim() || null };
+    if (raw) entry.number = normalizeIssueNumber(raw)?.number ?? raw;
+    if (d?.volume?.id) {
+      entry.volumeId = d.volume.id;
+      entry.volumeName = d.volume.name?.trim() || undefined;
+    }
+    if (d) {
+      entry.coverDate = d.cover_date ?? d.store_date ?? null;
+      entry.image = imageOf(d.image);
+    }
+    return entry;
+  });
+  const now = Date.now();
+  return {
+    id: a.id ?? arcId,
+    name: a.name?.trim() || 'Untitled storyline',
+    publisher: a.publisher?.name ?? null,
+    deck: a.deck?.trim() || null,
+    description: cvText(a.description, 1500),
+    image: imageOf(a.image),
+    url: a.site_detail_url ?? null,
+    issues: readingOrder(issues),
+    fetchedAt: now,
+    updatedAt: now,
   };
 }
 

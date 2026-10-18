@@ -92,3 +92,31 @@ describe('ComicVine covers', () => {
     expect(metaHasNews(local, mergeMeta(remote, local))).toBe(false);
   });
 });
+
+describe('storylines and issue details', () => {
+  const arc = { id: 5, name: 'Secret Wars', publisher: 'Marvel', deck: null, description: '', image: null, url: null, issues: [], fetchedAt: 10, updatedAt: 10 };
+
+  it('takes the newer storyline change, including taking it off', () => {
+    const a = { ...emptyMeta(), arcs: { '5': arc } };
+    const b = { ...emptyMeta(), arcs: { '5': { ...arc, hidden: true, updatedAt: 20 } } };
+    expect(mergeMeta(a, b).arcs?.['5'].hidden).toBe(true);
+    expect(mergeMeta(b, a).arcs?.['5'].hidden).toBe(true);
+    expect(metaHasNews(b, a)).toBe(true);
+    expect(metaHasNews(a, b)).toBe(false);
+  });
+
+  it('keeps issue details from both devices and syncs new ones', () => {
+    const detail = { id: 1, volumeId: 2, number: '1', name: null, deck: null, description: '', coverDate: null, characters: [], teams: [], arcs: [], url: null, fetchedAt: 5 };
+    const a = { ...emptyMeta(), cvIssues: { '1': detail } };
+    const b = { ...emptyMeta(), cvIssues: { '2': { ...detail, id: 2 } } };
+    const m = mergeMeta(a, b);
+    expect(Object.keys(m.cvIssues ?? {}).sort()).toEqual(['1', '2']);
+    expect(metaHasNews(a, b)).toBe(true);
+    expect(metaHasNews(m, m)).toBe(false);
+  });
+
+  it('keeps parts of metadata.json this version doesn’t know about', () => {
+    const remote = { ...emptyMeta(), future: { x: 1 } } as unknown as ReturnType<typeof emptyMeta>;
+    expect((mergeMeta(emptyMeta(), remote) as unknown as { future: unknown }).future).toEqual({ x: 1 });
+  });
+});

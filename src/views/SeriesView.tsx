@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Expandable } from '../components/About';
 import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
@@ -12,6 +13,9 @@ import { ChecklistLegend, RunChecklist } from '../components/RunChecklist';
 import { EmptyState } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { ROLE_LABELS, type CreatorRole } from '../lib/comicInfo';
+import { CV_DETAIL_VERSION } from '../lib/comicvine';
+import { lookUpIssues } from '../lib/cvDetails';
+import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { describeMissing, type RunCell } from '../lib/gaps';
 import { creatorKey, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
@@ -20,6 +24,17 @@ import { useStore } from '../store/store';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
 const coversAsked = new Set<number>();
+/** Matched volumes whose description and cast this session already asked for. */
+const detailsAsked = new Set<number>();
+
+/** Who's in a series: ComicVine's cast for the run, or else the characters tagged in your issues. */
+function seriesCast(series: Series): string[] {
+  if (series.cv?.characters?.length) return series.cv.characters.map((c) => c.name);
+  const tally = new Map<string, number>();
+  for (const c of series.comics) for (const n of [...c.teams, ...c.characters]) tally.set(n, (tally.get(n) ?? 0) + 1);
+  return [...tally.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n);
+}
+
 /** Covers are looked up again after this long, for issues scanned since. */
 const COVERS_STALE = 30 * 24 * 60 * 60 * 1000;
 
@@ -50,6 +65,30 @@ function primaryAction(series: Series): { comic: Comic; verb: string } {
   const firstUnread = series.comics.find((c) => c.status !== 'read');
   if (firstUnread) return { comic: firstUnread, verb: series.readCount ? 'Read next' : 'Start reading' };
   return { comic: series.comics[0], verb: 'Read again' };
+}
+
+/** Links in a line, "and 12 more" after the first few (a click shows them all). */
+function InlineLinks({ items, max }: { items: Array<{ href: string; label: string }>; max: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, max);
+  return (
+    <>
+      {shown.map((it, i) => (
+        <span key={it.href}>
+          {i ? ', ' : ''}
+          <a href={it.href}>{it.label}</a>
+        </span>
+      ))}
+      {items.length > shown.length ? (
+        <>
+          {' '}
+          <button type="button" className="text-button inline-more" onClick={() => setAll(true)}>
+            and {items.length - shown.length} more
+          </button>
+        </>
+      ) : null}
+    </>
+  );
 }
 
 function CreditRows({ series }: { series: Series }) {
@@ -105,7 +144,19 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const cvKey = useStore((s) => s.state.settings.comicvineKey);
   const loadCvCovers = useStore((s) => s.loadCvCovers);
   const refreshCvVolume = useStore((s) => s.refreshCvVolume);
+  const ensureCvDetails = useStore((s) => s.ensureCvDetails);
+  const allStorylines = useStore((s) => s.library.storylines);
+  const lookups = useLookupProgress();
   const cvVol = series?.cv ?? null;
+  const storylines = useMemo(() => (series ? allStorylines.filter((st) => st.seriesKeys.includes(series.key)) : []), [allStorylines, series]);
+
+  // A series matched before Longbox kept descriptions and casts gets them the first time it's opened.
+  useEffect(() => {
+    if (!cvVol || !cvKey || detailsAsked.has(cvVol.id) || (cvVol.detailV ?? 0) >= CV_DETAIL_VERSION) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    detailsAsked.add(cvVol.id);
+    ensureCvDetails(cvVol.id).catch((err) => console.warn(`ComicVine details: ${(err as Error).message}`));
+  }, [cvVol, cvKey, ensureCvDetails]);
 
   // A series matched before covers were fetched (or long ago) gets them the first time it's opened.
   useEffect(() => {
@@ -155,6 +206,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
     return it.comic.bookmarks.length > 0;
   });
   const letter = (sortableName(series.name).match(/[a-z0-9]/i)?.[0] ?? '#').toUpperCase();
+  const cast = seriesCast(series);
+  const lookupIds = series.cv ? series.comics.filter((c) => c.cvIssueId && !c.cvDetail).map((c) => c.cvIssueId!) : [];
   const reading = action.comic.status === 'reading' && action.comic.reading ? `, page ${action.comic.reading.page + 1}` : '';
 
   return (
@@ -194,6 +247,22 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                 </dd>
               </div>
               <CreditRows series={series} />
+              {cast.length ? (
+                <div className="card-row">
+                  <dt>Characters</dt>
+                  <dd>
+                    <InlineLinks items={cast.map((n) => ({ href: routeHref({ name: 'characterDetail', key: creatorKey(n) }), label: n }))} max={6} />
+                  </dd>
+                </div>
+              ) : null}
+              {storylines.length ? (
+                <div className="card-row">
+                  <dt>Storylines</dt>
+                  <dd>
+                    <InlineLinks items={storylines.map((st) => ({ href: routeHref({ name: 'storylineDetail', key: st.key }), label: st.name }))} max={4} />
+                  </dd>
+                </div>
+              ) : null}
               <div className="card-row">
                 <dt>Rating</dt>
                 <dd className="card-rating">
@@ -270,6 +339,22 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                         },
                       ]
                     : []),
+                  ...(series.cv && cvKey && lookupIds.length
+                    ? [
+                        {
+                          label: `Look up ${plural(lookupIds.length, 'issue')} on ComicVine`,
+                          icon: 'mask' as const,
+                          onSelect: () => {
+                            const n = lookUpIssues(lookupIds);
+                            toast(
+                              n
+                                ? `Looking up ${plural(n, 'issue')} on ComicVine. Descriptions, characters and storylines fill in as they arrive.`
+                                : 'Those are already being looked up',
+                            );
+                          },
+                        },
+                      ]
+                    : []),
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
                   { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
                   {
@@ -287,6 +372,16 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
           </div>
         </div>
       </header>
+
+      {series.cv?.description || series.cv?.deck ? (
+        <section className="about-panel" aria-label="About the series">
+          <div className="section-head">
+            <h2>About</h2>
+          </div>
+          {series.cv.deck ? <p className="about-deck">{series.cv.deck}</p> : null}
+          {series.cv.description ? <Expandable text={series.cv.description} source="comicvine" url={series.cv.url} limit={420} /> : null}
+        </section>
+      ) : null}
 
       {run.cells.length ? (
         <section className="run-panel" aria-label="Checklist">
@@ -350,6 +445,12 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
             )}
           </div>
         </div>
+        {lookups?.running && series.comics.some((c) => c.cvIssueId && lookupIds.includes(c.cvIssueId)) ? (
+          <p className="lookup-status" role="status">
+            Looking up issues on ComicVine: {lookups.done.toLocaleString()} of {lookups.total.toLocaleString()}
+            {lookups.pausedUntil ? `. ${pausedText(lookups)}` : ''}
+          </p>
+        ) : null}
         <div className="issue-grid">
           {visible.map((item) =>
             item.kind === 'comic' ? (

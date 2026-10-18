@@ -3,10 +3,15 @@ import { IssueTile } from '../components/IssueTile';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural } from '../lib/format';
+import type { Storyline } from '../lib/library';
 import { searchLibrary } from '../lib/search';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
 import { roleLabel } from './CreatorsView';
+
+function storylineSummary(st: Storyline): string {
+  return st.total != null ? `${st.owned} of ${plural(st.total, 'issue')}` : plural(st.owned, 'issue');
+}
 
 export function SearchView({ q }: { q: string }) {
   const library = useStore((s) => s.library);
@@ -14,7 +19,9 @@ export function SearchView({ q }: { q: string }) {
   const series = hits.series.map((k) => library.seriesByKey.get(k)!).filter(Boolean).slice(0, 24);
   const creators = hits.creators.map((k) => library.creatorsByKey.get(k)!).filter(Boolean).slice(0, 30);
   const comics = hits.comics.map((id) => library.byId.get(id)!).filter(Boolean).slice(0, 60);
-  const none = !series.length && !creators.length && !comics.length;
+  const characters = hits.characters.map((k) => library.charactersByKey.get(k)!).filter(Boolean).slice(0, 30);
+  const storylines = hits.storylines.map((k) => library.storylinesByKey.get(k)!).filter(Boolean).slice(0, 20);
+  const none = !series.length && !creators.length && !comics.length && !characters.length && !storylines.length;
 
   return (
     <div className="page">
@@ -23,6 +30,43 @@ export function SearchView({ q }: { q: string }) {
         <EmptyState title="Nothing found">
           <p>Search matches series titles, story titles, issue numbers, creators, characters and story arcs.</p>
         </EmptyState>
+      ) : null}
+      {storylines.length ? (
+        <section aria-label="Storylines">
+          <div className="section-head">
+            <h2>Storylines</h2>
+          </div>
+          <ul className="chip-list">
+            {storylines.map((st) => (
+              <li key={st.key}>
+                <a className="chip" href={routeHref({ name: 'storylineDetail', key: st.key })}>
+                  <strong>{st.name}</strong>
+                  <span className="muted">{storylineSummary(st)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {characters.length ? (
+        <section aria-label="Characters">
+          <div className="section-head">
+            <h2>Characters</h2>
+          </div>
+          <ul className="chip-list">
+            {characters.map((c) => (
+              <li key={c.key}>
+                <a className="chip" href={routeHref({ name: 'characterDetail', key: c.key })}>
+                  <strong>{c.name}</strong>
+                  <span className="muted">
+                    {c.team ? 'Team, ' : ''}
+                    {c.comicIds.length ? plural(c.comicIds.length, 'issue') : `in ${plural(c.series.length, 'series', 'series')}`}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
       {creators.length ? (
         <section aria-label="Creators">

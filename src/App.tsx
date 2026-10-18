@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Mark } from './components/Icon';
 import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
@@ -16,6 +16,12 @@ import { SearchView } from './views/SearchView';
 import { SeriesListView } from './views/SeriesListView';
 import { SeriesView } from './views/SeriesView';
 import { SettingsView } from './views/SettingsView';
+
+// Loaded when first opened, to keep the first load small.
+const StorylinesView = lazy(() => import('./views/StorylinesView').then((m) => ({ default: m.StorylinesView })));
+const StorylineView = lazy(() => import('./views/StorylineView').then((m) => ({ default: m.StorylineView })));
+const CharactersView = lazy(() => import('./views/CharactersView').then((m) => ({ default: m.CharactersView })));
+const CharacterView = lazy(() => import('./views/CharacterView').then((m) => ({ default: m.CharacterView })));
 
 function useTheme() {
   const theme = useStore((s) => s.local.theme);
@@ -44,6 +50,30 @@ function Routes() {
       return <CreatorsView />;
     case 'creatorDetail':
       return <CreatorView creator={r.key} />;
+    case 'storylines':
+      return (
+        <Suspense fallback={null}>
+          <StorylinesView />
+        </Suspense>
+      );
+    case 'storylineDetail':
+      return (
+        <Suspense fallback={null}>
+          <StorylineView storylineKey={r.key} />
+        </Suspense>
+      );
+    case 'characters':
+      return (
+        <Suspense fallback={null}>
+          <CharactersView />
+        </Suspense>
+      );
+    case 'characterDetail':
+      return (
+        <Suspense fallback={null}>
+          <CharacterView characterKey={r.key} />
+        </Suspense>
+      );
     case 'gaps':
       return <GapsView />;
     case 'bookmarks':

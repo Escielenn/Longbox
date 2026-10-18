@@ -82,6 +82,69 @@ export interface CvVolume {
   /** Cover image of each issue, by issue key (see issueKey), for showing missing issues. */
   covers?: Record<string, string>;
   coversAt?: number;
+  /** ComicVine's one-line summary of the series. */
+  deck?: string | null;
+  /** ComicVine's description as plain text (paragraphs split by blank lines), trimmed. */
+  description?: string;
+  /** Characters ComicVine lists for the run, most frequent first, with how many issues each is in. */
+  characters?: Array<{ id: number; name: string; count: number }>;
+  /** ComicVine issue ids by issue key, for looking up one issue's details. */
+  issueIds?: Record<string, number>;
+  /** Version of the fields fetched with the volume (see CV_DETAIL_VERSION); older records are fetched again. */
+  detailV?: number;
+}
+
+/** A character, team or story arc as ComicVine names it. */
+export interface CvRef {
+  id: number;
+  name: string;
+}
+
+/** One issue's details from ComicVine: what it's about, who's in it, which storylines it's part of. */
+export interface CvIssueDetail {
+  id: number;
+  volumeId: number | null;
+  number: string | null;
+  name: string | null;
+  deck: string | null;
+  /** Plain text, trimmed. */
+  description: string;
+  coverDate: string | null;
+  characters: CvRef[];
+  teams: CvRef[];
+  arcs: CvRef[];
+  url: string | null;
+  fetchedAt: number;
+}
+
+/** An issue in a ComicVine story arc. */
+export interface CvArcIssue {
+  id: number;
+  /** Missing until the issue's series and number were looked up. */
+  volumeId?: number;
+  volumeName?: string;
+  number?: string;
+  coverDate?: string | null;
+  name?: string | null;
+  /** Packed cover URL (see packCvImage). */
+  image?: string | null;
+}
+
+/** A storyline from ComicVine (a story arc), which can run through many series. */
+export interface CvArc {
+  id: number;
+  name: string;
+  publisher: string | null;
+  deck: string | null;
+  description: string;
+  image: string | null;
+  url: string | null;
+  /** Reading order. */
+  issues: CvArcIssue[];
+  fetchedAt: number;
+  /** Taken off your storylines. Kept (not deleted) so the removal syncs. */
+  hidden?: boolean;
+  updatedAt: number;
 }
 
 export type GapStart = 'one' | 'first-owned';
@@ -113,6 +176,10 @@ export interface SyncedMeta {
   version: 1;
   comics: Record<string, ComicMeta>;
   cv: Record<string, CvVolume>;
+  /** Storylines fetched from ComicVine, by story arc id. */
+  arcs?: Record<string, CvArc>;
+  /** Issue details fetched from ComicVine, by ComicVine issue id. */
+  cvIssues?: Record<string, CvIssueDetail>;
 }
 
 /**
