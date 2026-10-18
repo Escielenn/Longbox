@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mergeMeta, mergeState, metaHasNews, stateHasNews } from './merge';
+import { mergeMeta, mergeState, mergeVolume, metaHasNews, stateHasNews } from './merge';
+import type { CvVolume } from './types';
 import { emptyMeta, emptyState } from './types';
 
 describe('mergeState', () => {
@@ -59,5 +60,35 @@ describe('stateHasNews / metaHasNews', () => {
     expect(metaHasNews(local, remote)).toBe(false);
     local.comics.h2 = { v: 1, scannedAt: 2, info: null };
     expect(metaHasNews(local, remote)).toBe(true);
+  });
+});
+
+describe('ComicVine covers', () => {
+  const vol: CvVolume = { id: 7, name: 'Saga', startYear: 2012, publisher: 'Image', countOfIssues: 4, issues: ['1', '2', '3', '4'], people: [], url: null, image: null, fetchedAt: 10 };
+
+  it('keeps covers when the newer record is a fresh match without them', () => {
+    const withCovers = { ...vol, covers: { '3': 'scale_medium/3.jpg' }, coversAt: 10 };
+    const rematched = { ...vol, countOfIssues: 5, fetchedAt: 20 };
+    for (const m of [mergeVolume(withCovers, rematched), mergeVolume(rematched, withCovers)]) {
+      expect(m.countOfIssues).toBe(5);
+      expect(m.covers).toEqual({ '3': 'scale_medium/3.jpg' });
+    }
+  });
+
+  it('takes the more recently fetched covers', () => {
+    const older = { ...vol, fetchedAt: 30, covers: { '3': 'old.jpg' }, coversAt: 5 };
+    const newer = { ...vol, fetchedAt: 10, covers: { '3': 'new.jpg' }, coversAt: 50 };
+    expect(mergeVolume(older, newer).covers).toEqual({ '3': 'new.jpg' });
+    expect(mergeVolume(newer, older).covers).toEqual({ '3': 'new.jpg' });
+    expect(mergeVolume(older, newer).fetchedAt).toBe(30);
+  });
+
+  it('syncs covers fetched after the volume itself', () => {
+    const local = emptyMeta();
+    const remote = emptyMeta();
+    remote.cv['7'] = vol;
+    local.cv['7'] = { ...vol, covers: { '3': 'scale_medium/3.jpg' }, coversAt: 40 };
+    expect(metaHasNews(local, remote)).toBe(true);
+    expect(metaHasNews(local, mergeMeta(remote, local))).toBe(false);
   });
 });

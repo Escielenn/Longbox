@@ -79,6 +79,9 @@ export interface CvVolume {
   url: string | null;
   image: string | null;
   fetchedAt: number;
+  /** Cover image of each issue, by issue key (see issueKey), for showing missing issues. */
+  covers?: Record<string, string>;
+  coversAt?: number;
 }
 
 export type GapStart = 'one' | 'first-owned';

@@ -262,7 +262,7 @@ export function SettingsView() {
         />
       </Section>
 
-      <Section title="ComicVine" description="Optional. Match a series to ComicVine for its full issue list and credits. Uses your own free API key.">
+      <Section title="ComicVine" description="Optional. Match a series to ComicVine for its full issue list, credits, and covers of the issues you don’t have. Uses your own free API key.">
         <form
           className="inline-form"
           onSubmit={async (e) => {

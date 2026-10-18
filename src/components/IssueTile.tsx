@@ -4,7 +4,7 @@ import { issueLabel, numberLabel } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
 import { PrintStamp, Ribbon, StarInput, ratingText } from './Collection';
-import { Cover } from './Cover';
+import { Cover, CvImage } from './Cover';
 import { Icon } from './Icon';
 import { openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
 import { Menu } from './Menu';
@@ -42,7 +42,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
     <article className={`issue status-${comic.status}`}>
       <button type="button" className="issue-open" onClick={() => openReader(comic.id)} aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.label}`}>
         <span className="issue-mat">
-          <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} />
+          <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} fallback={comic.cvCover} />
           <Ribbon count={comic.bookmarks.length} />
           {comic.status === 'reading' ? (
             <span className="issue-progress" title={`${pct}% read`}>
@@ -123,6 +123,9 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
   const first = cells[0];
   const last = cells[cells.length - 1];
   if (cells.length > 1) {
+    // The first and last covers ComicVine has in the range, side by side.
+    const withCovers = cells.filter((c) => series.cvCovers?.[c.key]);
+    const shown = withCovers.length > 1 ? [withCovers[0], withCovers[withCovers.length - 1]] : withCovers;
     return (
       <button
         type="button"
@@ -130,7 +133,14 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
         onClick={() => openPrintCopies(series.key, `${first.label}-${last.label}`)}
         aria-label={`Issues ${first.label} to ${last.label} wanted. Note print copies`}
       >
-        <span className="missing-slot">
+        <span className={`missing-slot${shown.length ? ' has-cover' : ''}`}>
+          {shown.length ? (
+            <span className="missing-covers" aria-hidden="true">
+              {shown.map((c) => (
+                <CvImage key={c.key} src={series.cvCovers![c.key]} />
+              ))}
+            </span>
+          ) : null}
           <span className="missing-num">
             No. {first.label}–{last.label}
           </span>
@@ -147,14 +157,16 @@ function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
   const setIssueNotes = useStore((s) => s.setIssueNotes);
   const note = series.notes.get(first.key);
   const print = first.status === 'print';
+  const cover = series.cvCovers?.[first.key];
   return (
     <div className={`issue is-missing${print ? ' is-print' : ''}`}>
       <button
         type="button"
-        className="missing-slot"
+        className={`missing-slot${cover ? ' has-cover' : ''}`}
         onClick={() => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey: first.key, label: first.label })}
         aria-label={`${numberLabel(first.label)}: ${print ? 'print copy only' : 'wanted'}. Rate it or note a print copy`}
       >
+        {cover ? <CvImage src={cover} /> : null}
         <span className="missing-num">{first.label}</span>
         <span className="missing-label">{print ? 'Print copy only' : 'Wanted'}</span>
       </button>

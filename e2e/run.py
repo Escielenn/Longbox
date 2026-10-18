@@ -18,7 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
-from fake_dropbox import FakeDropbox  # noqa: E402
+from fake_comicvine import FakeComicVine  # noqa: E402
+from fake_dropbox import FakeDropbox, content_hash  # noqa: E402
 import serve  # noqa: E402
 
 PORT = 4173
@@ -28,6 +29,9 @@ LIB = os.path.join(HERE, "fixtures", "out", "library")
 
 DROPBOX_API = re.compile(r"https://(api|content)\.dropboxapi\.com/.*")
 DROPBOX_AUTH = re.compile(r"https://www\.dropbox\.com/oauth2/authorize.*")
+COMICVINE_API = re.compile(rf"http://127\.0\.0\.1:{PORT}/api/comicvine\?.*")
+COMICVINE_IMAGES = re.compile(r"https://comicvine\.gamespot\.com/a/uploads/.*")
+CV_IMAGES = os.path.join(HERE, "fixtures", "out", "comicvine")
 
 results = []
 CURRENT = {}
@@ -61,8 +65,9 @@ def step(name):
 
 
 class Run:
-    def __init__(self, p, fake):
+    def __init__(self, p, fake, cv):
         self.fake = fake
+        self.cv = cv
         self.browser = p.chromium.launch()
         self.errors = []
         self.console = []
@@ -71,6 +76,8 @@ class Run:
         ctx = self.browser.new_context(service_workers="block", **kw)
         ctx.route(DROPBOX_API, self.fake.handle)
         ctx.route(DROPBOX_AUTH, self.fake.authorize)
+        ctx.route(COMICVINE_API, self.cv.handle)
+        ctx.route(COMICVINE_IMAGES, self.cv.image)
         return ctx
 
     def page(self, ctx):
@@ -97,8 +104,9 @@ def main():
         sys.exit("Run e2e/fixtures/make_fixtures.py first.")
     server = serve.start(os.path.join(ROOT, "dist"), os.path.join(ROOT, "vercel.json"), PORT)
     fake = FakeDropbox(LIB)
+    cv = FakeComicVine(CV_IMAGES)
     with sync_playwright() as p:
-        r = Run(p, fake)
+        r = Run(p, fake, cv)
         ctx = r.context(viewport={"width": 1440, "height": 900})
         page = r.page(ctx)
         CURRENT["run"] = r
@@ -599,6 +607,80 @@ def main():
 
         _()
 
+        @step("ComicVine covers for missing issues and for files that can't give one")
+        def _():
+            # Saga 4's file stops downloading and its shared cover is gone, so only ComicVine can show it.
+            saga4 = "/comics/image/saga (2012)/saga 004 (2012) (digital).cbz"
+            fake.unreadable.add(saga4)
+            fake.files.pop(f"/apps/longbox/covers/{content_hash(fake.files[saga4]['data'])}.jpg", None)
+            page.goto(BASE + "#/settings")
+            covers = page.locator(".settings-section", has=page.get_by_role("heading", name="Covers"))
+            covers.get_by_role("button", name="Clear covers").click()
+            expect(covers).to_contain_text(re.compile(r"\b0 of \d+ comics have covers"))
+            section = page.locator(".settings-section", has=page.get_by_role("heading", name="ComicVine"))
+            section.get_by_placeholder("ComicVine API key").fill("0123456789abcdef0123456789abcdef01234567")
+            section.get_by_role("button", name="Save key").click()
+            expect(section).to_contain_text("Key works.")
+
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            tile4 = page.locator(".issue", has=page.get_by_role("button", name=re.compile(r"^(Read|Continue) Saga #4$")))
+            expect(tile4.locator(".cover-blank")).to_be_visible(timeout=20000)
+            expect(page.locator(".issue.is-missing .missing-cover")).to_have_count(0)
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Match on ComicVine").click()
+            match = page.get_by_role("dialog", name="Match on ComicVine")
+            match.get_by_role("button", name=re.compile(r"^Saga")).click()
+            expect(page.locator(".toast")).to_contain_text("Matched to Saga (2012): 4 issues")
+
+            # The missing issue shows ComicVine's cover, and so does the comic whose file can't give one.
+            gap = page.locator(".issue.is-missing .missing-cover")
+            expect(gap).to_have_attribute("src", "https://comicvine.gamespot.com/a/uploads/scale_medium/6/67663/saga-3.jpg", timeout=10000)
+            expect(tile4.locator(".cover img")).to_have_attribute("src", re.compile(r"/scale_medium/6/67663/saga-4\.jpg$"))
+            expect(page.locator(".cv-credit")).to_contain_text("ComicVine")
+            expect(page.locator(".issue:not(.is-missing) .cover img")).to_have_count(3, timeout=20000)
+            assert cv.count("issues") == 1, cv.calls
+            deadline = time.time() + 10
+            while not any(u.endswith("/saga-3.jpg") for u in cv.images) and time.time() < deadline:
+                page.wait_for_timeout(200)
+            assert any(u.endswith("/saga-3.jpg") for u in cv.images), cv.images
+            assert not any("blank" in u for u in cv.images), cv.images
+            page.wait_for_timeout(500)
+            r.shot(page, "38-comicvine-covers", full=True)
+
+            page.locator(".issue.is-missing .missing-slot").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 3")
+            expect(sheet.locator(".sheet-cv-cover")).to_have_attribute("src", re.compile(r"saga-3\.jpg$"))
+            expect(sheet).to_contain_text("Cover from ComicVine")
+            r.shot(page, "39-comicvine-sheet")
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="No. 4: rating, print copy and bookmarks").click()
+            expect(page.get_by_role("dialog", name="Saga No. 4")).to_contain_text("Cover from ComicVine. The file moved or was deleted")
+            page.keyboard.press("Escape")
+
+            # The covers sync, packed, without the placeholder for No. 2.
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                vol = ((fake.json_file("/Apps/Longbox/metadata.json") or {}).get("cv") or {}).get("91234") or {}
+                if vol.get("covers"):
+                    break
+                page.wait_for_timeout(300)
+            assert vol.get("covers") == {
+                "1": "scale_medium/6/67663/saga-1.jpg",
+                "3": "scale_medium/6/67663/saga-3.jpg",
+                "4": "scale_medium/6/67663/saga-4.jpg",
+            }, vol
+
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Refresh from ComicVine").click()
+            expect(page.locator(".toast")).to_contain_text("Updated from ComicVine: 4 issues, 3 covers")
+            assert cv.count("volume") == 2 and cv.count("issues") == 2, cv.calls
+            assert all("t" in q for k, q in cv.calls[-2:]), cv.calls[-2:]  # past the day-long cache
+            expect(gap).to_have_count(1)
+            fake.unreadable.discard(saga4)
+
+        _()
+
         @step("a second device picks up reading state and shared covers")
         def _():
             deadline = time.time() + 20
@@ -652,8 +734,12 @@ def main():
             expect(p2.get_by_role("region", name="Bookmarks")).to_contain_text("Check the map", timeout=10000)
             r.shot(p2, "22-mobile-home")
             p2.goto(BASE + "#/series")
+            cv_lookups = cv.count("issues")
             p2.locator(".series-card", has_text="Saga").click()
             expect(p2.locator(".card-rating")).to_contain_text("4.5 average, 2 rated")
+            # ComicVine's covers came with the synced metadata; nothing is looked up again.
+            expect(p2.locator(".issue.is-missing .missing-cover")).to_have_attribute("src", re.compile(r"saga-3\.jpg$"))
+            assert cv.count("issues") == cv_lookups, cv.calls
             p2.get_by_role("button", name="No. 1: rating, print copy and bookmarks").click()
             expect(p2.get_by_role("dialog", name="Saga No. 1").get_by_role("textbox", name="Note for page 2")).to_have_value("Check the map")
             p2.wait_for_timeout(400)

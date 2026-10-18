@@ -5,6 +5,7 @@
  * whenever anything changes.
  */
 import { CREATOR_ROLES, type ComicInfo, type CreatorRole, type Creators } from './comicInfo';
+import { cvImageUrl } from './comicvine';
 import { computeRun, issueKey, type IssueStatus, type RunResult } from './gaps';
 import { naturalCompare } from './naturalSort';
 import {
@@ -55,6 +56,8 @@ export interface Comic {
   print: boolean;
   /** Live bookmarks in this file, by page. */
   bookmarks: Bookmark[];
+  /** ComicVine's cover for this issue, when the series is matched (a fallback for files that can't give one). */
+  cvCover: string | null;
 }
 
 export interface Series {
@@ -76,6 +79,8 @@ export interface Series {
   folder: string | null;
   cvId: number | null;
   cv: CvVolume | null;
+  /** ComicVine cover images by issue key, when matched and fetched. */
+  cvCovers: Record<string, string> | null;
   override: SeriesOverride | null;
   manga: boolean;
   /** Notes for every issue of the series, owned or not, by issue key. */
@@ -138,6 +143,21 @@ export function noteKey(seriesKey: string, issue: string): string {
 }
 
 /** The issue part of a comic's note key. Unnumbered comics (one-shots, graphic novels) use their file. */
+const coverUrlCache = new WeakMap<Record<string, string>, Record<string, string>>();
+
+/** A matched volume's issue covers as full URLs (worked out once per fetched set). */
+function cvCoverUrls(cv: CvVolume | null): Record<string, string> | null {
+  const packed = cv?.covers;
+  if (!packed) return null;
+  let full = coverUrlCache.get(packed);
+  if (!full) {
+    full = {};
+    for (const [k, v] of Object.entries(packed)) full[k] = cvImageUrl(v);
+    coverUrlCache.set(packed, full);
+  }
+  return full;
+}
+
 export function comicIssueKey(c: { number: string | null; numberValue: number | null; id: string }): string {
   return c.number != null ? issueKey(c.number, c.numberValue) : `@${c.id}`;
 }
@@ -524,6 +544,8 @@ export function buildLibrary(input: LibraryInput): Library {
       head.name;
 
     const seriesNotes = notesBySeries.get(key);
+    const cv = so?.cvId ? input.cv[String(so.cvId)] ?? null : null;
+    const cvCovers = cvCoverUrls(cv);
     const seriesComics: Comic[] = group.map((i) => {
       const rec = input.reading[i.file.id] ?? null;
       const ik = comicIssueKey({ number: i.number, numberValue: i.numberValue, id: i.file.id });
@@ -557,6 +579,7 @@ export function buildLibrary(input: LibraryInput): Library {
         rating: note?.rating ?? null,
         print: !!note?.print,
         bookmarks: bookmarksByFile.get(i.file.id) ?? [],
+        cvCover: i.number != null ? (cvCovers?.[ik] ?? null) : null,
       };
     });
     seriesComics.sort(compareComics);
@@ -575,7 +598,6 @@ export function buildLibrary(input: LibraryInput): Library {
       }
     }
 
-    const cv = so?.cvId ? input.cv[String(so.cvId)] ?? null : null;
     const owned = seriesComics
       .filter((c) => c.number != null)
       .map((c) => ({ number: c.number!, value: c.numberValue, status: c.status }));
@@ -641,6 +663,7 @@ export function buildLibrary(input: LibraryInput): Library {
       folder: head.folder,
       cvId: so?.cvId ?? null,
       cv,
+      cvCovers,
       override: so,
       manga,
       notes,

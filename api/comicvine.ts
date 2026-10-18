@@ -3,7 +3,8 @@
  *
  * ComicVine doesn't allow browser (CORS) requests, so Longbox asks through
  * here. The caller sends their own API key in the `x-comicvine-key` header;
- * nothing is stored server-side. Only three read-only lookups are allowed.
+ * nothing is stored server-side. Only four read-only lookups are allowed:
+ * search, volume, issue, and the issues (with cover images) of one volume.
  */
 
 const BASE = 'https://comicvine.gamespot.com/api';
@@ -12,6 +13,7 @@ const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/lo
 const VOLUME_FIELDS = 'id,name,start_year,publisher,count_of_issues,issues,people,image,site_detail_url,deck';
 const SEARCH_FIELDS = 'id,name,start_year,publisher,count_of_issues,image,site_detail_url,deck';
 const ISSUE_FIELDS = 'id,issue_number,name,cover_date,person_credits,story_arc_credits,volume';
+const COVER_FIELDS = 'id,issue_number,image';
 
 function json(body: unknown, status = 200, cache = 'no-store'): Response {
   return new Response(JSON.stringify(body), {
@@ -40,6 +42,16 @@ export async function GET(request: Request): Promise<Response> {
     if (!/^\d{1,9}$/.test(id)) return json({ error: 'Missing or invalid id.' }, 400);
     target = new URL(kind === 'volume' ? `${BASE}/volume/4050-${id}/` : `${BASE}/issue/4000-${id}/`);
     target.searchParams.set('field_list', kind === 'volume' ? VOLUME_FIELDS : ISSUE_FIELDS);
+  } else if (kind === 'issues') {
+    // A run's issues with their cover images, 100 at a time.
+    const volume = url.searchParams.get('volume') ?? '';
+    const offset = url.searchParams.get('offset') ?? '0';
+    if (!/^\d{1,9}$/.test(volume) || !/^\d{1,5}$/.test(offset)) return json({ error: 'Missing or invalid volume.' }, 400);
+    target = new URL(`${BASE}/issues/`);
+    target.searchParams.set('filter', `volume:${volume}`);
+    target.searchParams.set('field_list', COVER_FIELDS);
+    target.searchParams.set('limit', '100');
+    target.searchParams.set('offset', offset);
   } else {
     return json({ error: 'Unknown lookup.' }, 400);
   }

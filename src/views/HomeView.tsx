@@ -38,7 +38,7 @@ function Feature({ comic, kind }: { comic: Comic; kind: 'continue' | 'next' | 's
   return (
     <section className="feature" aria-label={verb}>
       <button type="button" className="feature-cover" onClick={() => openReader(comic.id)} aria-label={`${verb}: ${comic.label}`}>
-        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} priority={10} />
+        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} priority={10} fallback={comic.cvCover} />
       </button>
       <div className="feature-body">
         <p className="feature-kicker">{kind === 'continue' ? 'You were reading' : kind === 'next' ? 'Next in your run' : 'Waiting for you'}</p>

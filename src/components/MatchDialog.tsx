@@ -5,9 +5,18 @@ import { useStore } from '../store/store';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 
+/** Covers of the run's issues, fetched in the background once a series is matched. */
+export function fetchCoversAfterMatch(volumeId: number) {
+  useStore
+    .getState()
+    .loadCvCovers(volumeId)
+    .catch((err) => toast(`Matched, but the covers didn’t load: ${(err as Error).message}`, 'error'));
+}
+
 /**
  * Link a series to its ComicVine entry. Longbox then knows every issue in
- * the run (exact gaps, including #0 and point issues) and who worked on it.
+ * the run (exact gaps, including #0 and point issues), who worked on it, and
+ * what the covers of the issues you don't have look like.
  */
 export function MatchDialog({ series, onClose }: { series: Series; onClose: () => void }) {
   const key = useStore((s) => s.state.settings.comicvineKey);
@@ -47,6 +56,7 @@ export function MatchDialog({ series, onClose }: { series: Series; onClose: () =
       setSeriesOverride(series.key, { cvId: vol.id });
       toast(`Matched to ${vol.name}${vol.startYear ? ` (${vol.startYear})` : ''}: ${vol.issues.length} issues`);
       onClose();
+      fetchCoversAfterMatch(vol.id);
     } catch (err) {
       setError((err as Error).message);
     } finally {

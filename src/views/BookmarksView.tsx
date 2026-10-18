@@ -20,7 +20,7 @@ export function BookmarkCard({ comic, bookmark }: { comic: Comic; bookmark: Book
         aria-label={`Open ${comic.label} at page ${bookmark.page + 1}`}
       >
         <span className="issue-mat">
-          <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} />
+          <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} fallback={comic.cvCover} />
           <span className="ribbon" aria-hidden="true" />
         </span>
       </button>
@@ -68,7 +68,7 @@ export function BookmarksView() {
               <li key={comic.id} className="bookmark-group index-card">
                 <button type="button" className="bookmark-group-cover" onClick={() => openReader(comic.id, marks[0].page)} aria-label={`Open ${comic.label} at page ${marks[0].page + 1}`}>
                   <span className="issue-mat">
-                    <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} />
+                    <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} fallback={comic.cvCover} />
                   </span>
                 </button>
                 <div className="bookmark-group-body">

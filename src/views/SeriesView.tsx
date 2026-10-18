@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
@@ -17,6 +17,11 @@ import { creatorKey, sortableName, type Comic, type Series } from '../lib/librar
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
+
+/** Matched volumes whose covers this session already asked ComicVine for. */
+const coversAsked = new Set<number>();
+/** Covers are looked up again after this long, for issues scanned since. */
+const COVERS_STALE = 30 * 24 * 60 * 60 * 1000;
 
 type GridItem = { kind: 'comic'; comic: Comic; at: number } | { kind: 'gap'; cells: RunCell[]; at: number };
 type Filter = 'all' | 'unread' | 'rated' | 'print' | 'bookmarked';
@@ -97,6 +102,19 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const [dialog, setDialog] = useState<'run' | 'match' | 'rename' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const items = useMemo(() => (series ? gridItems(series) : []), [series]);
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const loadCvCovers = useStore((s) => s.loadCvCovers);
+  const refreshCvVolume = useStore((s) => s.refreshCvVolume);
+  const cvVol = series?.cv ?? null;
+
+  // A series matched before covers were fetched (or long ago) gets them the first time it's opened.
+  useEffect(() => {
+    if (!cvVol || !cvKey || coversAsked.has(cvVol.id)) return;
+    if (cvVol.coversAt && Date.now() - cvVol.coversAt < COVERS_STALE) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    coversAsked.add(cvVol.id);
+    loadCvCovers(cvVol.id).catch((err) => console.warn(`ComicVine covers: ${(err as Error).message}`));
+  }, [cvVol, cvKey, loadCvCovers]);
 
   if (!series) {
     return (
@@ -153,7 +171,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         <div className="index-card-body">
           <div className="series-head-cover">
             <span className="mat">
-              <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} priority={10} />
+              <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} priority={10} fallback={series.cover.cvCover} />
             </span>
           </div>
           <div className="series-head-body">
@@ -235,6 +253,23 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   { label: 'Note print copies', icon: 'print', onSelect: () => openPrintCopies(series.key) },
                   { label: 'Set the run', icon: 'gaps', onSelect: () => setDialog('run') },
                   { label: series.cv ? 'Change ComicVine match' : 'Match on ComicVine', icon: 'link', onSelect: () => setDialog('match') },
+                  ...(series.cv && cvKey
+                    ? [
+                        {
+                          label: 'Refresh from ComicVine',
+                          icon: 'sync' as const,
+                          onSelect: () => {
+                            const vol = series.cv!;
+                            coversAsked.add(vol.id);
+                            toast('Checking ComicVine');
+                            refreshCvVolume(vol.id).then(
+                              ({ issues, covers }) => toast(`Updated from ComicVine: ${plural(issues, 'issue')}, ${plural(covers, 'cover')}`),
+                              (err) => toast((err as Error).message, 'error'),
+                            );
+                          },
+                        },
+                      ]
+                    : []),
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
                   { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
                   {
@@ -329,6 +364,15 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
           )}
         </div>
         {!visible.length ? <p className="muted">Nothing here with that filter.</p> : null}
+        {series.cv && series.cvCovers && run.missing.some((c) => series.cvCovers![c.key]) ? (
+          <p className="cv-credit">
+            Covers of issues you don’t have come from{' '}
+            <a className="text-link" href={series.cv.url ?? 'https://comicvine.gamespot.com/'} target="_blank" rel="noopener noreferrer">
+              ComicVine
+            </a>
+            .
+          </p>
+        ) : null}
       </section>
 
       {dialog === 'run' ? <EditRunDialog series={series} onClose={() => setDialog(null)} /> : null}

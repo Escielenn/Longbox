@@ -52,7 +52,7 @@ export function SeriesCard({ series, onDropSeries }: { series: Series; onDropSer
 
   return (
     <a className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
-      <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} />
+      <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} />
       <div className="series-card-body">
         <h3 className="series-card-title">{series.name}</h3>
         <p className="series-card-meta">

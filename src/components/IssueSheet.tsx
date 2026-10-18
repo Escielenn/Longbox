@@ -17,7 +17,7 @@ import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
 import { StarInput } from './Collection';
 import { useCoverProblem } from '../hooks/useCover';
-import { Cover } from './Cover';
+import { Cover, CvImage } from './Cover';
 import { EditComicDialog } from './EditComicDialog';
 import { Icon } from './Icon';
 import { dropboxWebUrl } from './IssueTile';
@@ -259,6 +259,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
   const close = onClose;
   const title = shown ? issueLabel(shown) : `No. ${target.kind === 'gap' ? target.label : ''}`;
   const gapKey = target.kind === 'gap' ? target.cellKey : null;
+  const gapCover = !shown && gapKey ? series.cvCovers?.[gapKey] : undefined;
   const note = shown ? shown.note : gapKey ? (series.notes.get(gapKey) ?? null) : null;
   const noteTarget: NoteTarget = shown ? { key: shown.noteKey, fileId: shown.id, current: shown.note } : { key: noteKey(series.key, gapKey!), current: note };
   const setNote = (patch: NotePatch) => setIssueNotes([noteTarget], patch);
@@ -276,10 +277,11 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
       <div className="sheet-head">
         {shown ? (
           <div className="sheet-cover">
-            <Cover file={shown.file} title={series.name} number={issueLabel(shown)} priority={20} />
+            <Cover file={shown.file} title={series.name} number={issueLabel(shown)} priority={20} fallback={shown.cvCover} />
           </div>
         ) : (
-          <div className={`sheet-cover sheet-cover-missing${print ? ' is-print' : ''}`} aria-hidden="true">
+          <div className={`sheet-cover sheet-cover-missing${print ? ' is-print' : ''}${gapCover ? ' has-cover' : ''}`} aria-hidden="true">
+            {gapCover ? <CvImage src={gapCover} className="sheet-cv-cover" /> : null}
             <span>{target.kind === 'gap' ? target.label : ''}</span>
           </div>
         )}
@@ -290,7 +292,8 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
           <EditableTitle comic={shown} fallback={`${series.name} ${title}`} />
           {creators ? <p className="muted">{creators}</p> : null}
           {!shown ? <p className={`sheet-status${print ? '' : ' is-wanted'}`}>{print ? 'Print copy only. Not in your Dropbox.' : 'Wanted. Not in your Dropbox.'}</p> : null}
-          {coverIssue ? <p className="sheet-cover-note">No cover: {coverIssue}</p> : null}
+          {coverIssue ? <p className="sheet-cover-note">{shown?.cvCover ? `Cover from ComicVine. ${coverIssue}` : `No cover: ${coverIssue}`}</p> : null}
+          {gapCover ? <p className="sheet-cover-note">Cover from ComicVine</p> : null}
         </div>
         <button type="button" className="icon-button sheet-close" onClick={close} aria-label="Close">
           <Icon name="close" />

@@ -10,6 +10,7 @@ import type { Series } from '../lib/library';
 import { suggestNames } from '../lib/tidy';
 import { useStore } from '../store/store';
 import { Icon } from './Icon';
+import { fetchCoversAfterMatch } from './MatchDialog';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 
@@ -54,6 +55,7 @@ export function NamesDialog({ onClose }: { onClose: () => void }) {
       const before = s.override?.name;
       setSeriesOverride(s.key, { cvId: vol.id, name: vol.name });
       toast(`Renamed to ${vol.name} and matched on ComicVine`, 'info', { label: 'Undo', run: () => setSeriesOverride(s.key, { name: before, cvId: s.cvId ?? undefined }) });
+      fetchCoversAfterMatch(vol.id);
     } catch (err) {
       toast((err as Error).message, 'error');
     }

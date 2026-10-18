@@ -1850,6 +1850,81 @@ button.issue-num:hover {
   text-transform: uppercase;
 }
 
+/* ComicVine's cover of an issue you don't have: a faded print inside the dashed slot, the number over it. */
+.issue.is-missing .missing-slot.has-cover {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.missing-slot .missing-cover,
+.missing-slot .missing-covers {
+  position: absolute;
+  top: 4.5px;
+  left: 4.5px;
+  width: calc(100% - 9px);
+  height: calc(100% - 9px);
+  z-index: -1;
+}
+
+.missing-slot .missing-cover {
+  display: block;
+  object-fit: cover;
+  opacity: 0.45;
+  filter: saturate(0.35);
+}
+
+.missing-slot .missing-covers {
+  display: flex;
+  gap: 4.5px;
+}
+
+.missing-slot .missing-covers .missing-cover {
+  position: static;
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  height: 100%;
+}
+
+/* Keeps the number and label readable over the picture. */
+.issue.is-missing .missing-slot.has-cover::after {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  right: 4.5px;
+  bottom: 4.5px;
+  height: 60%;
+  z-index: -1;
+  background: linear-gradient(to top, var(--card) 22%, transparent);
+}
+
+.issue.is-missing .missing-slot.has-cover:hover .missing-cover,
+.issue.is-missing .missing-slot.has-cover:focus-visible .missing-cover {
+  opacity: 0.8;
+  filter: saturate(0.85);
+}
+
+/* Owned in print: the picture shows more fully. */
+.issue.is-missing.is-print .missing-slot.has-cover .missing-cover {
+  opacity: 0.75;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .missing-slot .missing-cover {
+    transition:
+      opacity 160ms ease,
+      filter 160ms ease;
+  }
+}
+
+.cv-credit {
+  margin: 18px 0 0;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
 /* ---------- Series ---------- */
 
 .series-grid {
@@ -2870,6 +2945,30 @@ ul.sheet-bookmarks,
 .sheet-cover-missing.is-print {
   border-color: var(--ink);
   color: var(--ink);
+}
+
+.sheet-cover-missing.has-cover {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.sheet-cv-cover {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  z-index: -1;
+  object-fit: cover;
+  opacity: 0.55;
+  filter: saturate(0.5);
+}
+
+.sheet-cover-missing.has-cover span {
+  justify-self: start;
+  padding: 2px 4px 1px;
+  background: var(--card);
 }
 
 .sheet-title {

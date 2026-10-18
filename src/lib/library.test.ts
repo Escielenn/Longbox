@@ -28,6 +28,43 @@ function lib(files: FileEntry[], extra: Partial<LibraryInput> = {}) {
   });
 }
 
+describe('ComicVine covers', () => {
+  it('gives missing issues and owned comics their ComicVine cover', () => {
+    const files = [file('/Comics/Image/Saga (2012)/Saga 001 (2012).cbz'), file('/Comics/Image/Saga (2012)/Saga 002 (2012).cbz')];
+    const key = lib(files).series[0].key;
+    const l = lib(files, {
+      seriesOverrides: { [key]: { cvId: 7, updatedAt: 1 } },
+      cv: {
+        '7': {
+          id: 7,
+          name: 'Saga',
+          startYear: 2012,
+          publisher: 'Image',
+          countOfIssues: 3,
+          issues: ['1', '2', '3'],
+          people: [],
+          url: null,
+          image: null,
+          fetchedAt: 1,
+          covers: { '1': 'scale_medium/6/1.jpg', '3': 'https://example.com/3.jpg' },
+          coversAt: 1,
+        },
+      },
+    });
+    const s = l.series[0];
+    expect(s.run.missing.map((c) => c.key)).toEqual(['3']);
+    expect(s.cvCovers?.['3']).toBe('https://example.com/3.jpg');
+    expect(s.comics[0].cvCover).toBe('https://comicvine.gamespot.com/a/uploads/scale_medium/6/1.jpg');
+    expect(s.comics[1].cvCover).toBeNull();
+  });
+
+  it('has none for unmatched series', () => {
+    const s = lib([file('/Comics/Saga/Saga 001.cbz')]).series[0];
+    expect(s.cvCovers).toBeNull();
+    expect(s.comics[0].cvCover).toBeNull();
+  });
+});
+
 describe('buildLibrary', () => {
   it('groups a Mylar-style series folder and takes its volume year', () => {
     const l = lib([

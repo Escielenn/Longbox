@@ -239,6 +239,13 @@ def main():
     # An image to try "Change cover" with.
     page("My Cover", "", 3).save(os.path.join(OUT, "upload-cover.jpg"), "JPEG", quality=80)
 
+    # What the fake ComicVine serves as Saga's covers (see e2e/fake_comicvine.py).
+    cv = os.path.join(OUT, "comicvine")
+    os.makedirs(cv, exist_ok=True)
+    for n in (1, 3, 4):
+        page(f"Saga {n}", "from ComicVine", n + 1).resize((320, 480)).save(os.path.join(cv, f"saga-{n}.jpg"), "JPEG", quality=80)
+    page("Saga", "from ComicVine", 5).resize((200, 300)).save(os.path.join(cv, "saga-volume.jpg"), "JPEG", quality=80)
+
     total = 0
     for root, _dirs, files in os.walk(OUT):
         total += len(files)

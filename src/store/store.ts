@@ -4,6 +4,7 @@
  * cached in IndexedDB, and saved to Dropbox shortly after.
  */
 import { create } from 'zustand';
+import { fetchIssueCovers, fetchVolume } from '../lib/comicvine';
 import { configureCovers, refreshCustomCovers, resetRemoteCoverIndex, META_VERSION } from '../lib/covers';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
@@ -159,6 +160,10 @@ interface StoreActions {
   setReaderPrefs(patch: Partial<ReaderPrefs>): void;
   recordMeta(hash: string, meta: ComicMeta): void;
   setCvVolume(volume: CvVolume): void;
+  /** Fetch the cover of every issue in a matched ComicVine volume (for missing issues). Resolves to how many it found. */
+  loadCvCovers(volumeId: number, fresh?: boolean): Promise<number>;
+  /** Fetch a matched volume again: its issue list, credits and covers. */
+  refreshCvVolume(volumeId: number): Promise<{ issues: number; covers: number }>;
   setIssueNotes(targets: NoteTarget[], patch: NotePatch): void;
   /** Adds a bookmark, or removes it if the page already has one. Resolves to true when added. */
   toggleBookmark(fileId: string, page: number): boolean;
@@ -185,6 +190,8 @@ let savingCollection: Promise<void> | null = null;
 let scanning: Promise<void> | null = null;
 let lastPull = 0;
 let refreshing = false;
+/** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
+const coverFetches = new Map<number, Promise<number>>();
 
 export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
@@ -685,10 +692,37 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     setCvVolume(volume) {
-      set({ meta: { ...get().meta, cv: { ...get().meta.cv, [String(volume.id)]: volume } } });
+      // A fresh match of the same volume keeps the issue covers already fetched.
+      const prev = get().meta.cv[String(volume.id)];
+      const next = volume.covers || !prev?.covers ? volume : { ...volume, covers: prev.covers, coversAt: prev.coversAt };
+      set({ meta: { ...get().meta, cv: { ...get().meta.cv, [String(volume.id)]: next } } });
       rebuildNow();
       persistLocal();
       scheduleMetaSave(1000);
+    },
+
+    loadCvCovers(volumeId, fresh) {
+      const running = coverFetches.get(volumeId);
+      if (running) return running;
+      const job = (async () => {
+        const key = get().state.settings.comicvineKey;
+        if (!key || !get().meta.cv[String(volumeId)]) return 0;
+        const covers = await fetchIssueCovers(key, volumeId, fresh);
+        const vol = get().meta.cv[String(volumeId)];
+        if (!vol) return 0;
+        get().setCvVolume({ ...vol, covers, coversAt: Date.now() });
+        return Object.keys(covers).length;
+      })().finally(() => coverFetches.delete(volumeId));
+      coverFetches.set(volumeId, job);
+      return job;
+    },
+
+    async refreshCvVolume(volumeId) {
+      const key = get().state.settings.comicvineKey;
+      if (!key) throw new Error('Add a ComicVine key in Settings first.');
+      get().setCvVolume(await fetchVolume(key, volumeId, true));
+      const covers = await get().loadCvCovers(volumeId, true);
+      return { issues: get().meta.cv[String(volumeId)]?.issues.length ?? 0, covers };
     },
 
     setIssueNotes(targets, patch) {

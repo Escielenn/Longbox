@@ -34,6 +34,7 @@ class FakeDropbox:
         self.log = []
         self.rev = 1
         self.tokens_issued = 0
+        self.unreadable = set()  # path_lower of files whose downloads fail as if just deleted
         for dirpath, _dirs, names in os.walk(library_dir):
             for name in names:
                 full = os.path.join(dirpath, name)
@@ -189,7 +190,7 @@ class FakeDropbox:
         if endpoint == "/2/files/download":
             args = json.loads(arg_header)
             rec = self._find(args["path"])
-            if not rec:
+            if not rec or rec["path"].lower() in self.unreadable:
                 return self._err(route, "path/not_found/..")
             data = rec["data"]
             headers = {**CORS, "Content-Type": "application/octet-stream", "Dropbox-API-Result": json.dumps(self.meta(rec))}

@@ -48,11 +48,23 @@ function betterMeta(a: ComicMeta | undefined, b: ComicMeta): boolean {
   return (b.scannedAt ?? 0) > (a.scannedAt ?? 0);
 }
 
+/**
+ * Two copies of one ComicVine volume: the more recently fetched record, with
+ * the more recently fetched issue covers (a refreshed match has none of its own).
+ */
+export function mergeVolume(a: CvVolume | undefined, b: CvVolume): CvVolume {
+  if (!a) return b;
+  const base = (b.fetchedAt ?? 0) > (a.fetchedAt ?? 0) ? b : a;
+  const other = base === b ? a : b;
+  if (other.covers && (!base.covers || (other.coversAt ?? 0) > (base.coversAt ?? 0))) return { ...base, covers: other.covers, coversAt: other.coversAt };
+  return base;
+}
+
 export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
   const comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
   for (const [k, v] of Object.entries(remote.comics ?? {})) if (betterMeta(comics[k], v)) comics[k] = v;
   const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
-  for (const [k, v] of Object.entries(remote.cv ?? {})) if (!cv[k] || (v.fetchedAt ?? 0) > (cv[k].fetchedAt ?? 0)) cv[k] = v;
+  for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
   return { version: 1, comics, cv };
 }
 
@@ -83,7 +95,10 @@ export function collectionHasNews(local: SyncedCollection, remote: SyncedCollect
 export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
   if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0;
   for (const [k, v] of Object.entries(local.comics)) if (betterMeta(remote.comics?.[k], v) && JSON.stringify(remote.comics?.[k]) !== JSON.stringify(v)) return true;
-  for (const [k, v] of Object.entries(local.cv)) if (!remote.cv?.[k] || (v.fetchedAt ?? 0) > (remote.cv[k].fetchedAt ?? 0)) return true;
+  for (const [k, v] of Object.entries(local.cv)) {
+    const r = remote.cv?.[k];
+    if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0) || (v.coversAt ?? 0) > (r.coversAt ?? 0)) return true;
+  }
   return false;
 }
 
