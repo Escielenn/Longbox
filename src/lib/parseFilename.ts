@@ -1,0 +1,295 @@
+/**
+ * Turns comic file and folder names into structured data.
+ *
+ * Handles the naming styles collections actually use: scene releases
+ * ("Saga 054 (2018) (Digital) (Zone-Empire).cbr"), ComiXology exports
+ * ("Hawkeye (2012-2015) #11.cbz"), Mylar folders ("Uncanny X-Men (1963)"),
+ * volume markers ("X-Men v2 001"), trades ("The Walking Dead v01 - Days Gone Bye"),
+ * annuals, "(of 04)" limited series, and reading-order prefixes ("001 - Amazing Fantasy 15").
+ */
+
+export type ComicFormat = 'issue' | 'annual' | 'collected';
+
+export interface ParsedComicName {
+  /** Series name as it should be displayed. Empty when the name has no series text. */
+  series: string;
+  /** Normalized issue number: "1", "1.5", "0", "-1", "½", "1A". Null for one-shots. */
+  number: string | null;
+  /** Numeric value used for ordering and gap math. */
+  numberValue: number | null;
+  /** Volume number from "v2", "Vol. 2", "Volume 2". */
+  volume: number | null;
+  /** Year the series started: "(2016-)", "(1963-2011)", or a year that sits before the issue number. */
+  volumeYear: number | null;
+  /** Cover or publication year of this issue. */
+  year: number | null;
+  /** Story title after " - ". */
+  title: string | null;
+  /** Total issues from "(of 04)". */
+  count: number | null;
+  format: ComicFormat;
+  /** Other bracketed tags such as Digital, c2c, scanner names. */
+  tags: string[];
+}
+
+export const COMIC_EXTENSIONS = ['cbr', 'cbz', 'cb7', 'cbt'] as const;
+const EXT_RE = /\.(cbr|cbz|cb7|cbt|rar|zip|7z|tar|pdf)$/i;
+const DASHES = new Set(['-', '–', '—', '~']);
+const COLLECTED_TOKENS = new Set(['tpb', 'hc', 'gn', 'ogn', 'omnibus', 'trade']);
+const COLLECTED_GROUPS = /^(tpb|hc|gn|ogn|omnibus|trade paper ?back|hardcover|graphic novel|collected edition)$/i;
+const NUMBER_FILLER = new Set(['no', 'no.', 'nr', 'nr.', 'issue', 'iss', 'iss.', '#']);
+const ORDINAL_SUFFIX = /^(st|nd|rd|th)$/i;
+
+export function isComicFile(name: string): boolean {
+  return /\.(cbr|cbz)$/i.test(name);
+}
+
+export function stripExtension(name: string): string {
+  return name.replace(EXT_RE, '');
+}
+
+export function normalizeIssueNumber(raw: string | null | undefined): { number: string; value: number } | null {
+  if (raw == null) return null;
+  let s = String(raw).trim().replace(/^#\s*/, '');
+  if (!s) return null;
+  if (s === '½' || s === '1/2') return { number: '½', value: 0.5 };
+  const half = s.match(/^(-?)(\d+)\s*(?:½|\.5\b)$/);
+  if (half && s.includes('½')) {
+    const v = parseInt(half[2], 10) + 0.5;
+    return { number: `${half[1]}${v}`, value: half[1] ? -v : v };
+  }
+  s = s.replace(/\s+/g, '');
+  const m = s.match(/^(-?)(\d+)(?:\.(\d+))?([a-z]{1,3})?$/i);
+  if (!m) return null;
+  const [, sign, intPart, frac, suffix] = m;
+  if (suffix && ORDINAL_SUFFIX.test(suffix)) return null;
+  const intVal = parseInt(intPart, 10);
+  const fracClean = frac ? frac.replace(/0+$/, '') : '';
+  const numeric = `${intVal}${fracClean ? `.${fracClean}` : ''}`;
+  const value = parseFloat(`${sign}${numeric}`);
+  const display = `${sign && value !== 0 ? '-' : ''}${numeric}${suffix ? suffix.toUpperCase() : ''}`;
+  return { number: display, value };
+}
+
+interface Token {
+  text: string;
+  kind: 'word' | 'num' | 'hashnum' | 'dash' | 'vol' | 'volword' | 'group' | 'filler';
+  group?: number;
+  value?: number;
+}
+
+function classify(text: string): Token {
+  if (/^\u0001\d+\u0001$/.test(text)) return { text, kind: 'group', group: parseInt(text.slice(1), 10) };
+  if (DASHES.has(text)) return { text, kind: 'dash' };
+  const lower = text.toLowerCase();
+  if (NUMBER_FILLER.has(lower)) return { text, kind: 'filler' };
+  const hash = text.match(/^#(.+)$/);
+  if (hash && normalizeIssueNumber(hash[1])) return { text: hash[1], kind: 'hashnum' };
+  const vol = text.match(/^v(?:ol(?:ume)?)?\.?(\d{1,3})$/i);
+  if (vol) return { text, kind: 'vol', value: parseInt(vol[1], 10) };
+  if (/^vol(?:ume)?\.?$/i.test(text)) return { text, kind: 'volword' };
+  if (text === '½' || text === '1/2' || normalizeIssueNumber(text)) return { text, kind: 'num' };
+  return { text, kind: 'word' };
+}
+
+function cleanSeries(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:,.]+|[\s\-–—:,]+$/g, '')
+    .trim();
+}
+
+export function parseComicFilename(filename: string): ParsedComicName {
+  let base = stripExtension(filename.split('/').pop() ?? filename);
+  base = base.replace(/_/g, ' ');
+  if (!/\s/.test(base) && (base.match(/\./g) ?? []).length >= 2) base = base.replace(/\./g, ' ');
+
+  const groups: string[] = [];
+  base = base.replace(/\(([^()]*)\)|\[([^[\]]*)\]|\{([^{}]*)\}/g, (_m, a, b, c) => {
+    groups.push(String(a ?? b ?? c ?? '').trim());
+    return ` \u0001${groups.length - 1}\u0001 `;
+  });
+  // Split "#12" off a preceding word ("Batman#12") and pull a trailing "#" onto the number.
+  base = base.replace(/([^\s#])#(\d)/g, '$1 #$2').replace(/#\s+(\d)/g, '#$1');
+
+  const tokens = base.split(/\s+/).filter(Boolean).map(classify);
+
+  const result: ParsedComicName = {
+    series: '',
+    number: null,
+    numberValue: null,
+    volume: null,
+    volumeYear: null,
+    year: null,
+    title: null,
+    count: null,
+    format: 'issue',
+    tags: [],
+  };
+
+  // Resolve "Vol. 2" (two tokens) into a single volume token.
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (tokens[i].kind === 'volword' && tokens[i + 1].kind === 'num') {
+      const v = normalizeIssueNumber(tokens[i + 1].text);
+      if (v && Number.isInteger(v.value) && v.value >= 0 && v.value < 1000) {
+        tokens.splice(i, 2, { text: `${tokens[i].text} ${tokens[i + 1].text}`, kind: 'vol', value: v.value });
+      }
+    }
+  }
+
+  let start = 0;
+  // Reading-order prefix: "001 - Amazing Fantasy 15"
+  if (tokens.length > 2 && tokens[0].kind === 'num' && tokens[1].kind === 'dash' && tokens.slice(2).some((t) => t.kind === 'word')) {
+    start = 2;
+  }
+
+  const volIdx = tokens.findIndex((t, i) => i >= start && t.kind === 'vol');
+  const searchFrom = volIdx >= 0 ? volIdx + 1 : start;
+
+  let issueIdx = -1;
+  for (let i = tokens.length - 1; i >= searchFrom; i--) {
+    if (tokens[i].kind === 'hashnum') { issueIdx = i; break; }
+  }
+  if (issueIdx < 0) {
+    for (let i = tokens.length - 1; i >= searchFrom; i--) {
+      if (tokens[i].kind !== 'num') continue;
+      // "Batman 001 - 300 Ways": a number that opens a title belongs to the title.
+      const startsTitle = i > 0 && tokens[i - 1].kind === 'dash' && tokens[i + 1]?.kind === 'word';
+      if (startsTitle) continue;
+      issueIdx = i;
+      break;
+    }
+  }
+  // A leading number followed by words is part of the name ("100 Bullets", "52").
+  if (issueIdx === start && tokens.length > start + 1 && tokens[start + 1].kind === 'word') {
+    issueIdx = -1;
+  }
+  // "Batman 050 2018": a bare year right after the issue number is the year, not the issue.
+  let bareYear: number | null = null;
+  if (
+    issueIdx > start &&
+    tokens[issueIdx].kind === 'num' &&
+    tokens[issueIdx - 1].kind === 'num' &&
+    /^\d{4}$/.test(tokens[issueIdx].text) &&
+    plausibleYear(parseInt(tokens[issueIdx].text, 10)) &&
+    !groups.some((g) => /^\d{4}$/.test(g))
+  ) {
+    bareYear = parseInt(tokens[issueIdx].text, 10);
+    tokens.splice(issueIdx, 1);
+    issueIdx -= 1;
+  }
+
+  if (volIdx >= 0) {
+    if (issueIdx > volIdx) {
+      result.volume = tokens[volIdx].value ?? null;
+    } else {
+      // "The Walking Dead v01 - Days Gone Bye": a numbered trade, not an issue.
+      result.format = 'collected';
+      const v = tokens[volIdx].value ?? null;
+      result.number = v == null ? null : String(v);
+      result.numberValue = v;
+      issueIdx = volIdx;
+    }
+  }
+
+  if (issueIdx >= 0 && result.number == null) {
+    const n = normalizeIssueNumber(tokens[issueIdx].text);
+    if (n) {
+      result.number = n.number;
+      result.numberValue = n.value;
+    }
+  }
+
+  const before = issueIdx >= 0 ? tokens.slice(start, issueIdx) : tokens.slice(start);
+  const after = issueIdx >= 0 ? tokens.slice(issueIdx + 1) : [];
+
+  const seriesWords = before.filter((t) => t.kind !== 'group' && t.kind !== 'vol');
+  // Drop trailing filler like "Issue" / "No." that sat right before the number.
+  while (seriesWords.length && seriesWords[seriesWords.length - 1].kind === 'filler') seriesWords.pop();
+  result.series = cleanSeries(seriesWords.map((t) => t.text).join(' '));
+
+  const titleWords = after.filter((t) => t.kind !== 'group');
+  while (titleWords.length && titleWords[0].kind === 'dash') titleWords.shift();
+  const title = cleanSeries(titleWords.map((t) => t.text).join(' '));
+  result.title = title || null;
+
+  // Bracketed groups: years, run ranges, "(of N)", formats, tags.
+  const groupPositions = new Map<number, 'before' | 'after'>();
+  tokens.forEach((t, i) => {
+    if (t.kind === 'group' && t.group != null) groupPositions.set(t.group, issueIdx >= 0 && i < issueIdx ? 'before' : 'after');
+  });
+  groups.forEach((g, idx) => {
+    const pos = groupPositions.get(idx) ?? 'after';
+    const year = g.match(/^(?:c\.?\s*|[A-Za-z]{3,9}\.?,?\s+)?(\d{4})$/);
+    const range = g.match(/^(\d{4})\s*[-–]\s*(\d{4}|present|now|\s*)$/i);
+    const of = g.match(/^of\s*(\d+)$/i);
+    if (year && plausibleYear(+year[1])) {
+      const y = parseInt(year[1], 10);
+      if (pos === 'before' && issueIdx >= 0 && result.volumeYear == null) result.volumeYear = y;
+      else if (result.year == null) result.year = y;
+      else if (result.volumeYear == null) result.volumeYear = Math.min(y, result.year);
+    } else if (range && plausibleYear(+range[1])) {
+      result.volumeYear = parseInt(range[1], 10);
+    } else if (of) {
+      result.count = parseInt(of[1], 10);
+    } else if (COLLECTED_GROUPS.test(g)) {
+      result.format = 'collected';
+    } else if (/^annual$/i.test(g)) {
+      result.format = 'annual';
+    } else if (g) {
+      result.tags.push(g);
+    }
+  });
+
+  if (bareYear != null && result.year == null) result.year = bareYear;
+
+  if (tokens.some((t) => t.kind === 'word' && COLLECTED_TOKENS.has(t.text.toLowerCase()))) {
+    result.format = 'collected';
+    result.series = cleanSeries(result.series.replace(/\b(TPB|HC|GN|OGN)\b/gi, ''));
+  }
+  if (result.format === 'issue' && /\bannual$/i.test(result.series)) result.format = 'annual';
+
+  return result;
+}
+
+function plausibleYear(y: number): boolean {
+  return y >= 1900 && y <= 2100;
+}
+
+export interface ParsedFolder {
+  name: string;
+  volumeYear: number | null;
+  volume: number | null;
+}
+
+/** "Uncanny X-Men (1963)", "Saga (2012) [Image]", "X-Men v2", "Hawkeye (2012-2015)". */
+export function parseSeriesFolder(folder: string): ParsedFolder {
+  let name = folder;
+  let volumeYear: number | null = null;
+  let volume: number | null = null;
+  name = name.replace(/\(([^()]*)\)|\[([^[\]]*)\]/g, (_m, a, b) => {
+    const g = String(a ?? b ?? '').trim();
+    const y = g.match(/^(\d{4})(?:\s*[-–]\s*(\d{4}|present|now|\s*))?$/i);
+    if (y && plausibleYear(+y[1]) && volumeYear == null) volumeYear = parseInt(y[1], 10);
+    return ' ';
+  });
+  name = name.replace(/\b(?:v|vol\.?|volume)\s*(\d{1,3})\b/i, (_m, v) => {
+    volume = parseInt(v, 10);
+    return ' ';
+  });
+  return { name: cleanSeries(name.replace(/_/g, ' ')), volumeYear, volume };
+}
+
+/** Key used to decide whether two names refer to the same series. */
+export function seriesKey(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['’`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/^the\s+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

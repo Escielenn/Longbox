@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dev-dist/
+.vercel/
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+/test-results/
+/e2e/fixtures/out/
+/e2e/screenshots/
