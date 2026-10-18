@@ -9,6 +9,7 @@ const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['na
   { route: { name: 'series' }, label: 'Series', icon: 'grid', match: ['series', 'seriesDetail'] },
   { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail'] },
   { route: { name: 'gaps' }, label: 'Gaps', icon: 'gaps', match: ['gaps'] },
+  { route: { name: 'bookmarks' }, label: 'Bookmarks', icon: 'bookmark', match: ['bookmarks'] },
 ];
 
 function SyncIndicator() {

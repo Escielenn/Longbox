@@ -11,7 +11,8 @@
 import { normalizeIssueNumber } from './parseFilename';
 
 export type IssueStatus = 'read' | 'reading' | 'unread';
-export type CellStatus = IssueStatus | 'missing';
+/** 'print': not in the digital collection, but you own the printed issue. */
+export type CellStatus = IssueStatus | 'missing' | 'print';
 
 export interface OwnedIssue {
   number: string;
@@ -24,6 +25,8 @@ export interface RunOptions {
   knownIssues?: string[] | null;
   count?: number | null;
   startFrom: 'one' | 'first-owned';
+  /** Issue keys you own in print. */
+  printed?: ReadonlySet<string> | null;
 }
 
 export interface RunCell {
@@ -38,7 +41,12 @@ export interface RunResult {
   cells: RunCell[];
   expectedCount: number;
   ownedInRun: number;
+  /** Issues of the run with no digital copy, including ones you own in print. */
   missing: RunCell[];
+  /** The missing issues you own in print. */
+  printOnly: RunCell[];
+  /** The missing issues you don't have in any form. */
+  wanted: RunCell[];
   /** Owned issues that sit outside the tracked run: #0, #½, point-ones, specials. */
   extras: string[];
   complete: boolean;
@@ -138,13 +146,17 @@ export function computeRun(owned: OwnedIssue[], options: RunOptions): RunResult 
         expectedCount: 0,
         ownedInRun: 0,
         missing: [],
+        printOnly: [],
+        wanted: [],
         extras: [...byKey.values()].map((o) => o.number),
         complete: false,
       };
     }
-    const first = Math.min(...ints);
+    // Print copies you've noted stretch the run too: owning #60 in print means the series reaches #60.
+    const printedInts = [...(options.printed ?? [])].map(Number).filter((v) => Number.isInteger(v) && v > 0 && v <= MAX_RUN * 4);
+    const first = Math.min(...ints, ...printedInts);
     const start = options.startFrom === 'one' ? 1 : first;
-    const end = Math.max(Math.max(...ints), options.count && options.count > 0 ? options.count : 0);
+    const end = Math.max(Math.max(...ints, ...printedInts), options.count && options.count > 0 ? options.count : 0);
     for (let v = start; v <= end && expected.length < MAX_RUN; v++) expected.push({ key: String(v), label: String(v), value: v });
   }
 
@@ -156,9 +168,9 @@ export function computeRun(owned: OwnedIssue[], options: RunOptions): RunResult 
 
   const cells: RunCell[] = expected.map((e) => {
     const o = byKey.get(e.key);
-    return { key: e.key, label: e.label, value: e.value, status: o ? o.status : 'missing' };
+    return { key: e.key, label: e.label, value: e.value, status: o ? o.status : options.printed?.has(e.key) ? 'print' : 'missing' };
   });
-  const missing = cells.filter((c) => c.status === 'missing');
+  const missing = cells.filter((c) => c.status === 'missing' || c.status === 'print');
   const extras = [...byKey.entries()]
     .filter(([k]) => !seen.has(k))
     .map(([, o]) => o)
@@ -171,6 +183,8 @@ export function computeRun(owned: OwnedIssue[], options: RunOptions): RunResult 
     expectedCount: cells.length,
     ownedInRun: cells.length - missing.length,
     missing,
+    printOnly: missing.filter((c) => c.status === 'print'),
+    wanted: missing.filter((c) => c.status === 'missing'),
     extras,
     complete: cells.length > 0 && missing.length === 0,
   };

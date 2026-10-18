@@ -34,9 +34,15 @@ export function yearsLabel(s: Series): string | null {
   return a === b ? String(a) : `${a}–${b}`;
 }
 
-export function issueLabel(c: Comic): string {
+/** "No. 5", the way the corner box of an old cover put it. */
+export function issueLabel(c: Pick<Comic, 'number' | 'format'>): string {
   if (c.number == null) return c.format === 'collected' ? 'Collected' : 'One-shot';
-  return c.format === 'collected' ? `Vol. ${c.number}` : `#${c.number}`;
+  return c.format === 'collected' ? `Vol. ${c.number}` : `No. ${c.number}`;
+}
+
+/** "No. 5" for a bare issue number (a missing issue has no comic to ask). */
+export function numberLabel(n: string): string {
+  return `No. ${n}`;
 }
 
 /** "12 issues, 3 unread" style summary for a series card. */

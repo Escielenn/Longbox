@@ -7,6 +7,7 @@ export type Route =
   | { name: 'creators' }
   | { name: 'creatorDetail'; key: string }
   | { name: 'gaps' }
+  | { name: 'bookmarks' }
   | { name: 'search'; q: string }
   | { name: 'settings' };
 
@@ -14,6 +15,8 @@ export interface Loc {
   route: Route;
   /** File id of the comic open in the reader, if any. */
   read: string | null;
+  /** Zero-based page to open the reader at (from a bookmark), if any. */
+  page: number | null;
   path: string;
 }
 
@@ -40,6 +43,9 @@ export function parseHash(hash: string): Loc {
     case 'gaps':
       route = { name: 'gaps' };
       break;
+    case 'bookmarks':
+      route = { name: 'bookmarks' };
+      break;
     case 'search':
       route = { name: 'search', q: params.get('q') ?? '' };
       break;
@@ -49,7 +55,8 @@ export function parseHash(hash: string): Loc {
     default:
       route = { name: 'home' };
   }
-  return { route, read: params.get('read'), path: path || '/' };
+  const at = parseInt(params.get('page') ?? '', 10);
+  return { route, read: params.get('read'), page: Number.isFinite(at) && at >= 1 ? at - 1 : null, path: path || '/' };
 }
 
 export function routeHref(route: Route): string {
@@ -66,6 +73,8 @@ export function routeHref(route: Route): string {
       return `#/creators/${encodeURIComponent(route.key)}`;
     case 'gaps':
       return '#/gaps';
+    case 'bookmarks':
+      return '#/bookmarks';
     case 'search':
       return `#/search?q=${encodeURIComponent(route.q)}`;
     case 'settings':
@@ -99,20 +108,32 @@ export function navigate(route: Route, replace = false) {
   if (replace) window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
+function stripParam(hash: string, name: string): string {
+  return hash.replace(new RegExp(`([?&])${name}=[^&]*(&?)`), (_m, p1: string, p2: string) => (p2 ? p1 : '')).replace(/[?&]$/, '');
+}
+
 function stripRead(hash: string): string {
-  return hash.replace(/([?&])read=[^&]*(&?)/, (_m, p1: string, p2: string) => (p2 ? p1 : '')).replace(/[?&]$/, '');
+  return stripParam(stripParam(hash, 'read'), 'page');
 }
 
 function emit() {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-/** Open the reader on top of the current view; Back closes it. */
-export function openReader(fileId: string) {
+/** Open the reader on top of the current view; Back closes it. `page` (zero-based) jumps to a bookmark. */
+export function openReader(fileId: string, page?: number) {
   const base = stripRead(window.location.hash || '#/');
-  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}`;
+  const at = page != null && page >= 0 ? `&page=${page + 1}` : '';
+  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}${at}`;
   window.history.pushState({ longboxReader: true }, '', next);
   emit();
+}
+
+/** Forget the page a bookmark opened at, so a reload resumes where you are instead. */
+export function clearReaderPage() {
+  const hash = window.location.hash;
+  if (!/[?&]page=/.test(hash)) return;
+  window.history.replaceState(window.history.state, '', stripParam(hash, 'page'));
 }
 
 /** Swap the open comic without adding history (moving to the next issue). */

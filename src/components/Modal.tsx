@@ -9,6 +9,8 @@ export function Modal({
   children,
   footer,
   wide = false,
+  className,
+  headerless = false,
 }: {
   open: boolean;
   title: string;
@@ -16,6 +18,10 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Extra class on the dialog, e.g. "sheet" to become a bottom sheet on phones. */
+  className?: string;
+  /** The content brings its own heading and close button. */
+  headerless?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -40,7 +46,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className={`modal${wide ? ' is-wide' : ''}`}
+      className={`modal${wide ? ' is-wide' : ''}${className ? ` ${className}` : ''}`}
       aria-label={title}
       onClick={(e) => {
         if (e.target === ref.current) onClose();
@@ -48,12 +54,14 @@ export function Modal({
     >
       {open ? (
         <div className="modal-body">
-          <header className="modal-head">
-            <h2>{title}</h2>
-            <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
-              <Icon name="close" />
-            </button>
-          </header>
+          {headerless ? null : (
+            <header className="modal-head">
+              <h2>{title}</h2>
+              <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
+                <Icon name="close" />
+              </button>
+            </header>
+          )}
           <div className="modal-content">{children}</div>
           {footer ? <footer className="modal-foot">{footer}</footer> : null}
         </div>

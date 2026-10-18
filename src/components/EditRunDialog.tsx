@@ -24,6 +24,7 @@ export function EditRunDialog({ series, onClose }: { series: Series; onClose: ()
       knownIssues: mode === 'auto' ? (series.cv?.issues ?? null) : null,
       count: Math.max(0, ...series.comics.map((c) => c.count ?? 0)) || null,
       startFrom: gapStart,
+      printed: new Set([...series.notes].filter(([, n]) => n.print).map(([k]) => k)),
     });
   }, [series, mode, text, ranges, gapStart]);
 

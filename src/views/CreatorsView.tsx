@@ -62,9 +62,13 @@ export function CreatorsView() {
 
   return (
     <div className="page">
-      <PageHeader title="Creators">
-        <span className="count-pill">{total.toLocaleString()}</span>
-      </PageHeader>
+      <PageHeader
+        title={
+          <>
+            Creators <span className="count-pill">{total.toLocaleString()}</span>
+          </>
+        }
+      />
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Role">
           {(Object.keys(ROLE_FILTERS) as RoleFilter[]).map((k) => (

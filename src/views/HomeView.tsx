@@ -7,6 +7,7 @@ import type { Comic } from '../lib/library';
 import { issueLabel, plural } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
+import { BookmarkCard } from './BookmarksView';
 
 function Shelf({ title, comics, more }: { title: string; comics: Comic[]; more?: { href: string; label: string } }) {
   if (!comics.length) return null;
@@ -124,6 +125,21 @@ export function HomeView() {
   return (
     <div className="page page-home">
       {feature ? <Feature comic={feature.comic} kind={feature.kind} /> : null}
+      {library.bookmarks.length ? (
+        <section className="shelf" aria-label="Bookmarks">
+          <div className="section-head">
+            <h2>Bookmarks</h2>
+            <a className="text-link" href={routeHref({ name: 'bookmarks' })}>
+              All bookmarks
+            </a>
+          </div>
+          <div className="shelf-row">
+            {library.bookmarks.slice(0, 12).map(({ comic, bookmark }) => (
+              <BookmarkCard key={`${comic.id}@${bookmark.page}`} comic={comic} bookmark={bookmark} />
+            ))}
+          </div>
+        </section>
+      ) : null}
       <Shelf title="Also in progress" comics={data.inProgress.slice(1)} />
       <Shelf title="Up next in your runs" comics={feature?.kind === 'next' ? data.upNext.slice(1) : data.upNext} />
       <Shelf title="Recently added" comics={data.added} more={{ href: '#/series', label: 'All series' }} />

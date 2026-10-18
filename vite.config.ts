@@ -15,8 +15,8 @@ export default defineConfig({
         name: 'Longbox',
         short_name: 'Longbox',
         description: 'Read and track the comics in your Dropbox.',
-        theme_color: '#f6f7f4',
-        background_color: '#f6f7f4',
+        theme_color: '#fffefb',
+        background_color: '#eeede8',
         display: 'standalone',
         start_url: '/',
         icons: [
@@ -27,9 +27,25 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,wasm,woff2,svg,png}'],
+        globIgnores: ['fonts/**'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//],
+        // Pages always try the network first, so the password lock (middleware)
+        // gets a say on every visit. The cached app shell is only for offline use.
+        navigateFallback: null,
+        directoryIndex: null,
+        runtimeCaching: [
+          {
+            urlPattern: ({ request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'longbox-pages',
+              networkTimeoutSeconds: 6,
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 8 },
+              precacheFallback: { fallbackURL: '/index.html' },
+            },
+          },
+        ],
         cleanupOutdatedCaches: true,
       },
     }),

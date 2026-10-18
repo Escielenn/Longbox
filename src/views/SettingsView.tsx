@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
 import { configuredAppKey } from '../lib/dropbox/auth';
 import { ago, bytes, plural } from '../lib/format';
+import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
 import { archiveCacheUsage, clearArchives, clearCovers } from '../lib/storage';
 import type { ThemeChoice } from '../lib/types';
 import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
@@ -42,9 +43,11 @@ export function SettingsView() {
   const [cvKey, setCvKey] = useState(s.state.settings.comicvineKey ?? '');
   const [cvStatus, setCvStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<{ count: number; bytes: number } | null>(null);
+  const [lock, setLock] = useState<LockStatus | null | undefined>(undefined);
 
   useEffect(() => {
     void archiveCacheUsage().then(setUsage);
+    void fetchLockStatus().then(setLock);
   }, []);
 
   const roots = s.state.settings.roots;
@@ -73,6 +76,39 @@ export function SettingsView() {
             <Icon name="alert" size={18} /> Couldn’t save to Dropbox: {s.sync.error}
           </p>
         ) : null}
+      </Section>
+
+      <Section title="Password" description="Keeps the whole site behind a password, so nobody else can open your Longbox.">
+        {lock === undefined ? (
+          <p className="muted">Checking…</p>
+        ) : lock?.enabled ? (
+          <>
+            <div className="settings-row">
+              <div>
+                <strong>On</strong>
+                <div className="muted">
+                  {lock.expires ? `This device stays unlocked until ${new Date(lock.expires).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}.` : 'This device is unlocked.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="button"
+                onClick={async () => {
+                  await s.flush();
+                  await lockThisDevice();
+                }}
+              >
+                Lock this device
+              </button>
+            </div>
+            <p className="muted">To change the password, edit LONGBOX_PASSWORD in your Vercel project and redeploy. Every device will need the new one.</p>
+          </>
+        ) : (
+          <p className="muted">
+            Off. To turn it on, add an environment variable named <code>LONGBOX_PASSWORD</code> in your Vercel project (Settings, then Environment Variables), then
+            redeploy.
+          </p>
+        )}
       </Section>
 
       <Section title="Comic folders" description="Every folder inside these is included.">

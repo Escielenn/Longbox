@@ -5,7 +5,7 @@
  * whenever anything changes.
  */
 import { CREATOR_ROLES, type ComicInfo, type CreatorRole, type Creators } from './comicInfo';
-import { computeRun, type IssueStatus, type RunResult } from './gaps';
+import { computeRun, issueKey, type IssueStatus, type RunResult } from './gaps';
 import { naturalCompare } from './naturalSort';
 import {
   normalizeIssueNumber,
@@ -15,11 +15,13 @@ import {
   type ComicFormat,
 } from './parseFilename';
 import type {
+  Bookmark,
   ComicMeta,
   ComicOverride,
   CvVolume,
   FileEntry,
   GapStart,
+  IssueNote,
   ReadingRecord,
   SeriesOverride,
 } from './types';
@@ -44,6 +46,13 @@ export interface Comic {
   count: number | null;
   /** "Saga #54" */
   label: string;
+  /** Where notes about this issue are filed (see noteKey). */
+  noteKey: string;
+  note: IssueNote | null;
+  rating: number | null;
+  print: boolean;
+  /** Live bookmarks in this file, by page. */
+  bookmarks: Bookmark[];
 }
 
 export interface Series {
@@ -67,6 +76,10 @@ export interface Series {
   cv: CvVolume | null;
   override: SeriesOverride | null;
   manga: boolean;
+  /** Notes for every issue of the series, owned or not, by issue key. */
+  notes: Map<string, IssueNote>;
+  printCount: number;
+  rating: { average: number; count: number } | null;
 }
 
 export type CreatorRoleOrContributor = CreatorRole | 'contributor';
@@ -86,6 +99,8 @@ export interface Library {
   seriesByKey: Map<string, Series>;
   creators: CreatorEntry[];
   creatorsByKey: Map<string, CreatorEntry>;
+  /** Every live bookmark, most recently made first. */
+  bookmarks: Array<{ comic: Comic; bookmark: Bookmark }>;
 }
 
 export interface LibraryInput {
@@ -96,6 +111,37 @@ export interface LibraryInput {
   seriesOverrides: Record<string, SeriesOverride>;
   cv: Record<string, CvVolume>;
   gapStart: GapStart;
+  notes?: Record<string, IssueNote>;
+  bookmarks?: Record<string, Bookmark>;
+}
+
+/** The key a note about an issue is filed under: series plus issue number. */
+export function noteKey(seriesKey: string, issue: string): string {
+  return `${seriesKey}#${issue}`;
+}
+
+/** The issue part of a comic's note key. Unnumbered comics (one-shots, graphic novels) use their file. */
+export function comicIssueKey(c: { number: string | null; numberValue: number | null; id: string }): string {
+  return c.number != null ? issueKey(c.number, c.numberValue) : `@${c.id}`;
+}
+
+/** Where to file notes about some issue numbers of a series, using the comic when you have it. */
+export function noteTargets(series: Series, issueKeys: string[]): Array<{ key: string; fileId?: string; current: IssueNote | null }> {
+  return issueKeys.map((k) => {
+    const key = noteKey(series.key, k);
+    const comic = series.comics.find((c) => c.noteKey === key);
+    return comic ? { key, fileId: comic.id, current: comic.note } : { key, current: series.notes.get(k) ?? null };
+  });
+}
+
+export function bookmarkKey(fileId: string, page: number): string {
+  return `${fileId}@${page}`;
+}
+
+function newer<T extends { updatedAt: number }>(a: T | null | undefined, b: T | null | undefined): T | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return b.updatedAt > a.updatedAt ? b : a;
 }
 
 const PUBLISHERS = [
@@ -270,9 +316,9 @@ function splitByEra(ids: Identity[]): Identity[][] {
   return clusters;
 }
 
-function statusOf(rec: ReadingRecord | null): { status: IssueStatus; progress: number } {
+function statusOf(rec: ReadingRecord | null, note: IssueNote | null): { status: IssueStatus; progress: number } {
+  if (rec?.read || note?.read) return { status: 'read', progress: 1 };
   if (!rec) return { status: 'unread', progress: 0 };
-  if (rec.read) return { status: 'read', progress: 1 };
   if (rec.page > 0 && rec.pages > 0) return { status: 'reading', progress: Math.min(0.99, (rec.page + 1) / rec.pages) };
   return { status: 'unread', progress: 0 };
 }
@@ -296,6 +342,27 @@ export function compareComics(a: Comic, b: Comic): number {
 
 export function buildLibrary(input: LibraryInput): Library {
   const ids = input.files.map((f) => identify(f, input.meta[f.hash], input.comicOverrides[f.id]));
+
+  // Notes filed by series, and by the file they were made on (to follow renames).
+  const notesBySeries = new Map<string, Map<string, IssueNote>>();
+  const notesByFile = new Map<string, IssueNote>();
+  for (const [k, n] of Object.entries(input.notes ?? {})) {
+    const at = k.indexOf('#');
+    if (at <= 0 || !n) continue;
+    const sk = k.slice(0, at);
+    let m = notesBySeries.get(sk);
+    if (!m) notesBySeries.set(sk, (m = new Map()));
+    m.set(k.slice(at + 1), n);
+    if (n.f) notesByFile.set(n.f, newer(notesByFile.get(n.f), n)!);
+  }
+  const bookmarksByFile = new Map<string, Bookmark[]>();
+  for (const b of Object.values(input.bookmarks ?? {})) {
+    if (!b || b.deleted) continue;
+    const list = bookmarksByFile.get(b.f);
+    if (list) list.push(b);
+    else bookmarksByFile.set(b.f, [b]);
+  }
+  for (const list of bookmarksByFile.values()) list.sort((a, b) => a.page - b.page);
 
   // First pass: group by name + volume + format.
   const groups = new Map<string, Identity[]>();
@@ -367,9 +434,12 @@ export function buildLibrary(input: LibraryInput): Library {
       mostCommon(group.map((i) => i.name)) ||
       head.name;
 
+    const seriesNotes = notesBySeries.get(key);
     const seriesComics: Comic[] = group.map((i) => {
       const rec = input.reading[i.file.id] ?? null;
-      const { status, progress } = statusOf(rec);
+      const ik = comicIssueKey({ number: i.number, numberValue: i.numberValue, id: i.file.id });
+      const note = newer(seriesNotes?.get(ik), notesByFile.get(i.file.id));
+      const { status, progress } = statusOf(rec, note);
       const creators: Creators = { ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
       const publisher = i.override?.publisher ?? i.info?.publisher ?? null;
       const label = i.number != null ? `${displayName} #${i.number}` : displayName;
@@ -392,10 +462,28 @@ export function buildLibrary(input: LibraryInput): Library {
         progress,
         count: i.count,
         label: i.format === 'collected' && i.number != null ? `${displayName} Vol. ${i.number}` : label,
+        noteKey: noteKey(key, ik),
+        note,
+        rating: note?.rating ?? null,
+        print: !!note?.print,
+        bookmarks: bookmarksByFile.get(i.file.id) ?? [],
       };
     });
     seriesComics.sort(compareComics);
     comics.push(...seriesComics);
+
+    const notes = new Map<string, IssueNote>(seriesNotes ?? []);
+    for (const c of seriesComics) if (c.note) notes.set(comicIssueKey(c), c.note);
+    const printed = new Set<string>();
+    let ratingSum = 0;
+    let ratingCount = 0;
+    for (const [k, n] of notes) {
+      if (n.print) printed.add(k);
+      if (n.rating) {
+        ratingSum += n.rating;
+        ratingCount++;
+      }
+    }
 
     const cv = so?.cvId ? input.cv[String(so.cvId)] ?? null : null;
     const owned = seriesComics
@@ -407,6 +495,7 @@ export function buildLibrary(input: LibraryInput): Library {
       knownIssues: cv?.issues ?? null,
       count: cv ? null : count,
       startFrom: input.gapStart,
+      printed,
     });
 
     const years = seriesComics.map((c) => c.year).filter((y): y is number => y != null);
@@ -464,6 +553,9 @@ export function buildLibrary(input: LibraryInput): Library {
       cv,
       override: so,
       manga,
+      notes,
+      printCount: printed.size,
+      rating: ratingCount ? { average: ratingSum / ratingCount, count: ratingCount } : null,
     });
   }
 
@@ -511,6 +603,10 @@ export function buildLibrary(input: LibraryInput): Library {
     }))
     .sort((a, b) => naturalCompare(surnameSort(a.name), surnameSort(b.name)));
 
+  const bookmarks = comics
+    .flatMap((comic) => comic.bookmarks.map((bookmark) => ({ comic, bookmark })))
+    .sort((a, b) => b.bookmark.updatedAt - a.bookmark.updatedAt);
+
   return {
     comics,
     byId,
@@ -518,6 +614,7 @@ export function buildLibrary(input: LibraryInput): Library {
     seriesByKey,
     creators,
     creatorsByKey: new Map(creators.map((c) => [c.key, c])),
+    bookmarks,
   };
 }
 
@@ -536,6 +633,22 @@ export function surnameSort(name: string): string {
 
 export function sortableName(name: string): string {
   return name.replace(/^(the|a|an)\s+/i, '');
+}
+
+/** Re-attach bookmarks to files whose Dropbox id changed, the same way reading records follow them. */
+export function relinkBookmarks(files: FileEntry[], bookmarks: Record<string, Bookmark>): Record<string, Bookmark> | null {
+  const ids = new Set(files.map((f) => f.id));
+  const byHash = new Map(files.map((f) => [f.hash, f]));
+  const byPath = new Map(files.map((f) => [f.pathLower, f]));
+  const patch: Record<string, Bookmark> = {};
+  for (const b of Object.values(bookmarks)) {
+    if (!b || b.deleted || ids.has(b.f)) continue;
+    const target = (b.h && byHash.get(b.h)) || (b.p && byPath.get(b.p.toLowerCase()));
+    if (!target) continue;
+    const key = bookmarkKey(target.id, b.page);
+    if (!bookmarks[key] && !patch[key]) patch[key] = { ...b, f: target.id, h: target.hash, p: target.path };
+  }
+  return Object.keys(patch).length ? patch : null;
 }
 
 /**

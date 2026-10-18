@@ -5,7 +5,8 @@ const STATUS_TEXT: Record<CellStatus, string> = {
   read: 'Read',
   reading: 'Reading',
   unread: 'Unread',
-  missing: 'Missing',
+  missing: 'Wanted',
+  print: 'Print copy only',
 };
 
 export function describeRun(run: RunResult): string {
@@ -13,13 +14,15 @@ export function describeRun(run: RunResult): string {
   const first = run.cells[0].label;
   const last = run.cells[run.cells.length - 1].label;
   const read = run.cells.filter((c) => c.status === 'read').length;
-  return `Issues #${first} to #${last}: ${run.ownedInRun} of ${run.expectedCount} owned, ${read} read, ${run.missing.length} missing.`;
+  const print = run.printOnly.length ? `, ${run.printOnly.length} more in print` : '';
+  return `Issues #${first} to #${last}: ${run.ownedInRun} of ${run.expectedCount} in Dropbox, ${read} read, ${run.missing.length} missing${print}.`;
 }
 
 /**
  * The run of a series as a strip of cells, one per issue number: ink for
- * read, blue-pencil for owned but unread, yellow for in progress, and an
- * empty slot with a magenta mark for each issue that isn't in the collection.
+ * read, outlined for owned but unread, highlighter yellow for in progress,
+ * and an empty slot with a red mark for each wanted issue (blue when you own
+ * that one in print).
  */
 export function RunStrip({
   run,
@@ -73,7 +76,7 @@ export function RunStrip({
         {segments.map((s) => (
           <g key={s.start} className={`cell cell-${s.status}`}>
             <rect x={s.start + gap / 2} y={0} width={s.len - gap} height={1} />
-            {s.status === 'missing' ? <rect className="cell-mark" x={s.start + gap / 2} y={0.72} width={s.len - gap} height={0.28} /> : null}
+            {s.status === 'missing' || s.status === 'print' ? <rect className="cell-mark" x={s.start + gap / 2} y={0.7} width={s.len - gap} height={0.3} /> : null}
           </g>
         ))}
         {hover != null ? <rect className="cell-hover" x={hover} y={0} width={1} height={1} /> : null}
@@ -109,7 +112,10 @@ export function RunLegend() {
         <span className="swatch cell-reading" /> Reading
       </li>
       <li>
-        <span className="swatch cell-missing" /> Missing
+        <span className="swatch cell-missing" /> Wanted
+      </li>
+      <li>
+        <span className="swatch cell-print" /> Print copy only
       </li>
     </ul>
   );

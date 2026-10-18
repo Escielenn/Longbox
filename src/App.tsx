@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 import { Mark } from './components/Icon';
+import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
 import { Reader } from './reader/Reader';
 import { useLocation } from './router';
 import { useStore } from './store/store';
+import { BookmarksView } from './views/BookmarksView';
 import { CreatorsView } from './views/CreatorsView';
 import { CreatorView } from './views/CreatorView';
 import { GapsView } from './views/GapsView';
@@ -44,6 +46,8 @@ function Routes() {
       return <CreatorView creator={r.key} />;
     case 'gaps':
       return <GapsView />;
+    case 'bookmarks':
+      return <BookmarksView />;
     case 'search':
       return <SearchView q={r.q} />;
     case 'settings':
@@ -78,6 +82,7 @@ export function App() {
     content = (
       <Shell>
         <Routes />
+        <DialogHost />
       </Shell>
     );
 
@@ -86,7 +91,7 @@ export function App() {
       <div className="app" aria-hidden={loc.read ? true : undefined}>
         {content}
       </div>
-      {loc.read && (phase === 'ready' || phase === 'boot') ? <Reader fileId={loc.read} /> : null}
+      {loc.read && (phase === 'ready' || phase === 'boot') ? <Reader fileId={loc.read} startAt={loc.page} /> : null}
       <ToastHost />
     </>
   );

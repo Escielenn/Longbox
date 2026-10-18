@@ -9,18 +9,32 @@ import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, 
 import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { applyScan, scanRoot } from '../lib/dropbox/scan';
 import { SyncedJsonFile } from '../lib/dropbox/syncFile';
-import { buildLibrary, relinkReading, type Library } from '../lib/library';
-import { isSyncedMeta, isSyncedState, mergeMeta, mergeState, metaHasNews, stateHasNews } from '../lib/merge';
+import { bookmarkKey, buildLibrary, relinkBookmarks, relinkReading, type Library } from '../lib/library';
+import {
+  collectionHasNews,
+  isSyncedCollection,
+  isSyncedMeta,
+  isSyncedState,
+  mergeCollection,
+  mergeMeta,
+  mergeState,
+  metaHasNews,
+  stateHasNews,
+} from '../lib/merge';
 import { kvGet, kvSet, kvSetMany } from '../lib/storage';
 import {
+  emptyCollection,
   emptyMeta,
   emptyState,
+  type Bookmark,
   type ComicMeta,
   type ComicOverride,
   type CvVolume,
   type FileEntry,
+  type IssueNote,
   type ReadingRecord,
   type SeriesOverride,
+  type SyncedCollection,
   type SyncedSettings,
   type SyncedMeta,
   type SyncedState,
@@ -30,8 +44,23 @@ import {
 export const STATE_DIR = '/Apps/Longbox';
 const stateFile = new SyncedJsonFile<SyncedState>(`${STATE_DIR}/state.json`, isSyncedState);
 const metaFile = new SyncedJsonFile<SyncedMeta>(`${STATE_DIR}/metadata.json`, isSyncedMeta);
+const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
 
 export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
+
+/** Which issue a note is about: its note key, plus the file when there is a digital copy. */
+export interface NoteTarget {
+  key: string;
+  fileId?: string;
+  /** The note as currently shown, so a change keeps the rest of it. */
+  current?: IssueNote | null;
+}
+
+export interface NotePatch {
+  rating?: number | null;
+  print?: boolean;
+  read?: boolean;
+}
 export type FitMode = 'page' | 'width' | 'height' | 'original';
 export type LayoutMode = 'auto' | 'single' | 'double';
 
@@ -95,6 +124,7 @@ interface StoreData {
   cursors: Record<string, string>;
   state: SyncedState;
   meta: SyncedMeta;
+  collection: SyncedCollection;
   library: Library;
   scan: ScanStatus;
   sync: SyncStatus;
@@ -117,21 +147,29 @@ interface StoreActions {
   setReaderPrefs(patch: Partial<ReaderPrefs>): void;
   recordMeta(hash: string, meta: ComicMeta): void;
   setCvVolume(volume: CvVolume): void;
+  setIssueNotes(targets: NoteTarget[], patch: NotePatch): void;
+  /** Adds a bookmark, or removes it if the page already has one. Resolves to true when added. */
+  toggleBookmark(fileId: string, page: number): boolean;
+  removeBookmark(fileId: string, page: number): void;
+  setBookmarkNote(fileId: string, page: number, note: string): void;
   flush(): Promise<void>;
 }
 
 export type Store = StoreData & StoreActions;
 
-const emptyLibrary: Library = { comics: [], byId: new Map(), series: [], seriesByKey: new Map(), creators: [], creatorsByKey: new Map() };
+const emptyLibrary: Library = { comics: [], byId: new Map(), series: [], seriesByKey: new Map(), creators: [], creatorsByKey: new Map(), bookmarks: [] };
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let stateSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let collectionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let stateDirty = false;
 let metaDirty = false;
+let collectionDirty = false;
 let savingState: Promise<void> | null = null;
 let savingMeta: Promise<void> | null = null;
+let savingCollection: Promise<void> | null = null;
 let scanning: Promise<void> | null = null;
 let lastPull = 0;
 let refreshing = false;
@@ -140,7 +178,7 @@ export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
     if (rebuildTimer) clearTimeout(rebuildTimer);
     rebuildTimer = null;
-    const { files, meta, state } = get();
+    const { files, meta, state, collection } = get();
     set({
       library: buildLibrary({
         files,
@@ -150,6 +188,8 @@ export const useStore = create<Store>()((set, get) => {
         seriesOverrides: state.seriesOverrides,
         cv: meta.cv,
         gapStart: state.settings.gapStart,
+        notes: collection.notes,
+        bookmarks: collection.bookmarks,
       }),
     });
   }
@@ -163,12 +203,13 @@ export const useStore = create<Store>()((set, get) => {
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      const { files, cursors, state, meta } = get();
+      const { files, cursors, state, meta, collection } = get();
       void kvSetMany([
         ['files', files],
         ['cursors', cursors],
         ['state', state],
         ['meta', meta],
+        ['collection', collection],
       ]);
     }, 600);
   }
@@ -186,7 +227,7 @@ export const useStore = create<Store>()((set, get) => {
       try {
         const written = await stateFile.save(get().state, mergeState);
         set({ state: mergeState(get().state, written) });
-        setSync({ status: stateDirty || metaDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || metaDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -220,6 +261,46 @@ export const useStore = create<Store>()((set, get) => {
     return savingMeta;
   }
 
+  async function saveCollection(): Promise<void> {
+    if (savingCollection) return savingCollection;
+    if (!collectionDirty || !dropbox.signedIn) return;
+    collectionDirty = false;
+    setSync({ status: 'saving', error: null });
+    savingCollection = (async () => {
+      try {
+        const written = await collectionFile.save(get().collection, mergeCollection);
+        set({ collection: mergeCollection(get().collection, written) });
+        setSync({ status: stateDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        rebuildSoon();
+        persistLocal();
+      } catch (err) {
+        collectionDirty = true;
+        setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
+      } finally {
+        savingCollection = null;
+      }
+      if (collectionDirty) scheduleCollectionSave(5000);
+    })();
+    return savingCollection;
+  }
+
+  function scheduleCollectionSave(delay = 2000) {
+    collectionDirty = true;
+    if (get().sync.status === 'idle') setSync({ status: 'pending' });
+    if (collectionSaveTimer) clearTimeout(collectionSaveTimer);
+    collectionSaveTimer = setTimeout(() => {
+      collectionSaveTimer = null;
+      void saveCollection();
+    }, delay);
+  }
+
+  function updateCollection(mutate: (c: SyncedCollection) => SyncedCollection) {
+    set({ collection: mutate(get().collection) });
+    rebuildNow();
+    persistLocal();
+    scheduleCollectionSave();
+  }
+
   function scheduleStateSave(delay = 2500) {
     stateDirty = true;
     if (get().sync.status === 'idle') setSync({ status: 'pending' });
@@ -248,17 +329,20 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   async function pullRemote() {
-    const [remoteState, remoteMeta] = await Promise.all([stateFile.fetch(), metaFile.fetch()]);
+    const [remoteState, remoteMeta, remoteCollection] = await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch()]);
     lastPull = Date.now();
     if (remoteState) set({ state: mergeState(get().state, remoteState) });
     if (remoteMeta) set({ meta: mergeMeta(get().meta, remoteMeta) });
+    if (remoteCollection) set({ collection: mergeCollection(get().collection, remoteCollection) });
     // Push anything this device changed while it was offline or away.
     if (stateHasNews(get().state, remoteState)) stateDirty = true;
     if (metaHasNews(get().meta, remoteMeta)) metaDirty = true;
+    if (collectionHasNews(get().collection, remoteCollection)) collectionDirty = true;
     rebuildNow();
     persistLocal();
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
+    if (collectionDirty) scheduleCollectionSave(1500);
   }
 
   /** Coming back to Longbox (another tab, another app): pick up what other devices did. */
@@ -316,6 +400,7 @@ export const useStore = create<Store>()((set, get) => {
     window.addEventListener('online', () => {
       if (stateDirty) void saveState();
       if (metaDirty) void saveMeta();
+      if (collectionDirty) void saveCollection();
     });
   }
 
@@ -327,25 +412,28 @@ export const useStore = create<Store>()((set, get) => {
     cursors: {},
     state: emptyState(),
     meta: emptyMeta(),
+    collection: emptyCollection(),
     library: emptyLibrary,
     scan: { running: false, seen: 0, error: null, lastScan: null },
     sync: { status: 'idle', error: null, lastSaved: null },
     local: loadLocal(),
 
     async boot() {
-      const [files, cursors, state, meta, account, lastScan] = await Promise.all([
+      const [files, cursors, state, meta, account, lastScan, collection] = await Promise.all([
         kvGet<FileEntry[]>('files'),
         kvGet<Record<string, string>>('cursors'),
         kvGet<SyncedState>('state'),
         kvGet<SyncedMeta>('meta'),
         kvGet<Account>('account'),
         kvGet<number>('lastScan'),
+        kvGet<SyncedCollection>('collection'),
       ]);
       set({
         files: files ?? [],
         cursors: cursors ?? {},
         state: state && isSyncedState(state) ? state : emptyState(),
         meta: meta && isSyncedMeta(meta) ? meta : emptyMeta(),
+        collection: collection && isSyncedCollection(collection) ? collection : emptyCollection(),
         account: account ?? null,
         scan: { ...get().scan, lastScan: lastScan ?? null },
       });
@@ -427,6 +515,8 @@ export const useStore = create<Store>()((set, get) => {
           void kvSet('lastScan', lastScan);
           const relinked = relinkReading(files, get().state.reading);
           if (relinked) updateState((s) => ({ ...s, reading: { ...s.reading, ...relinked } }));
+          const movedMarks = relinkBookmarks(files, get().collection.bookmarks);
+          if (movedMarks) updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, ...movedMarks } }));
           rebuildNow();
           persistLocal();
           resetRemoteCoverIndex();
@@ -464,6 +554,14 @@ export const useStore = create<Store>()((set, get) => {
 
     markRead(fileIds, read) {
       const now = Date.now();
+      if (!read) {
+        // Unread means unread: clear "read elsewhere" too, or the issue would stay ticked.
+        const elsewhere = fileIds
+          .map((id) => get().library.byId.get(id))
+          .filter((c) => !!c?.note?.read)
+          .map((c) => ({ key: c!.noteKey, fileId: c!.id, current: c!.note }));
+        if (elsewhere.length) get().setIssueNotes(elsewhere, { read: false });
+      }
       updateState((s) => {
         const reading = { ...s.reading };
         for (const id of fileIds) {
@@ -533,6 +631,65 @@ export const useStore = create<Store>()((set, get) => {
       scheduleMetaSave(1000);
     },
 
+    setIssueNotes(targets, patch) {
+      if (!targets.length) return;
+      const now = Date.now();
+      updateCollection((c) => {
+        const notes = { ...c.notes };
+        for (const t of targets) {
+          const next: IssueNote = { ...(t.current ?? notes[t.key] ?? {}), updatedAt: now };
+          if ('rating' in patch) {
+            const r = Math.round(Number(patch.rating) || 0);
+            if (r >= 1 && r <= 5) next.rating = r;
+            else delete next.rating;
+          }
+          if ('print' in patch) {
+            if (patch.print) next.print = true;
+            else delete next.print;
+          }
+          if ('read' in patch) {
+            if (patch.read) next.read = true;
+            else delete next.read;
+          }
+          if (t.fileId) next.f = t.fileId;
+          notes[t.key] = next;
+        }
+        return { ...c, notes };
+      });
+    },
+
+    toggleBookmark(fileId, page) {
+      const key = bookmarkKey(fileId, page);
+      const prev = get().collection.bookmarks[key];
+      const live = !!prev && !prev.deleted;
+      const now = Date.now();
+      const file = get().files.find((f) => f.id === fileId);
+      const next: Bookmark = live
+        ? { ...prev, deleted: true, updatedAt: now }
+        : { f: fileId, page, createdAt: now, updatedAt: now, h: file?.hash, p: file?.path };
+      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: next } }));
+      return !live;
+    },
+
+    removeBookmark(fileId, page) {
+      const key = bookmarkKey(fileId, page);
+      const prev = get().collection.bookmarks[key];
+      if (!prev || prev.deleted) return;
+      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: { ...prev, deleted: true, updatedAt: Date.now() } } }));
+    },
+
+    setBookmarkNote(fileId, page, note) {
+      const key = bookmarkKey(fileId, page);
+      const prev = get().collection.bookmarks[key];
+      if (!prev || prev.deleted) return;
+      const text = note.trim().slice(0, 200);
+      if ((prev.note ?? '') === text) return;
+      const next: Bookmark = { ...prev, updatedAt: Date.now() };
+      if (text) next.note = text;
+      else delete next.note;
+      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: next } }));
+    },
+
     async flush() {
       if (stateSaveTimer) {
         clearTimeout(stateSaveTimer);
@@ -542,7 +699,11 @@ export const useStore = create<Store>()((set, get) => {
         clearTimeout(metaSaveTimer);
         metaSaveTimer = null;
       }
-      await Promise.all([saveState(), saveMeta()]);
+      if (collectionSaveTimer) {
+        clearTimeout(collectionSaveTimer);
+        collectionSaveTimer = null;
+      }
+      await Promise.all([saveState(), saveMeta(), saveCollection()]);
     },
   };
 });

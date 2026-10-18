@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <style>
-    .s{fill:none;stroke:#000;stroke-width:3}.f{fill:#000}.l{stroke:#000;stroke-width:2.4}
-    @media (prefers-color-scheme:dark){.s{stroke:#f3f3ef}.f{fill:#f3f3ef}.l{stroke:#f3f3ef}}
+    .s{fill:none;stroke:#1c2333;stroke-width:3}.f{fill:#1c2333}.l{stroke:#d6453d;stroke-width:2.4}
+    @media (prefers-color-scheme:dark){.s{stroke:#ece8dc}.f{fill:#ece8dc}.l{stroke:#e0645a}}
   </style>
   <rect class="s" x="2.5" y="5.5" width="27" height="21" rx="1.5"/>
   <rect class="f" x="11" y="10" width="10" height="4" rx="2"/>

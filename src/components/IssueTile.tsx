@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import type { Comic } from '../lib/library';
-import { issueLabel } from '../lib/format';
+import type { RunCell } from '../lib/gaps';
+import type { Comic, Series } from '../lib/library';
+import { issueLabel, numberLabel } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
+import { PrintStamp, Ribbon, Stars } from './Collection';
 import { Cover } from './Cover';
-import { EditComicDialog } from './EditComicDialog';
 import { Icon } from './Icon';
+import { openComicEditor, openIssueSheet, openPrintCopies } from './IssueSheet';
 import { Menu } from './Menu';
 import { toast } from './Toast';
 
@@ -14,13 +15,20 @@ export function dropboxWebUrl(path: string): string {
   return `https://www.dropbox.com/home${folder.split('/').map(encodeURIComponent).join('/')}?preview=${encodeURIComponent(path.split('/').pop() ?? '')}`;
 }
 
+export function statusText(comic: Comic): string {
+  if (comic.status === 'read') return comic.reading?.read ? 'Read' : 'Read elsewhere';
+  if (comic.status === 'reading' && comic.reading) return `Reading · p. ${comic.reading.page + 1}/${comic.reading.pages}`;
+  return 'Unread';
+}
+
 export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: Comic; showSeries?: boolean; priority?: number }) {
   const markRead = useStore((s) => s.markRead);
   const recordPage = useStore((s) => s.recordPage);
+  const setIssueNotes = useStore((s) => s.setIssueNotes);
   const series = useStore((s) => s.library.seriesByKey.get(comic.seriesKey));
-  const [editing, setEditing] = useState(false);
   const label = issueLabel(comic);
   const pct = Math.round(comic.progress * 100);
+  const details = () => openIssueSheet({ kind: 'comic', id: comic.id });
 
   const upToHere = () => {
     if (!series) return;
@@ -33,17 +41,15 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
   return (
     <article className={`issue status-${comic.status}`}>
       <button type="button" className="issue-open" onClick={() => openReader(comic.id)} aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.label}`}>
-        <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} />
-        {comic.status === 'read' ? (
-          <span className="issue-badge" title="Read">
-            <Icon name="check" size={14} strokeWidth={3} />
-          </span>
-        ) : null}
-        {comic.status === 'reading' ? (
-          <span className="issue-progress" title={`${pct}% read`}>
-            <span style={{ width: `${pct}%` }} />
-          </span>
-        ) : null}
+        <span className="issue-mat">
+          <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} />
+          <Ribbon count={comic.bookmarks.length} />
+          {comic.status === 'reading' ? (
+            <span className="issue-progress" title={`${pct}% read`}>
+              <span style={{ width: `${pct}%` }} />
+            </span>
+          ) : null}
+        </span>
       </button>
       <div className="issue-caption">
         <div className="issue-text">
@@ -52,20 +58,33 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
               {comic.seriesName}
             </a>
           ) : null}
-          <span className="issue-num">{label}</span>
+          <button type="button" className="issue-num" onClick={details} aria-label={`${label}: rating, print copy and bookmarks`}>
+            {label}
+          </button>
           {comic.title ? <span className="issue-title">{comic.title}</span> : null}
-          {comic.status === 'reading' && comic.reading ? (
-            <span className="issue-where">
-              Page {comic.reading.page + 1} of {comic.reading.pages}
+          <span className={`issue-status is-${comic.status}`}>{statusText(comic)}</span>
+          {comic.rating || comic.print ? (
+            <span className="issue-marks">
+              {comic.rating ? <Stars value={comic.rating} /> : null}
+              {comic.print ? <PrintStamp /> : null}
             </span>
           ) : null}
         </div>
         <Menu
           label={`Options for ${comic.label}`}
           items={[
+            { label: 'Rating and bookmarks', icon: 'star', onSelect: details },
             comic.status === 'read'
               ? { label: 'Mark as unread', icon: 'eye', onSelect: () => markRead([comic.id], false) }
               : { label: 'Mark as read', icon: 'check', onSelect: () => markRead([comic.id], true) },
+            {
+              label: comic.print ? 'I don’t own the print copy' : 'I own the print copy',
+              icon: 'print',
+              onSelect: () => {
+                setIssueNotes([{ key: comic.noteKey, fileId: comic.id, current: comic.note }], { print: !comic.print });
+                toast(comic.print ? `${label}: print copy removed` : `${label}: print copy noted`);
+              },
+            },
             comic.status !== 'unread' && {
               label: 'Read from the start',
               icon: 'play',
@@ -75,7 +94,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
               },
             },
             !!series && series.comics.length > 1 && { label: 'Mark read up to here', icon: 'check', onSelect: upToHere },
-            { label: 'Edit details', icon: 'edit', onSelect: () => setEditing(true) },
+            { label: 'Edit details', icon: 'edit', onSelect: () => openComicEditor(comic.id) },
             {
               label: 'Show in Dropbox',
               icon: 'external',
@@ -84,20 +103,67 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
           ]}
         />
       </div>
-      {editing ? <EditComicDialog comic={comic} onClose={() => setEditing(false)} /> : null}
     </article>
   );
 }
 
-/** A slot in the issue grid for issues that aren't in the collection. */
-export function GapTile({ from, to }: { from: string; to?: string }) {
-  const range = to && to !== from;
-  const count = range ? parseInt(to!, 10) - parseInt(from, 10) + 1 : 1;
+/**
+ * A slot in the issue grid for an issue that isn't in Dropbox. A single slot
+ * opens the issue card (rate it, note a print copy); a run of three or more
+ * plain wants collapses into one wide slot.
+ */
+export function GapTile({ series, cells }: { series: Series; cells: RunCell[] }) {
+  const first = cells[0];
+  const last = cells[cells.length - 1];
+  if (cells.length > 1) {
+    return (
+      <button
+        type="button"
+        className="issue is-missing is-range"
+        onClick={() => openPrintCopies(series.key, `${first.label}-${last.label}`)}
+        aria-label={`Issues ${first.label} to ${last.label} wanted. Note print copies`}
+      >
+        <span className="missing-slot">
+          <span className="missing-num">
+            No. {first.label}–{last.label}
+          </span>
+          <span className="missing-label">{cells.length} wanted</span>
+        </span>
+      </button>
+    );
+  }
+  const note = series.notes.get(first.key);
+  const print = first.status === 'print';
   return (
-    <div className={`issue is-missing${range ? ' is-range' : ''}`} role="note" aria-label={range ? `Issues ${from} to ${to} missing` : `Issue ${from} missing`}>
-      <div className="missing-slot">
-        <span className="missing-num">{range ? `#${from}–${to}` : `#${from}`}</span>
-        <span className="missing-label">{range && Number.isFinite(count) ? `${count} missing` : 'Missing'}</span>
+    <div className={`issue is-missing${print ? ' is-print' : ''}`}>
+      <button
+        type="button"
+        className="missing-slot"
+        onClick={() => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey: first.key, label: first.label })}
+        aria-label={`${numberLabel(first.label)}: ${print ? 'print copy only' : 'wanted'}. Rate it or note a print copy`}
+      >
+        <span className="missing-num">{first.label}</span>
+        <span className="missing-label">{print ? 'Print copy only' : 'Wanted'}</span>
+      </button>
+      <div className="issue-caption">
+        <div className="issue-text">
+          <span className="issue-num">{numberLabel(first.label)}</span>
+          <span className={`issue-status${note?.read ? ' is-read' : ''}`}>{note?.read ? 'Read in print' : print ? 'Unread' : 'Not on hand'}</span>
+          {note?.rating || print ? (
+            <span className="issue-marks">
+              {note?.rating ? <Stars value={note.rating} /> : null}
+              {print ? <PrintStamp /> : null}
+            </span>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={`Options for ${numberLabel(first.label)}`}
+          onClick={() => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey: first.key, label: first.label })}
+        >
+          <Icon name="more" size={20} strokeWidth={3} />
+        </button>
       </div>
     </div>
   );

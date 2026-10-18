@@ -37,6 +37,10 @@ const PATHS: Record<string, string> = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  bookmark: 'M6.5 3.5h11v17L12 16.6l-5.5 3.9z',
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9L12 3.5z',
+  print: 'M4.5 6.5h15v13h-15zM8 10.5h8M8 14h8M8 3.5h8',
+  tick: 'M3 13.5c2.6 1.6 4.7 3.6 6.4 6.6C12.8 12.3 17.5 6.2 21.5 3.6',
 };
 
 export type IconName = keyof typeof PATHS;

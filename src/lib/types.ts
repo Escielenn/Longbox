@@ -94,6 +94,48 @@ export interface SyncedMeta {
   cv: Record<string, CvVolume>;
 }
 
+/**
+ * What you know about one issue beyond reading it here: your rating, whether
+ * you own it in print, and whether you've read it some other way. Keyed by
+ * series and issue number (see noteKey), so it works for issues that aren't
+ * in Dropbox at all.
+ */
+export interface IssueNote {
+  /** 1 to 5 stars; absent when unrated. */
+  rating?: number;
+  print?: boolean;
+  /** Read outside Longbox, or marked read without a digital copy. */
+  read?: boolean;
+  /** Dropbox file id when the note was made on a digital copy, so it can follow a renamed series. */
+  f?: string;
+  updatedAt: number;
+}
+
+/** A page you marked to come back to. Keyed by `${fileId}@${page}`. */
+export interface Bookmark {
+  f: string;
+  /** Zero-based page index. */
+  page: number;
+  note?: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Removed bookmarks stay as tombstones so the removal syncs. */
+  deleted?: boolean;
+  h?: string;
+  p?: string;
+}
+
+/** Ratings, print copies and bookmarks, synced as collection.json. */
+export interface SyncedCollection {
+  version: 1;
+  notes: Record<string, IssueNote>;
+  bookmarks: Record<string, Bookmark>;
+}
+
+export function emptyCollection(): SyncedCollection {
+  return { version: 1, notes: {}, bookmarks: {} };
+}
+
 export function emptyState(): SyncedState {
   return {
     version: 1,

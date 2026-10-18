@@ -1,0 +1,138 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import middleware from '../middleware';
+import { PASSWORD_FIELD, SESSION_COOKIE, createSession, gate, passwordMatches, readCookie, returnPath, verifySession } from './lock';
+
+const SITE = 'https://longbox.example';
+const PASSWORD = 'correct horse battery staple';
+const NOW = Date.UTC(2026, 9, 18);
+const DAY = 24 * 60 * 60 * 1000;
+
+function page(path = '/', headers: Record<string, string> = {}) {
+  return new Request(SITE + path, { headers: { 'sec-fetch-dest': 'document', accept: 'text/html', ...headers } });
+}
+
+function login(password: string, path = '/') {
+  return new Request(SITE + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'sec-fetch-dest': 'document' },
+    body: new URLSearchParams({ username: 'Longbox', [PASSWORD_FIELD]: password }).toString(),
+  });
+}
+
+async function signIn(): Promise<string> {
+  const res = await gate(login(PASSWORD), { password: PASSWORD, now: NOW });
+  const set = res!.headers.get('set-cookie')!;
+  return set.split(';')[0];
+}
+
+describe('password lock', () => {
+  it('stays out of the way until a password is configured', async () => {
+    expect(await gate(page('/'), { password: undefined })).toBeNull();
+    expect(await gate(page('/api/comicvine?kind=search'), { password: '' })).toBeNull();
+    const status = await gate(page('/__longbox/status'), { password: undefined });
+    expect(await status!.json()).toEqual({ enabled: false, unlocked: true, expires: null });
+  });
+
+  it('shows the lock screen for pages and refuses everything else', async () => {
+    const res = (await gate(page('/'), { password: PASSWORD, now: NOW }))!;
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).toContain('text/html');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('content-security-policy')).toContain("form-action 'self'");
+    const html = await res.text();
+    expect(html).toContain(`name="${PASSWORD_FIELD}"`);
+    expect(html).toContain('<form method="post">');
+    expect(html).not.toContain('<script');
+
+    const script = (await gate(new Request(`${SITE}/assets/index-abc.js`, { headers: { 'sec-fetch-dest': 'script' } }), { password: PASSWORD, now: NOW }))!;
+    expect(script.status).toBe(401);
+    expect(await script.text()).toBe('Locked');
+
+    const api = (await gate(new Request(`${SITE}/api/comicvine?kind=search&q=saga`), { password: PASSWORD, now: NOW }))!;
+    expect(api.status).toBe(401);
+    expect(await api.json()).toEqual({ error: 'locked' });
+  });
+
+  it('rejects a wrong password without setting a cookie', async () => {
+    const res = (await gate(login('hunter2'), { password: PASSWORD, now: NOW, failureDelayMs: 0 }))!;
+    expect(res.status).toBe(401);
+    expect(res.headers.get('set-cookie')).toBeNull();
+    expect(await res.text()).toContain('didn&rsquo;t work');
+  });
+
+  it('signs in, returns to the same page and remembers the device', async () => {
+    const res = (await gate(login(PASSWORD, '/?code=abc&state=xyz'), { password: PASSWORD, now: NOW }))!;
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/?code=abc&state=xyz');
+    const set = res.headers.get('set-cookie')!;
+    expect(set).toMatch(new RegExp(`^${SESSION_COOKIE}=v1\\.\\d+\\.[\\w-]{43};`));
+    for (const attr of ['HttpOnly', 'SameSite=Lax', 'Secure', 'Path=/', 'Max-Age=15552000']) expect(set).toContain(attr);
+
+    const cookie = set.split(';')[0];
+    expect(await gate(page('/', { cookie }), { password: PASSWORD, now: NOW + DAY })).toBeNull();
+    expect(await gate(new Request(`${SITE}/api/comicvine`, { headers: { cookie: `other=1; ${cookie}` } }), { password: PASSWORD, now: NOW })).toBeNull();
+    const status = await gate(page('/__longbox/status', { cookie }), { password: PASSWORD, now: NOW });
+    const body = await status!.json();
+    expect(body.enabled).toBe(true);
+    expect(body.unlocked).toBe(true);
+    expect(body.expires).toBe(NOW + 180 * DAY);
+  });
+
+  it('expires sessions, rejects tampering and forgets everyone when the password changes', async () => {
+    const cookie = await signIn();
+    expect((await gate(page('/', { cookie }), { password: PASSWORD, now: NOW + 181 * DAY }))!.status).toBe(401);
+    expect((await gate(page('/', { cookie }), { password: 'a new password', now: NOW }))!.status).toBe(401);
+
+    const token = cookie.split('=')[1];
+    const [v, exp, sig] = token.split('.');
+    const longer = `${v}.${Number(exp) + 999999}.${sig}`;
+    expect(await verifySession(longer, PASSWORD, NOW)).toBeNull();
+    const flipped = `${v}.${exp}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
+    expect(await verifySession(flipped, PASSWORD, NOW)).toBeNull();
+    expect(await verifySession('garbage', PASSWORD, NOW)).toBeNull();
+    expect(await verifySession(await createSession(PASSWORD, NOW), PASSWORD, NOW)).toBe(NOW / 1000 + 180 * 24 * 3600);
+  });
+
+  it('locks a device on request', async () => {
+    const cookie = await signIn();
+    const res = (await gate(page('/__longbox/lock', { cookie }), { password: PASSWORD, now: NOW }))!;
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/');
+    expect(res.headers.get('set-cookie')).toContain(`${SESSION_COOKIE}=; Path=/; Max-Age=0`);
+  });
+
+  it('never redirects off-site after signing in', () => {
+    expect(returnPath(new URL(`${SITE}//evil.example/path?x=1`))).toBe('/evil.example/path?x=1');
+    expect(returnPath(new URL(`${SITE}/\\evil.example`))).toBe('/evil.example');
+    expect(returnPath(new URL(`${SITE}/`))).toBe('/');
+  });
+
+  it('compares passwords and parses cookies carefully', async () => {
+    expect(await passwordMatches('', '')).toBe(false);
+    expect(await passwordMatches(PASSWORD, PASSWORD)).toBe(true);
+    expect(await passwordMatches(PASSWORD + ' ', PASSWORD)).toBe(false);
+    expect(readCookie('a=1; longbox_session=v1.2.x; b=2', SESSION_COOKIE)).toBe('v1.2.x');
+    expect(readCookie('xlongbox_session=nope', SESSION_COOKIE)).toBeUndefined();
+    expect(readCookie(null, SESSION_COOKIE)).toBeUndefined();
+  });
+});
+
+describe('middleware entry', () => {
+  const saved = process.env.LONGBOX_PASSWORD;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.LONGBOX_PASSWORD;
+    else process.env.LONGBOX_PASSWORD = saved;
+  });
+
+  it('passes requests through when no password is set', async () => {
+    delete process.env.LONGBOX_PASSWORD;
+    const res = await middleware(page('/'));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('locks when the environment variable is set', async () => {
+    process.env.LONGBOX_PASSWORD = PASSWORD;
+    const res = await middleware(page('/'));
+    expect(res.status).toBe(401);
+  });
+});

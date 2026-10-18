@@ -47,9 +47,13 @@ export function SeriesListView() {
 
   return (
     <div className="page">
-      <PageHeader title="Series">
-        <span className="count-pill">{shown.length.toLocaleString()}</span>
-      </PageHeader>
+      <PageHeader
+        title={
+          <>
+            Series <span className="count-pill">{shown.length.toLocaleString()}</span>
+          </>
+        }
+      />
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Show">
           {(Object.keys(FILTERS) as FilterKey[]).map((k) => (

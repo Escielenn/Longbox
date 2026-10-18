@@ -3,7 +3,7 @@ import { RunLegend, RunStrip } from '../components/RunStrip';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { Icon } from '../components/Icon';
 import { toast } from '../components/Toast';
-import { describeMissing } from '../lib/gaps';
+import { describeMissing, type RunCell } from '../lib/gaps';
 import { sortableName, type Series } from '../lib/library';
 import { plural, seriesTitle } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
@@ -13,31 +13,37 @@ import { useStore } from '../store/store';
 type SortKey = 'complete' | 'fewest' | 'most' | 'name';
 type FilterKey = 'all' | 'close' | 'few';
 
-const SORTS: Record<SortKey, { label: string; fn: (a: Series, b: Series) => number }> = {
-  complete: { label: 'Closest to complete', fn: (a, b) => ratio(b) - ratio(a) },
-  fewest: { label: 'Fewest missing', fn: (a, b) => a.run.missing.length - b.run.missing.length },
-  most: { label: 'Most missing', fn: (a, b) => b.run.missing.length - a.run.missing.length },
-  name: { label: 'Title', fn: (a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) },
-};
+type Gaps = (s: Series) => RunCell[];
 
-const FILTERS: Record<FilterKey, { label: string; test: (s: Series) => boolean }> = {
-  all: { label: 'All gaps', test: () => true },
-  close: { label: '75% or more owned', test: (s) => ratio(s) >= 0.75 },
-  few: { label: '5 or fewer missing', test: (s) => s.run.missing.length <= 5 },
-};
-
-function ratio(s: Series): number {
-  return s.run.ownedInRun / Math.max(1, s.run.expectedCount);
+function sorts(gaps: Gaps): Record<SortKey, { label: string; fn: (a: Series, b: Series) => number }> {
+  return {
+    complete: { label: 'Closest to complete', fn: (a, b) => ratio(b, gaps) - ratio(a, gaps) },
+    fewest: { label: 'Fewest missing', fn: (a, b) => gaps(a).length - gaps(b).length },
+    most: { label: 'Most missing', fn: (a, b) => gaps(b).length - gaps(a).length },
+    name: { label: 'Title', fn: (a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) },
+  };
 }
 
-function wantList(series: Series[]): string {
-  return series.map((s) => `${seriesTitle(s)}${s.publisher ? `, ${s.publisher}` : ''}: ${describeMissing(s.run.missing)}`).join('\n');
+function filters(gaps: Gaps): Record<FilterKey, { label: string; test: (s: Series) => boolean }> {
+  return {
+    all: { label: 'All gaps', test: () => true },
+    close: { label: '75% or more on hand', test: (s) => ratio(s, gaps) >= 0.75 },
+    few: { label: '5 or fewer missing', test: (s) => gaps(s).length <= 5 },
+  };
 }
 
-function csv(series: Series[]): string {
-  const rows = [['Series', 'Volume', 'Publisher', 'Issue', 'Run source']];
+function ratio(s: Series, gaps: Gaps): number {
+  return 1 - gaps(s).length / Math.max(1, s.run.expectedCount);
+}
+
+function wantList(series: Series[], gaps: Gaps): string {
+  return series.map((s) => `${seriesTitle(s)}${s.publisher ? `, ${s.publisher}` : ''}: ${describeMissing(gaps(s))}`).join('\n');
+}
+
+function csv(series: Series[], gaps: Gaps): string {
+  const rows = [['Series', 'Volume', 'Publisher', 'Issue', 'Own in print', 'Run source']];
   for (const s of series) {
-    for (const m of s.run.missing) rows.push([s.name, s.volumeLabel ?? '', s.publisher ?? '', m.label, s.run.source]);
+    for (const m of gaps(s)) rows.push([s.name, s.volumeLabel ?? '', s.publisher ?? '', m.label, m.status === 'print' ? 'yes' : '', s.run.source]);
   }
   return rows.map((r) => r.map((v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(',')).join('\n');
 }
@@ -48,17 +54,22 @@ export function GapsView() {
   const setSettings = useStore((s) => s.setSettings);
   const [sort, setSort] = useState<SortKey>('complete');
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [skipPrint, setSkipPrint] = useState(false);
+  const gaps: Gaps = useMemo(() => (skipPrint ? (s: Series) => s.run.wanted : (s: Series) => s.run.missing), [skipPrint]);
+  const SORTS = useMemo(() => sorts(gaps), [gaps]);
+  const FILTERS = useMemo(() => filters(gaps), [gaps]);
 
-  const withGaps = useMemo(() => all.filter((s) => s.run.missing.length > 0), [all]);
+  const withGaps = useMemo(() => all.filter((s) => gaps(s).length > 0), [all, gaps]);
   const shown = useMemo(
     () => withGaps.filter(FILTERS[filter].test).sort((a, b) => SORTS[sort].fn(a, b) || naturalCompare(a.name, b.name)),
-    [withGaps, filter, sort],
+    [withGaps, filter, sort, FILTERS, SORTS],
   );
   const complete = all.filter((s) => s.run.complete && s.run.expectedCount > 1).length;
-  const missingTotal = shown.reduce((n, s) => n + s.run.missing.length, 0);
+  const missingTotal = shown.reduce((n, s) => n + gaps(s).length, 0);
+  const printTotal = all.reduce((n, s) => n + s.run.printOnly.length, 0);
 
   const download = () => {
-    const blob = new Blob([csv(shown)], { type: 'text/csv' });
+    const blob = new Blob([csv(shown, gaps)], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'longbox-missing-issues.csv';
@@ -75,7 +86,7 @@ export function GapsView() {
               type="button"
               className="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(wantList(shown));
+                void navigator.clipboard?.writeText(wantList(shown, gaps));
                 toast(`Want list copied: ${plural(missingTotal, 'issue')}`);
               }}
             >
@@ -106,6 +117,10 @@ export function GapsView() {
             My first issue
           </button>
         </div>
+        <label className="check">
+          <input type="checkbox" checked={skipPrint} onChange={(e) => setSkipPrint(e.target.checked)} />
+          <span>Leave out issues I own in print{printTotal ? ` (${printTotal.toLocaleString()})` : ''}</span>
+        </label>
         <div className="toolbar-group">
           <select className="select" value={filter} onChange={(e) => setFilter(e.target.value as FilterKey)} aria-label="Show">
             {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
@@ -127,7 +142,8 @@ export function GapsView() {
       {withGaps.length ? (
         <>
           <p className="lede">
-            {plural(missingTotal, 'issue')} missing across {plural(shown.length, 'series', 'series')}
+            {plural(missingTotal, 'issue')} missing from your digital runs across {plural(shown.length, 'series', 'series')}
+            {!skipPrint && printTotal ? `, ${printTotal.toLocaleString()} of them on your print shelf` : ''}
             {complete ? `. ${plural(complete, 'run')} complete.` : '.'}
           </p>
           <RunLegend />
@@ -145,13 +161,16 @@ export function GapsView() {
                   <strong>{s.run.ownedInRun.toLocaleString()}</strong>
                   <span className="muted"> of {s.run.expectedCount.toLocaleString()}</span>
                 </div>
-                <p className="gap-missing">Missing {describeMissing(s.run.missing, 14)}</p>
+                <p className="gap-missing">
+                  {s.run.wanted.length ? <span className="is-wanted">Wanted {describeMissing(s.run.wanted, 12)}</span> : null}
+                  {!skipPrint && s.run.printOnly.length ? <span className="is-print">In print {describeMissing(s.run.printOnly, 8)}</span> : null}
+                </p>
                 <button
                   type="button"
                   className="icon-button gap-copy"
                   aria-label={`Copy missing issues of ${seriesTitle(s)}`}
                   onClick={() => {
-                    void navigator.clipboard?.writeText(wantList([s]));
+                    void navigator.clipboard?.writeText(wantList([s], gaps));
                     toast('Copied');
                   }}
                 >

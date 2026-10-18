@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StarInput, ratingText } from '../components/Collection';
 import { Icon } from '../components/Icon';
+import { toast } from '../components/Toast';
 import { coverUrl } from '../lib/covers';
 import { bytes, issueLabel } from '../lib/format';
 import type { Comic, Series } from '../lib/library';
-import { closeReader, replaceReader, routeHref } from '../router';
+import { clearReaderPage, closeReader, replaceReader, routeHref } from '../router';
 import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
 import { useComicArchive, type LoadedPage } from './useComicArchive';
@@ -61,7 +63,7 @@ function nextInSeries(series: Series | undefined, comic: Comic): { next: Comic |
   return { next, skipped };
 }
 
-export function Reader({ fileId }: { fileId: string }) {
+export function Reader({ fileId, startAt = null }: { fileId: string; startAt?: number | null }) {
   const comic = useStore((s) => s.library.byId.get(fileId));
   const series = useStore((s) => (comic ? s.library.seriesByKey.get(comic.seriesKey) : undefined));
   const phase = useStore((s) => s.phase);
@@ -84,18 +86,23 @@ export function Reader({ fileId }: { fileId: string }) {
       </div>
     );
   }
-  return <ReaderInner key={comic.id} comic={comic} series={series} />;
+  return <ReaderInner key={comic.id} comic={comic} series={series} startAt={startAt} />;
 }
 
-function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefined }) {
+function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series | undefined; startAt: number | null }) {
   const prefs = useStore((s) => s.local.reader);
   const setReaderPrefs = useStore((s) => s.setReaderPrefs);
   const recordPage = useStore((s) => s.recordPage);
   const setSeriesOverride = useStore((s) => s.setSeriesOverride);
+  const toggleBookmark = useStore((s) => s.toggleBookmark);
+  const removeBookmark = useStore((s) => s.removeBookmark);
+  const setIssueNotes = useStore((s) => s.setIssueNotes);
   const { status, pageCount, pages, requestPage, extract } = useComicArchive(comic.file);
   const vp = useViewport();
 
-  const startPage = useMemo(() => (comic.reading && !comic.reading.read ? comic.reading.page : 0), [comic.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A bookmark says where to open; otherwise pick up where you left off.
+  const startPage = useMemo(() => startAt ?? (comic.reading && !comic.reading.read ? comic.reading.page : 0), [comic.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => clearReaderPage(), []);
   const [page, setPage] = useState(startPage);
   const [ended, setEnded] = useState(false);
   const [chrome, setChrome] = useState(true);
@@ -118,6 +125,18 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
   const current = useMemo(() => views[viewIdx] ?? [page], [views, viewIdx, page]);
   const lastVisible = current[current.length - 1] ?? 0;
   const ready = status.phase === 'ready' && pageCount > 0;
+  const marked = useMemo(() => new Set(comic.bookmarks.map((b) => b.page)), [comic.bookmarks]);
+  const markedHere = current.filter((i) => marked.has(i));
+
+  const toggleMark = useCallback(() => {
+    if (markedHere.length) {
+      for (const i of markedHere) removeBookmark(comic.id, i);
+      toast(markedHere.length > 1 ? 'Bookmarks removed' : `Bookmark on page ${markedHere[0] + 1} removed`);
+    } else {
+      toggleBookmark(comic.id, current[0]);
+      toast(`Bookmarked page ${current[0] + 1}`);
+    }
+  }, [markedHere, current, comic.id, removeBookmark, toggleBookmark]);
 
   useEffect(() => {
     if (pageCount && page >= pageCount) setPage(pageCount - 1);
@@ -288,6 +307,10 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
         case 'G':
           setPanel((p) => (p === 'grid' ? null : 'grid'));
           break;
+        case 'b':
+        case 'B':
+          if (ready) toggleMark();
+          break;
         case 'Escape':
           if (panel) setPanel(null);
           else if (zoom.s > 1) setZoom(NO_ZOOM);
@@ -301,7 +324,7 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, poke]);
+  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, poke, ready, toggleMark]);
 
   // Touch, pen and mouse: taps on the edges turn pages, the middle shows the controls,
   // swipes turn pages, pinch and double-tap zoom.
@@ -533,6 +556,16 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
           {comic.title ? <span>{comic.title}</span> : null}
         </div>
         <div className="reader-tools">
+          <button
+            type="button"
+            className={`reader-btn reader-mark${markedHere.length ? ' is-marked' : ''}`}
+            onClick={toggleMark}
+            aria-label={markedHere.length ? `Remove the bookmark on page ${markedHere[0] + 1}` : `Bookmark page ${current[0] + 1}`}
+            aria-pressed={markedHere.length > 0}
+            disabled={!ready}
+          >
+            <Icon name="bookmark" />
+          </button>
           <button type="button" className="reader-btn" onClick={() => setPanel(panel === 'grid' ? null : 'grid')} aria-label="All pages" aria-pressed={panel === 'grid'} disabled={!ready}>
             <Icon name="grid" />
           </button>
@@ -593,6 +626,7 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
           pages={pages}
           requestPage={requestPage}
           current={current}
+          marked={marked}
           onPick={(p) => {
             goTo(p);
             setPanel(null);
@@ -606,6 +640,17 @@ function ReaderInner({ comic, series }: { comic: Comic; series: Series | undefin
           <div className="reader-end-card">
             <p className="reader-end-kicker">Finished</p>
             <h2>{title}</h2>
+            <div className="reader-end-rate">
+              <span>Rate it</span>
+              <StarInput
+                value={comic.rating}
+                label={`Rate ${title}`}
+                onChange={(v) => {
+                  setIssueNotes([{ key: comic.noteKey, fileId: comic.id, current: comic.note }], { rating: v });
+                  toast(v ? `Rated ${ratingText(v)}` : 'Rating cleared');
+                }}
+              />
+            </div>
             {next ? (
               <>
                 {skipped.length ? (
@@ -799,13 +844,27 @@ function ReaderSettings({
         </div>
       </div>
       <p className="reader-keys">
-        Keys: <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>F</kbd> full screen, <kbd>D</kbd> pages, <kbd>Z</kbd> fit, <kbd>M</kbd> direction, <kbd>G</kbd> all pages
+        Keys: <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>B</kbd> bookmark, <kbd>G</kbd> all pages, <kbd>F</kbd> full screen, <kbd>D</kbd> pages, <kbd>Z</kbd> fit, <kbd>M</kbd> direction
       </p>
     </div>
   );
 }
 
-function PageThumb({ index, page, requestPage, active, onPick }: { index: number; page: LoadedPage | null; requestPage: (i: number) => Promise<LoadedPage> | null; active: boolean; onPick: () => void }) {
+function PageThumb({
+  index,
+  page,
+  requestPage,
+  active,
+  marked,
+  onPick,
+}: {
+  index: number;
+  page: LoadedPage | null;
+  requestPage: (i: number) => Promise<LoadedPage> | null;
+  active: boolean;
+  marked: boolean;
+  onPick: () => void;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (page || !ref.current) return;
@@ -819,8 +878,16 @@ function PageThumb({ index, page, requestPage, active, onPick }: { index: number
     return () => io.disconnect();
   }, [page, index, requestPage]);
   return (
-    <button ref={ref} type="button" className={`page-thumb${active ? ' is-current' : ''}`} onClick={onPick} aria-label={`Page ${index + 1}`} aria-current={active ? 'page' : undefined}>
+    <button
+      ref={ref}
+      type="button"
+      className={`page-thumb${active ? ' is-current' : ''}${marked ? ' is-marked' : ''}`}
+      onClick={onPick}
+      aria-label={`Page ${index + 1}${marked ? ', bookmarked' : ''}`}
+      aria-current={active ? 'page' : undefined}
+    >
       {page ? <img src={page.url} alt="" loading="lazy" decoding="async" /> : <span className="page-thumb-wait" />}
+      {marked ? <span className="ribbon" aria-hidden="true" /> : null}
       <span className="page-thumb-num">{index + 1}</span>
     </button>
   );
@@ -831,6 +898,7 @@ function PageGrid({
   pages,
   requestPage,
   current,
+  marked,
   onPick,
   onClose,
 }: {
@@ -838,9 +906,11 @@ function PageGrid({
   pages: Array<LoadedPage | null>;
   requestPage: (i: number) => Promise<LoadedPage> | null;
   current: number[];
+  marked: Set<number>;
   onPick: (p: number) => void;
   onClose: () => void;
 }) {
+  const marks = [...marked].filter((p) => p < pageCount).sort((a, b) => a - b);
   return (
     <div className="reader-panel reader-grid" role="dialog" aria-label="All pages">
       <div className="reader-panel-head">
@@ -849,9 +919,19 @@ function PageGrid({
           <Icon name="close" />
         </button>
       </div>
+      {marks.length ? (
+        <div className="reader-marks" role="group" aria-label="Bookmarks">
+          <span className="reader-marks-label">Bookmarks</span>
+          {marks.map((p) => (
+            <button key={p} type="button" className="chip chip-dark" onClick={() => onPick(p)}>
+              Page {p + 1}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="page-thumbs">
         {Array.from({ length: pageCount }, (_, i) => (
-          <PageThumb key={i} index={i} page={pages[i] ?? null} requestPage={requestPage} active={current.includes(i)} onPick={() => onPick(i)} />
+          <PageThumb key={i} index={i} page={pages[i] ?? null} requestPage={requestPage} active={current.includes(i)} marked={marked.has(i)} onPick={() => onPick(i)} />
         ))}
       </div>
     </div>

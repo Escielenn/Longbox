@@ -3,7 +3,7 @@
  * carries an updatedAt timestamp and the newer record wins, so two devices
  * that were both used offline end up with everything either of them did.
  */
-import type { ComicMeta, CvVolume, SyncedMeta, SyncedState } from './types';
+import type { ComicMeta, CvVolume, SyncedCollection, SyncedMeta, SyncedState } from './types';
 
 type Stamped = { updatedAt: number };
 
@@ -18,11 +18,24 @@ export function mergeRecords<T extends Stamped>(a: Record<string, T>, b: Record<
 
 export function mergeState(local: SyncedState, remote: SyncedState): SyncedState {
   return {
+    // Keep anything a newer version of Longbox wrote that this one doesn't know about.
+    ...remote,
+    ...local,
     version: 1,
     settings: (remote.settings?.updatedAt ?? 0) > (local.settings?.updatedAt ?? 0) ? { ...local.settings, ...remote.settings } : local.settings,
     reading: mergeRecords(local.reading ?? {}, remote.reading ?? {}),
     comicOverrides: mergeRecords(local.comicOverrides ?? {}, remote.comicOverrides ?? {}),
     seriesOverrides: mergeRecords(local.seriesOverrides ?? {}, remote.seriesOverrides ?? {}),
+  };
+}
+
+export function mergeCollection(local: SyncedCollection, remote: SyncedCollection): SyncedCollection {
+  return {
+    ...remote,
+    ...local,
+    version: 1,
+    notes: mergeRecords(local.notes ?? {}, remote.notes ?? {}),
+    bookmarks: mergeRecords(local.bookmarks ?? {}, remote.bookmarks ?? {}),
   };
 }
 
@@ -62,6 +75,11 @@ export function stateHasNews(local: SyncedState, remote: SyncedState | null): bo
   );
 }
 
+export function collectionHasNews(local: SyncedCollection, remote: SyncedCollection | null): boolean {
+  if (!remote) return Object.keys(local.notes).length > 0 || Object.keys(local.bookmarks).length > 0;
+  return newerRecords(local.notes, remote.notes) || newerRecords(local.bookmarks, remote.bookmarks);
+}
+
 export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
   if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0;
   for (const [k, v] of Object.entries(local.comics)) if (betterMeta(remote.comics?.[k], v) && JSON.stringify(remote.comics?.[k]) !== JSON.stringify(v)) return true;
@@ -75,4 +93,9 @@ export function isSyncedState(x: unknown): x is SyncedState {
 
 export function isSyncedMeta(x: unknown): x is SyncedMeta {
   return !!x && typeof x === 'object' && (x as SyncedMeta).version === 1 && typeof (x as SyncedMeta).comics === 'object';
+}
+
+export function isSyncedCollection(x: unknown): x is SyncedCollection {
+  const c = x as SyncedCollection;
+  return !!x && typeof x === 'object' && c.version === 1 && typeof c.notes === 'object' && typeof c.bookmarks === 'object';
 }

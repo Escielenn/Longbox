@@ -25,9 +25,12 @@
   },
   "include": [
     "src",
-    "api"
+    "api",
+    "server",
+    "middleware.ts"
   ],
   "exclude": [
-    "src/**/*.test.ts"
+    "src/**/*.test.ts",
+    "server/**/*.test.ts"
   ]
 }
