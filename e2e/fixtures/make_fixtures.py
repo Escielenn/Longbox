@@ -6,6 +6,7 @@ Requires Pillow and the `rar` command. Output goes to e2e/fixtures/out/ (git-ign
     python3 e2e/fixtures/make_fixtures.py
 """
 import os
+import random
 import shutil
 import struct
 import subprocess
@@ -147,13 +148,20 @@ def write_rar4_stored(dest, files):
         fh.write(out)
 
 
-def make_cbr(dest, title, n, info=None, rar4=False, solid=False, info_first=False, names=None, spread_at=None):
+def make_cbr(dest, title, n, info=None, rar4=False, solid=False, info_first=False, names=None, spread_at=None, extras_first=None):
+    """extras_first: [(name, bytes)] stored ahead of the pages, the way scans
+    sometimes carry notes or scanner tags in front of the first page."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     if os.path.exists(dest):
         os.remove(dest)
     with tempfile.TemporaryDirectory() as tmp:
         files = write_pages(tmp, title, n, names=names, spread_at=spread_at)
         order = list(files)
+        if extras_first:
+            for name, data in extras_first:
+                with open(os.path.join(tmp, name), "wb") as fh:
+                    fh.write(data)
+            order = [name for name, _ in extras_first] + order
         if info:
             with open(os.path.join(tmp, "ComicInfo.xml"), "wb") as fh:
                 fh.write(info)
@@ -172,6 +180,13 @@ def make_cbr(dest, title, n, info=None, rar4=False, solid=False, info_first=Fals
         if solid:
             args.append("-s")
         subprocess.run(args + [dest] + order, cwd=tmp, check=True)
+
+
+def notes(count, size=80 * 1024):
+    """Incompressible extras, each bigger than one 64 KB header read, so the
+    quick cover reader runs out of header reads before the first page."""
+    rng = random.Random(7)
+    return [(f"Notes {i:02d}.txt", bytes(rng.getrandbits(8) for _ in range(size))) for i in range(count)]
 
 
 def main():
@@ -194,6 +209,7 @@ def main():
     make_cbr(os.path.join(ARC, "rar5_solid.cbr"), "Rar Five Solid", 5, solid=True)
     make_cbr(os.path.join(ARC, "rar5_info_first.cbr"), "Rar Five Info First", 4, info=info, info_first=True)
     make_cbr(os.path.join(ARC, "rar5_solid_info_first.cbr"), "Rar Five Solid Info First", 4, info=info, info_first=True, solid=True)
+    make_cbr(os.path.join(ARC, "rar5_notes_first.cbr"), "Rar Five Notes First", 4, extras_first=notes(17))
     make_cbr(
         os.path.join(ARC, "rar4_unicode.cbr"),
         "Unicode",
@@ -210,8 +226,10 @@ def main():
     make_cbz(os.path.join(LIB, "Image/Saga (2012)/Saga 004 (2012) (Digital).cbz"), "Saga 4", 6, info=saga(4))
     xm = comic_info("Uncanny X-Men", 144, volume=1963, year=1981, writer="Chris Claremont", penciller="John Byrne", publisher="Marvel")
     make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 141 (1981).cbr"), "X-Men 141", 6, rar4=True)
-    make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 142 (1981).cbr"), "X-Men 142", 6, solid=True)
-    make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 144 (1981).cbr"), "X-Men 144", 6, info=xm, info_first=True)
+    # 142's first page sits behind a pile of other files (its cover needs the whole file);
+    # 144 is solid with ComicInfo ahead of the first page (the start of the file is enough).
+    make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 142 (1981).cbr"), "X-Men 142", 6, extras_first=notes(17))
+    make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 144 (1981).cbr"), "X-Men 144", 6, info=xm, info_first=True, solid=True)
     make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 01 (of 04) (1994).cbr"), "Hellboy 1", 5)
     make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 02 (of 04) (1994).cbz"), "Hellboy 2", 5)
     akira = comic_info("Akira", 1, year=1988, writer="Katsuhiro Otomo", penciller="Katsuhiro Otomo", publisher="Kodansha", manga="YesAndRightToLeft")

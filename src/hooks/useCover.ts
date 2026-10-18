@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { cancelCover, coverFailed, coverUrl, requestCover, subscribeCover } from '../lib/covers';
+import { cancelCover, coverFailed, coverProblem, coverUrl, requestCover, subscribeCover } from '../lib/covers';
 import type { FileEntry } from '../lib/types';
 
 /**
@@ -44,4 +44,15 @@ export function useCover(file: FileEntry | null | undefined, priority = 0) {
   }, [hash]);
 
   return { ref, url, failed };
+}
+
+/** Why a file has no cover, once Longbox has given up on it. */
+export function useCoverProblem(hash: string | undefined): string | undefined {
+  const [problem, setProblem] = useState(() => (hash ? coverProblem(hash) : undefined));
+  useEffect(() => {
+    if (!hash) return;
+    setProblem(coverUrl(hash) ? undefined : coverProblem(hash));
+    return subscribeCover(hash, (u) => setProblem(u ? undefined : coverProblem(hash)));
+  }, [hash]);
+  return problem;
 }

@@ -3,7 +3,7 @@
  * instantly and works offline), cover thumbnails and recently read archives.
  * Nothing here leaves the device; Dropbox is the shared copy.
  */
-import { createStore, del, entries, get, set, setMany, clear, type UseStore } from 'idb-keyval';
+import { createStore, del, entries, get, keys, set, setMany, clear, type UseStore } from 'idb-keyval';
 
 let kvStore: UseStore | null = null;
 let coverDb: UseStore | null = null;
@@ -66,6 +66,15 @@ export async function putCoverBlob(hash: string, blob: Blob): Promise<void> {
     await set(hash, blob, covers());
   } catch {
     /* ignore */
+  }
+}
+
+/** Content hashes of every cover kept on this device. */
+export async function listCoverHashes(): Promise<Set<string>> {
+  try {
+    return new Set((await keys<string>(covers())).map(String));
+  } catch {
+    return new Set();
   }
 }
 

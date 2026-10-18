@@ -384,7 +384,7 @@ export const useStore = create<Store>()((set, get) => {
   configureCovers({
     coversDir: `${STATE_DIR}/covers`,
     onMeta: (hash, meta) => get().recordMeta(hash, meta),
-    hasMeta: (hash) => !!get().meta.comics[hash],
+    getMeta: (hash) => get().meta.comics[hash],
     shareCovers: () => get().local.shareCovers,
   });
 

@@ -24,6 +24,8 @@ export type RarFirstExtractor = (archivePrefix: ArrayBuffer, want: 'image' | 'co
 const HEADER_CHUNK = 64 * 1024;
 /** Covers bigger than this aren't worth a partial fetch; fall back instead. */
 const MAX_COVER_BYTES = 24 * 1024 * 1024;
+/** How much of a solid archive's start Longbox will read to reach its first page. */
+const MAX_SOLID_PREFIX = 48 * 1024 * 1024;
 
 export function sortPages(names: string[]): string[] {
   return names.filter(isImageName).sort(naturalCompare);
@@ -88,19 +90,33 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
   const result: PeekResult = { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: true };
   if (!target || target.packSize > MAX_COVER_BYTES) return result;
   const earlierFiles = seen.filter((e) => !e.isDir && e.headerOffset < target!.headerOffset);
-  // In a solid archive every earlier file must really be decompressed first.
-  if (solid && earlierFiles.length) return result;
+  // In a solid archive every earlier file has to be decompressed on the way to
+  // the first page, so read the start of the archive whole. What sits ahead of
+  // the first page is usually small: a ComicInfo.xml or a note.
+  const contiguous = solid && earlierFiles.length > 0;
+  const targetEnd = target.dataOffset + target.packSize;
+  if (contiguous) {
+    if (targetEnd > MAX_SOLID_PREFIX) return result;
+    await src.read(0, targetEnd); // one request; the reads below come from it
+  }
 
-  /** The archive from byte 0 to `end`, with only headers and the wanted entry filled in. */
+  /**
+   * The archive from byte 0 to the end of `entry`. Non-solid archives only need
+   * the headers and that entry's data (unrar skips the rest), so the gaps stay empty.
+   */
   const prefixUpTo = async (entry: RarEntry): Promise<ArrayBuffer> => {
     const end = entry.dataOffset + entry.packSize;
     const prefix = new Uint8Array(end);
-    for (const c of chunks) {
-      if (c.start >= end) continue;
-      prefix.set(c.bytes.subarray(0, Math.min(c.bytes.byteLength, end - c.start)), c.start);
+    if (contiguous) {
+      prefix.set(await src.read(0, end));
+    } else {
+      for (const c of chunks) {
+        if (c.start >= end) continue;
+        prefix.set(c.bytes.subarray(0, Math.min(c.bytes.byteLength, end - c.start)), c.start);
+      }
+      const covered = chunks.some((c) => c.start <= entry.dataOffset && c.start + c.bytes.byteLength >= end);
+      if (!covered) prefix.set(await src.read(entry.dataOffset, entry.packSize), entry.dataOffset);
     }
-    const covered = chunks.some((c) => c.start <= entry.dataOffset && c.start + c.bytes.byteLength >= end);
-    if (!covered) prefix.set(await src.read(entry.dataOffset, entry.packSize), entry.dataOffset);
     stripRar5Locator(prefix);
     return prefix.buffer;
   };

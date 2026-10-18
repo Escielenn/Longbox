@@ -8,6 +8,7 @@ import { BufferSource, RangedSource } from './bytes';
 import { detectFormat, isImageName } from './detect';
 import { sniffImage } from './imageInfo';
 import { peekComic } from './peek';
+import { coverFromArchive } from './whole';
 import { extractFirstFromRar, extractRar, listRar, setUnrarWasmLoader, walkRarHeaders } from './rar';
 import { readZipDirectory, readZipEntry } from './zip';
 
@@ -131,11 +132,24 @@ describe.skipIf(!haveFixtures)('RAR (CBR)', () => {
     }
   });
 
-  it('asks for a full download when a solid archive hides the cover behind other files', async () => {
+  it('reads the start of a solid archive whole to reach a first page behind other files', async () => {
     const bytes = load(path.join(OUT, 'rar5_solid_info_first.cbr'));
-    const peek = await peekComic(ranged(bytes), rarFirst);
+    const src = ranged(bytes);
+    const peek = await peekComic(src, rarFirst);
+    expect(peek.needsFullDownload).toBe(false);
+    expect(peek.cover?.name).toBe('Rar_Five_Solid_Info_First_000.jpg');
+    expect(sniffImage(peek.cover!.bytes).width).toBe(900);
+    expect(parseComicInfo(peek.comicInfoXml!)?.series).toBe('Test Series');
+    expect(src.bytesFetched).toBeLessThan(bytes.byteLength * 0.6);
+  });
+
+  it('asks for the whole file when the first page is buried behind many other files', async () => {
+    const bytes = load(path.join(OUT, 'rar5_notes_first.cbr'));
+    const src = ranged(bytes);
+    const peek = await peekComic(src, rarFirst);
     expect(peek.cover).toBeNull();
     expect(peek.needsFullDownload).toBe(true);
+    expect(src.requests).toBeLessThanOrEqual(16);
   });
 
   it('extracts ComicInfo.xml from a CBR', async () => {
@@ -167,6 +181,15 @@ describe('RAR 3.x samples from the rarfile project', () => {
     expect(walk.entries.filter((e) => e.isDir).length).toBe(6);
   });
 
+  it.each(['rar3-solid.rar', 'rar5-solid.rar'])('unpacks the second file of %s from just the start of it', async (name) => {
+    const bytes = load(path.join(SAMPLES, name));
+    const second = walkRarHeaders(bytes).entries[1];
+    const end = second.dataOffset + second.packSize;
+    expect(end).toBeLessThan(bytes.byteLength);
+    const file = await extractFirstFromRar(buf(bytes.subarray(0, end)), (n) => n === 'stest2.txt');
+    expect(file?.bytes.byteLength).toBe(2048);
+  });
+
   it('extracts the second file of a RAR3 solid archive', async () => {
     const bytes = load(path.join(SAMPLES, 'rar3-solid.rar'));
     const names: string[] = [];
@@ -175,6 +198,32 @@ describe('RAR 3.x samples from the rarfile project', () => {
       expect(f.bytes.byteLength).toBe(2048);
     });
     expect(names).toEqual(['stest1.txt', 'stest2.txt']);
+  });
+});
+
+describe.skipIf(!haveFixtures)('covers from whole files', () => {
+  it.each([
+    ['zip_deflate.cbz', 'Zip_Deflate_000.jpg', 5, true],
+    ['zip_store.cbz', 'Zip_Store_000.jpg', 4, true],
+    ['misnamed_zip.cbr', 'Misnamed_000.jpg', 3, false],
+    ['rar4.cbr', 'Rar_Four_000.jpg', 5, false],
+    ['rar4_info.cbr', 'Rar_Four_Info_000.jpg', 4, true],
+    ['rar5.cbr', 'Rar_Five_000.jpg', 5, false],
+    ['rar5_solid_info_first.cbr', 'Rar_Five_Solid_Info_First_000.jpg', 4, true],
+    ['rar5_notes_first.cbr', 'Rar_Five_Notes_First_000.jpg', 4, false],
+  ] as const)('finds the first page of %s', async (name, cover, pages, hasInfo) => {
+    const result = await coverFromArchive(buf(load(path.join(OUT, name))));
+    expect(result.name).toBe(cover);
+    expect(result.pages).toBe(pages);
+    expect(result.mime).toBe('image/jpeg');
+    expect(sniffImage(result.bytes).width).toBe(900);
+    expect(result.comicInfoXml != null).toBe(hasInfo);
+  });
+
+  it('explains files it can’t read', async () => {
+    await expect(coverFromArchive(buf(new TextEncoder().encode('%PDF-1.7 not a comic')))).rejects.toMatchObject({ code: 'unsupported-format' });
+    await expect(coverFromArchive(buf(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4])))).rejects.toMatchObject({ code: 'unsupported-format' });
+    await expect(coverFromArchive(buf(new Uint8Array(64)))).rejects.toMatchObject({ code: 'not-archive' });
   });
 });
 

@@ -14,6 +14,7 @@ import { noteKey, type Comic } from '../lib/library';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
 import { StarInput } from './Collection';
+import { useCoverProblem } from '../hooks/useCover';
 import { Cover } from './Cover';
 import { EditComicDialog } from './EditComicDialog';
 import { Icon } from './Icon';
@@ -116,6 +117,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
   // A missing issue can turn into a real one while the sheet is open (a scan finds it).
   const gapComic = target.kind === 'gap' && series ? series.comics.find((c) => c.noteKey === noteKey(series.key, target.cellKey)) : undefined;
   const shown = comic ?? gapComic;
+  const coverIssue = useCoverProblem(shown?.file.hash);
 
   if (!series || (target.kind === 'comic' && !comic)) return null;
 
@@ -153,6 +155,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
           <h2>{shown?.title || `${series.name} ${title}`}</h2>
           {creators ? <p className="muted">{creators}</p> : null}
           {!shown ? <p className={`sheet-status${print ? '' : ' is-wanted'}`}>{print ? 'Print copy only. Not in your Dropbox.' : 'Wanted. Not in your Dropbox.'}</p> : null}
+          {coverIssue ? <p className="sheet-cover-note">No cover: {coverIssue}</p> : null}
         </div>
         <button type="button" className="icon-button sheet-close" onClick={close} aria-label="Close">
           <Icon name="close" />

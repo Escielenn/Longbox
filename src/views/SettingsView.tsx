@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
+import { bulkProgress, countCovers, findMissingCovers, forgetCovers, stopFindingCovers, subscribeBulk, type BulkProgress } from '../lib/covers';
 import { configuredAppKey } from '../lib/dropbox/auth';
 import { ago, bytes, plural } from '../lib/format';
 import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
@@ -33,6 +34,103 @@ function Choice<T extends string>({ value, options, onChange, label }: { value: 
         </button>
       ))}
     </div>
+  );
+}
+
+const PROBLEMS_SHOWN = 40;
+
+function CoversSection() {
+  const files = useStore((s) => s.files);
+  const shareCovers = useStore((s) => s.local.shareCovers);
+  const setLocal = useStore((s) => s.setLocal);
+  const [counts, setCounts] = useState<{ have: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<BulkProgress | null>(() => bulkProgress());
+  const [cleared, setCleared] = useState(0);
+
+  useEffect(() => subscribeBulk(setProgress), []);
+  useEffect(() => {
+    let live = true;
+    void countCovers(files).then((c) => live && setCounts(c));
+    return () => {
+      live = false;
+    };
+  }, [files, progress?.done, progress?.running, cleared]);
+
+  const running = !!progress?.running;
+  const missing = counts ? counts.total - counts.have : 0;
+  const problems = progress?.problems ?? [];
+
+  return (
+    <Section title="Covers" description="A comic’s cover is its first page. Covers are made as you browse and kept on this device.">
+      <p>
+        {counts
+          ? counts.total === 0
+            ? 'No comics yet.'
+            : missing
+              ? `${counts.have.toLocaleString()} of ${plural(counts.total, 'comic')} have covers on this device.`
+              : `All ${plural(counts.total, 'comic')} have covers on this device.`
+          : 'Counting covers'}
+      </p>
+      {running && progress ? (
+        <div className="cover-run" role="status">
+          <div className="meter" role="progressbar" aria-label="Covers made" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
+            <span style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` }} />
+          </div>
+          <p className="muted">
+            Making covers: {progress.done.toLocaleString()} of {progress.total.toLocaleString()}. You can leave this page; it carries on.
+          </p>
+          <div className="button-row">
+            <button type="button" className="button" onClick={stopFindingCovers}>
+              Stop
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="button-row">
+            <button type="button" className="button" disabled={!missing} onClick={() => void findMissingCovers(files)}>
+              <Icon name="sync" size={18} /> Find missing covers
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={async () => {
+                await clearCovers();
+                forgetCovers();
+                setCleared((n) => n + 1);
+                toast('Cover thumbnails cleared. They’ll reload as you browse.');
+              }}
+            >
+              Clear covers
+            </button>
+          </div>
+          {missing && !progress ? (
+            <p className="muted">Finds or makes the rest, behind whatever you’re looking at. A few comics need downloading in full; they go one at a time.</p>
+          ) : null}
+          {progress && progress.total > 0 ? (
+            <p className="muted">
+              Made {plural(progress.made, 'cover')}
+              {problems.length ? `. ${plural(problems.length, 'comic')} couldn’t give one:` : '.'}
+            </p>
+          ) : null}
+        </>
+      )}
+      {problems.length ? (
+        <ul className="cover-problems">
+          {problems.slice(0, PROBLEMS_SHOWN).map((p) => (
+            <li key={p.hash}>
+              <strong title={p.path}>{p.name}</strong>
+              <span>{p.reason}</span>
+            </li>
+          ))}
+          {problems.length > PROBLEMS_SHOWN ? <li className="muted">and {plural(problems.length - PROBLEMS_SHOWN, 'more')}</li> : null}
+        </ul>
+      ) : null}
+      <label className="check">
+        <input type="checkbox" checked={shareCovers} onChange={(e) => setLocal({ shareCovers: e.target.checked })} />
+        <span>Save cover thumbnails to Dropbox so other devices skip making them</span>
+      </label>
+    </Section>
   );
 }
 
@@ -265,10 +363,6 @@ export function SettingsView() {
           </select>
         </label>
         <p className="muted">{usage ? `${plural(usage.count, 'comic')} kept, ${bytes(usage.bytes)}.` : null}</p>
-        <label className="check">
-          <input type="checkbox" checked={s.local.shareCovers} onChange={(e) => s.setLocal({ shareCovers: e.target.checked })} />
-          <span>Save cover thumbnails to Dropbox so other devices skip making them</span>
-        </label>
         <div className="button-row">
           <button
             type="button"
@@ -281,23 +375,16 @@ export function SettingsView() {
           >
             Clear kept comics
           </button>
-          <button
-            type="button"
-            className="button"
-            onClick={async () => {
-              await clearCovers();
-              toast('Cover thumbnails cleared. They’ll reload as you browse.');
-            }}
-          >
-            Clear covers
-          </button>
         </div>
       </Section>
+
+      <CoversSection />
 
       <Section title="About">
         <p className="muted">
           Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search. In the
-          reader, arrow keys turn pages, <kbd>F</kbd> goes full screen, <kbd>D</kbd> switches one or two pages, and <kbd>M</kbd> flips reading direction.
+          reader, arrow keys turn pages, <kbd>Esc</kbd> brings back the controls (press it again to leave full screen), <kbd>F</kbd> goes full screen,{' '}
+          <kbd>D</kbd> switches one or two pages, and <kbd>M</kbd> flips reading direction.
         </p>
         {!configuredAppKey() ? (
           <button type="button" className="button button-quiet" onClick={() => useStore.setState({ phase: 'setup' })}>

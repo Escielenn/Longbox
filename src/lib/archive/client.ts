@@ -1,5 +1,6 @@
 /** Main-thread handle on an archive worker. */
 import type { OpenResult, PageResult, ThumbResult, WorkerEvent, WorkerRequest, WorkerResponse } from '../../workers/protocol';
+import type { WholeCover } from './whole';
 
 export class ArchiveWorkerError extends Error {
   constructor(
@@ -82,6 +83,21 @@ export class ArchiveClient {
   thumb(bytes: Uint8Array, mime: string, maxWidth: number): Promise<ThumbResult> {
     const copy = bytes.slice().buffer;
     return this.call<ThumbResult>({ type: 'thumb', bytes: copy, mime, maxWidth }, [copy]);
+  }
+
+  /** The first page of a whole archive (the buffer is transferred). */
+  cover(data: ArrayBuffer): Promise<WholeCover> {
+    return this.call<WholeCover>({ type: 'cover', data }, [data]);
+  }
+
+  /** Stop the worker and free its memory. The next call starts a fresh one. */
+  terminate(): void {
+    if (!this.worker) return;
+    this.worker.terminate();
+    this.worker = null;
+    const err = new ArchiveWorkerError('The archive worker was stopped.', 'worker');
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
   }
 }
 

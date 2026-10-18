@@ -160,21 +160,78 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     return () => clearTimeout(t);
   }, [ready, continuous, lastVisible, pageCount, comic.id, recordPage]);
 
-  // Hide the controls while reading; any movement brings them back.
+  // The controls stay out of the way while you read. They come back when you
+  // press Escape, rest the pointer on the top or bottom edge (where they live),
+  // tap the middle of the page or tab into them. Turning pages never does.
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const poke = useCallback(() => {
-    setChrome(true);
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const bottomBarRef = useRef<HTMLDivElement>(null);
+  /** The mouse is resting on the band where the controls sit. */
+  const atEdge = useRef(false);
+  const chromeRef = useRef(chrome);
+  chromeRef.current = chrome;
+  const cancelHide = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => setChrome(false), 3000);
+    hideTimer.current = null;
   }, []);
+  /** Show the controls, then put them away after `ms` unless the pointer is resting on them. */
+  const reveal = useCallback(
+    (ms = 3000) => {
+      setChrome(true);
+      cancelHide();
+      if (!atEdge.current) hideTimer.current = setTimeout(() => setChrome(false), ms);
+    },
+    [cancelHide],
+  );
+  /** Put the controls away now (after a page turn, say), unless the pointer is on them. */
+  const conceal = useCallback(() => {
+    if (atEdge.current) return;
+    cancelHide();
+    setChrome(false);
+  }, [cancelHide]);
+  const toggleChrome = useCallback(() => {
+    if (chromeRef.current) {
+      cancelHide();
+      setChrome(false);
+    } else reveal(4000);
+  }, [cancelHide, reveal]);
   useEffect(() => {
     if (!ready) return;
-    poke();
-    return () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-    };
-  }, [ready, poke]);
+    reveal(3000); // a first look at where everything is
+    return cancelHide;
+  }, [ready, reveal, cancelHide]);
   const showChrome = chrome || !!panel || ended || !ready;
+
+  // Mouse and pen hover: the edges bring the controls back; the pointer itself
+  // fades after a moment of stillness so it doesn't sit on the artwork.
+  const cursorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (cursorTimer.current) clearTimeout(cursorTimer.current);
+  }, []);
+  const leaveEdge = useCallback(() => {
+    if (!atEdge.current) return;
+    atEdge.current = false;
+    cancelHide();
+    hideTimer.current = setTimeout(() => setChrome(false), 1200);
+  }, [cancelHide]);
+  const onHover = (e: React.PointerEvent) => {
+    if (e.pointerType === 'touch') return;
+    const root = rootRef.current;
+    if (root) {
+      root.classList.remove('cursor-idle');
+      if (cursorTimer.current) clearTimeout(cursorTimer.current);
+      cursorTimer.current = setTimeout(() => root.classList.add('cursor-idle'), 2000);
+    }
+    if (!ready) return;
+    const top = (topBarRef.current?.offsetHeight ?? 72) + 16;
+    const bottom = bottomBarRef.current ? bottomBarRef.current.offsetHeight + 16 : 0;
+    const near = e.clientY <= top || (bottom > 0 && e.clientY >= window.innerHeight - bottom);
+    if (near && !atEdge.current) {
+      atEdge.current = true;
+      cancelHide();
+      setChrome(true);
+    } else if (!near) leaveEdge();
+  };
 
   const go = useCallback(
     (delta: 1 | -1) => {
@@ -211,8 +268,23 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     if (document.fullscreenElement) void document.exitFullscreen();
     else void el.requestFullscreen?.().catch(() => undefined);
   }, []);
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
   useEffect(() => {
-    const on = () => setFullscreen(!!document.fullscreenElement);
+    const keyboard = (navigator as Navigator & { keyboard?: { lock?: (codes?: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+    const on = () => {
+      const fs = !!document.fullscreenElement;
+      setFullscreen(fs);
+      if (fs) {
+        // Where the browser allows it (Chrome, Edge), a quick Escape comes to
+        // the reader instead of leaving full screen: the first one shows the
+        // controls, a second one leaves. Holding Escape always leaves.
+        void keyboard?.lock?.(['Escape']).catch(() => undefined);
+      } else {
+        keyboard?.unlock?.();
+        revealRef.current(3000);
+      }
+    };
     document.addEventListener('fullscreenchange', on);
     return () => {
       document.removeEventListener('fullscreenchange', on);
@@ -237,8 +309,15 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement).tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
-      const next = () => go(1);
-      const prev = () => go(-1);
+      // Turning pages keeps the controls hidden (and puts them away if they were up).
+      const next = () => {
+        go(1);
+        conceal();
+      };
+      const prev = () => {
+        go(-1);
+        conceal();
+      };
       switch (e.key) {
         case 'ArrowRight':
           if (!continuous) {
@@ -280,10 +359,12 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
         case 'Home':
           e.preventDefault();
           goTo(0);
+          conceal();
           break;
         case 'End':
           e.preventDefault();
           goTo(Math.max(0, pageCount - 1));
+          conceal();
           break;
         case 'f':
         case 'F':
@@ -312,19 +393,25 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           if (ready) toggleMark();
           break;
         case 'Escape':
-          if (panel) setPanel(null);
-          else if (zoom.s > 1) setZoom(NO_ZOOM);
+          // One step back each time: close a panel, undo zoom, show the controls,
+          // leave full screen, then close the reader.
+          if (e.repeat) return; // held down: the browser takes it out of full screen
+          e.preventDefault();
+          if (panel) {
+            setPanel(null);
+            reveal(3000); // the panel belongs to the controls: back to them, not to bare pages
+          } else if (zoom.s > 1) setZoom(NO_ZOOM);
+          else if (!showChrome) reveal(3000);
           else if (document.fullscreenElement) void document.exitFullscreen();
           else closeReader();
           break;
         default:
           return;
       }
-      poke();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, poke, ready, toggleMark]);
+  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark]);
 
   // Touch, pen and mouse: taps on the edges turn pages, the middle shows the controls,
   // swipes turn pages, pinch and double-tap zoom.
@@ -377,10 +464,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
 
   const onPointerMove = (e: React.PointerEvent) => {
     const g = gesture.current;
-    if (!g.pointers.has(e.pointerId)) {
-      if (e.pointerType === 'mouse' && ready) poke();
-      return;
-    }
+    if (!g.pointers.has(e.pointerId)) return;
     g.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (g.pinch && g.pointers.size >= 2) {
       const [a, b] = [...g.pointers.values()];
@@ -422,6 +506,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       if (!continuous && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4 && dt < 900) {
         const forward = dx < 0 !== rtl;
         go(forward ? 1 : -1);
+        conceal();
       }
       return;
     }
@@ -447,23 +532,20 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     if (zoom.s > 1) return;
     if (!continuous && rel < 0.3) {
       go(rtl ? 1 : -1);
+      conceal();
       return;
     }
     if (!continuous && rel > 0.7) {
       go(rtl ? -1 : 1);
+      conceal();
       return;
     }
+    // The middle of the page shows or hides the controls.
     if (g.tapTimer) clearTimeout(g.tapTimer);
     g.tapTimer = setTimeout(() => {
       g.tapTimer = null;
       setPanel(null);
-      setChrome((c) => {
-        if (!c) {
-          if (hideTimer.current) clearTimeout(hideTimer.current);
-          hideTimer.current = setTimeout(() => setChrome(false), 4000);
-        }
-        return !c;
-      });
+      toggleChrome();
     }, zoomable ? 260 : 0);
   };
 
@@ -505,7 +587,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       role="dialog"
       aria-modal="true"
       aria-label={`Reading ${title}`}
-      onMouseMove={() => ready && poke()}
+      onPointerMove={onHover}
+      onPointerLeave={(e) => e.pointerType !== 'touch' && leaveEdge()}
     >
       {!ready ? (
         <ReaderLoading status={status} cover={cover} title={title} fileSize={comic.file.size} />
@@ -520,7 +603,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
             setPage(p);
             recordPage(comic.id, p, pageCount);
           }}
-          onTap={() => setChrome((c) => !c)}
+          onTap={toggleChrome}
           onEnd={() => setEnded(true)}
         />
       ) : (
@@ -547,7 +630,13 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
         </div>
       )}
 
-      <div className="reader-chrome reader-top" aria-hidden={!showChrome}>
+      <div
+        ref={topBarRef}
+        className="reader-chrome reader-top"
+        aria-hidden={!showChrome}
+        onPointerDown={(e) => e.pointerType !== 'mouse' && reveal(4000)}
+        onFocus={() => reveal(4000)}
+      >
         <button type="button" className="reader-btn" onClick={closeReader} aria-label="Close reader">
           <Icon name="left" />
         </button>
@@ -581,7 +670,13 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       </div>
 
       {ready && !continuous ? (
-        <div className="reader-chrome reader-bottom" aria-hidden={!showChrome}>
+        <div
+          ref={bottomBarRef}
+          className="reader-chrome reader-bottom"
+          aria-hidden={!showChrome}
+          onPointerDown={(e) => e.pointerType !== 'mouse' && reveal(4000)}
+          onFocus={() => reveal(4000)}
+        >
           <button type="button" className="reader-btn" onClick={() => go(rtl ? 1 : -1)} aria-label={rtl ? 'Next page' : 'Previous page'}>
             <Icon name="left" />
           </button>
@@ -844,7 +939,8 @@ function ReaderSettings({
         </div>
       </div>
       <p className="reader-keys">
-        Keys: <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>B</kbd> bookmark, <kbd>G</kbd> all pages, <kbd>F</kbd> full screen, <kbd>D</kbd> pages, <kbd>Z</kbd> fit, <kbd>M</kbd> direction
+        Keys: <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>Esc</kbd> controls (twice leaves full screen), <kbd>B</kbd> bookmark, <kbd>G</kbd> all pages, <kbd>F</kbd> full screen, <kbd>D</kbd> pages,{' '}
+        <kbd>Z</kbd> fit, <kbd>M</kbd> direction
       </p>
     </div>
   );

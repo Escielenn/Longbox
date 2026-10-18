@@ -8,6 +8,7 @@ import { detectFormat, isImageName, formatName } from '../lib/archive/detect';
 import { sniffImage } from '../lib/archive/imageInfo';
 import { decodeXmlBytes, findComicInfo, sortPages } from '../lib/archive/peek';
 import { extractFirstFromRar, extractRar, listRar, setUnrarWasmLoader } from '../lib/archive/rar';
+import { coverFromArchive, formatError } from '../lib/archive/whole';
 import { ArchiveError, readZipDirectory, readZipEntry, type ZipEntry } from '../lib/archive/zip';
 import type { WorkerRequest, WorkerResponse, OpenResult, PageResult, ThumbResult } from './protocol';
 
@@ -111,9 +112,7 @@ async function open(session: string, data: ArrayBuffer): Promise<OpenResult> {
     return { format, pages, comicInfoXml: null };
   }
 
-  if (format === '7z') throw new ArchiveError('unsupported-format', 'This is a CB7 (7-Zip) file. Longbox reads CBR and CBZ; converting it to CBZ will make it readable.');
-  if (format === 'pdf') throw new ArchiveError('unsupported-format', 'This file is a PDF, not a comic archive.');
-  throw new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}). It may be damaged or still uploading.`);
+  throw formatError(format) ?? new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}).`);
 }
 
 async function getPageBytes(session: string, index: number): Promise<{ name: string; bytes: Uint8Array }> {
@@ -217,6 +216,9 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       }
       case 'thumb':
         post({ type: 'result', id: msg.id, value: await thumb(msg.bytes, msg.mime, msg.maxWidth) });
+        break;
+      case 'cover':
+        post({ type: 'result', id: msg.id, value: await coverFromArchive(msg.data) });
         break;
     }
   } catch (err) {

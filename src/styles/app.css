@@ -2352,6 +2352,44 @@ ul.sheet-bookmarks,
   gap: 12px;
 }
 
+/* Covers: the "find missing covers" run and what couldn't be made. */
+.cover-run {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+
+.cover-run p {
+  font-size: 14px;
+}
+
+.cover-problems {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 10px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.cover-problems li {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cover-problems strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cover-problems span {
+  color: var(--ink-3);
+}
+
 .root-list {
   display: grid;
   gap: 4px;
@@ -2830,6 +2868,11 @@ ul.sheet-bookmarks,
   color: var(--wanted);
 }
 
+.sheet-cover-note {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
 .sheet-close {
   margin: -6px 0 0;
 }
@@ -3160,6 +3203,12 @@ body.reading .toast-host {
 .chrome-on .reader-chrome {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* The pointer fades with the controls after a moment of stillness. */
+.reader.cursor-idle:not(.chrome-on),
+.reader.cursor-idle:not(.chrome-on) * {
+  cursor: none !important;
 }
 
 @media (prefers-reduced-motion: no-preference) {

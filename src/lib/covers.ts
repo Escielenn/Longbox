@@ -4,23 +4,44 @@
  * Lookup order for a comic's cover:
  *   1. this device's cache (IndexedDB)
  *   2. the shared cache in Dropbox (Apps/Longbox/covers), fetched 25 at a time
- *   3. made fresh: read just enough of the archive with HTTP ranges to unpack
- *      the first page, shrink it, keep it, and share it for other devices.
+ *   3. made from the start of the file: read just enough of the archive with
+ *      HTTP ranges to unpack the first page, shrink it, keep it, and share it
+ *      for other devices
+ *   4. made from the whole file, one at a time, when the start isn't enough
+ *      (a first page buried deep in the archive, an archive the quick reader
+ *      can't follow). Capped in size, and held back when the device asks to
+ *      save data or after a lot of downloading in one session.
  *
- * Step 3 also captures ComicInfo.xml and the page count for CBZ files.
+ * Steps 3 and 4 also capture ComicInfo.xml and the page count. A file that
+ * can't give a cover at all (password-protected, not a comic) is noted in the
+ * synced metadata so no device tries it again.
  */
-import { backgroundArchive } from './archive/client';
+import { ArchiveClient, ArchiveWorkerError, backgroundArchive } from './archive/client';
 import { RangedSource } from './archive/bytes';
-import { peekComic } from './archive/peek';
+import { peekComic, type PeekResult } from './archive/peek';
+import { formatError } from './archive/whole';
 import { ArchiveError } from './archive/zip';
 import { parseComicInfo, type ComicInfo } from './comicInfo';
+import { AuthError } from './dropbox/auth';
 import { dropbox, DropboxError } from './dropbox/api';
-import { getCoverBlob, kvGet, kvSet, putCoverBlob } from './storage';
+import { bytes as formatBytes } from './format';
+import { getCachedArchive, getCoverBlob, kvGet, kvSet, listCoverHashes, putCoverBlob } from './storage';
 import type { ComicMeta, FileEntry } from './types';
 
 export const META_VERSION = 1;
+/** Version of the cover-making code. Bump it to retry files earlier code gave up on. */
+export const COVER_VERSION = 2;
 const THUMB_WIDTH = 360;
 const MAX_ACTIVE = 3;
+/** Whole files bigger than this aren't downloaded just for a cover. */
+const WHOLE_FILE_LIMIT = 200 * 1024 * 1024;
+/** Whole-file downloads made while browsing, per session. "Find missing covers" isn't limited. */
+const AUTO_WHOLE_BUDGET = 1536 * 1024 * 1024;
+const RETRY_DELAYS = [15_000, 60_000];
+/** Errors from the start of a file that the whole file wouldn't change. */
+const DEFINITE = new Set(['encrypted', 'unsupported-format', 'not-archive', 'empty']);
+/** Errors from the whole file that are the file's own problem. */
+const PERMANENT = new Set(['encrypted', 'unsupported-format', 'not-archive', 'empty', 'corrupt', 'unsupported-compression']);
 
 type Listener = (url: string | null) => void;
 
@@ -28,14 +49,16 @@ interface Job {
   file: FileEntry;
   priority: number;
   seq: number;
+  /** Asked for from Settings ("Find missing covers") rather than by a cover coming into view. */
+  manual: boolean;
+  attempts: number;
 }
 
 interface CoverConfig {
   coversDir: string;
-  /** Called when a peek learned something about a comic. */
+  /** Called when Longbox learned something about a comic. */
   onMeta: (hash: string, meta: ComicMeta) => void;
-  /** Whether a comic already has metadata (skips re-peeking just for metadata). */
-  hasMeta: (hash: string) => boolean;
+  getMeta: (hash: string) => ComicMeta | undefined;
   shareCovers: () => boolean;
 }
 
@@ -43,10 +66,15 @@ let config: CoverConfig | null = null;
 const urls = new Map<string, string>();
 const listeners = new Map<string, Set<Listener>>();
 const failed = new Set<string>();
+/** Why a cover couldn't be made, for Settings. */
+const reasons = new Map<string, string>();
 const inflight = new Set<string>();
 const queue: Job[] = [];
+const wholeQueue: Job[] = [];
 let active = 0;
+let wholeActive = 0;
 let seq = 0;
+let autoWholeBytes = 0;
 let remoteIndex: Set<string> | null = null;
 let remoteIndexLoading: Promise<void> | null = null;
 const uploadQueue: Array<{ hash: string; blob: Blob }> = [];
@@ -84,50 +112,64 @@ function publish(hash: string, blob: Blob | null) {
     urls.set(hash, url);
   }
   for (const fn of listeners.get(hash) ?? []) fn(url);
+  settleBulk(hash, !!blob);
 }
 
 export function coverFailed(hash: string): boolean {
   return failed.has(hash);
 }
 
+/** Why there's no cover for this file, when Longbox gave up on it. */
+export function coverProblem(hash: string): string | undefined {
+  return reasons.get(hash) ?? (config?.getMeta(hash)?.noCover ? config.getMeta(hash)?.error : undefined);
+}
+
 /** Ask for a cover. Higher priority runs sooner; the latest request wins ties (what's on screen now). */
 export function requestCover(file: FileEntry, priority = 0): void {
-  if (urls.has(file.hash) || failed.has(file.hash) || inflight.has(file.hash)) return;
-  const existing = queue.find((j) => j.file.hash === file.hash);
+  enqueue(file, priority, false);
+}
+
+function enqueue(file: FileEntry, priority: number, manual: boolean, attempts = 0): void {
+  if (urls.has(file.hash) || inflight.has(file.hash)) return;
+  if (failed.has(file.hash) && !manual) return;
+  const existing = queue.find((j) => j.file.hash === file.hash) ?? wholeQueue.find((j) => j.file.hash === file.hash);
   if (existing) {
     existing.priority = Math.max(existing.priority, priority);
     existing.seq = ++seq;
+    existing.manual ||= manual;
   } else {
-    queue.push({ file, priority, seq: ++seq });
+    queue.push({ file, priority, seq: ++seq, manual, attempts });
   }
   pump();
 }
 
-/** Drop queued work for covers that scrolled out of view. */
+/** Drop queued work for covers that scrolled out of view (not ones asked for from Settings). */
 export function cancelCover(hash: string): void {
-  const i = queue.findIndex((j) => j.file.hash === hash);
-  if (i >= 0) queue.splice(i, 1);
+  for (const q of [queue, wholeQueue]) {
+    const i = q.findIndex((j) => j.file.hash === hash && !j.manual);
+    if (i >= 0) q.splice(i, 1);
+  }
 }
 
-function nextJob(): Job | undefined {
-  if (!queue.length) return undefined;
+function take(q: Job[]): Job | undefined {
+  if (!q.length) return undefined;
   let best = 0;
-  for (let i = 1; i < queue.length; i++) {
-    const a = queue[i];
-    const b = queue[best];
+  for (let i = 1; i < q.length; i++) {
+    const a = q[i];
+    const b = q[best];
     if (a.priority > b.priority || (a.priority === b.priority && a.seq > b.seq)) best = i;
   }
-  return queue.splice(best, 1)[0];
+  return q.splice(best, 1)[0];
 }
 
 function pump() {
   while (active < MAX_ACTIVE) {
-    const job = nextJob();
+    const job = take(queue);
     if (!job) return;
     active++;
     inflight.add(job.file.hash);
-    run(job.file)
-      .catch(() => failed.add(job.file.hash))
+    run(job)
+      .catch((err) => handleFailure(job, err, false))
       .finally(() => {
         active--;
         inflight.delete(job.file.hash);
@@ -136,13 +178,17 @@ function pump() {
   }
 }
 
-async function run(file: FileEntry): Promise<void> {
+async function run(job: Job): Promise<void> {
+  const { file } = job;
   const local = await getCoverBlob(file.hash);
   if (local) {
     publish(file.hash, local);
     return;
   }
-  if (navigator.onLine === false) return;
+  if (navigator.onLine === false) {
+    if (job.manual) giveUp(file, 'Offline. Try again when you’re connected.', false);
+    return;
+  }
   await loadRemoteIndex();
   if (remoteIndex?.has(file.hash)) {
     const blob = await fetchRemoteCover(file);
@@ -152,40 +198,173 @@ async function run(file: FileEntry): Promise<void> {
       return;
     }
   }
-  await makeCover(file);
+  const known = config?.getMeta(file.hash);
+  if (known?.noCover && known.noCover.v >= COVER_VERSION) {
+    giveUp(file, known.error ?? 'This file can’t give a cover.', false);
+    return;
+  }
+  if ((await coverFromStart(file)) === 'whole') queueWhole(job);
 }
 
-async function makeCover(file: FileEntry): Promise<void> {
+/** Step 3: the cover from the first few hundred KB of the file. */
+async function coverFromStart(file: FileEntry): Promise<'done' | 'whole'> {
   const src = new RangedSource(file.size, async (start, end) => (await dropbox.download(file.id, { range: [start, end] })).bytes, 256 * 1024);
+  let peek: PeekResult;
   try {
-    const peek = await peekComic(src, (prefix, want) => backgroundArchive.rarFirst(prefix, want));
-    if (config && (peek.comicInfoXml || peek.pageCount)) {
-      const info: ComicInfo | null = peek.comicInfoXml ? parseComicInfo(peek.comicInfoXml) : null;
-      config.onMeta(file.hash, { v: META_VERSION, info, pages: peek.pageCount ?? undefined, scannedAt: Date.now() });
+    peek = await peekComic(src, (prefix, want) => backgroundArchive.rarFirst(prefix, want));
+  } catch (err) {
+    const code = codeOf(err);
+    if (code && DEFINITE.has(code)) {
+      giveUp(file, messageOf(err), true, code);
+      return 'done';
     }
-    if (!peek.cover) {
-      failed.add(file.hash);
-      publish(file.hash, null);
+    if (err instanceof ArchiveError || err instanceof ArchiveWorkerError) return 'whole'; // the whole file may still open
+    throw err;
+  }
+  if (config && (peek.comicInfoXml || peek.pageCount)) {
+    const info: ComicInfo | null = peek.comicInfoXml ? parseComicInfo(peek.comicInfoXml) : null;
+    config.onMeta(file.hash, { v: META_VERSION, info, pages: peek.pageCount ?? undefined, scannedAt: Date.now() });
+  }
+  if (peek.cover) {
+    await storeCover(file.hash, peek.cover.bytes, peek.cover.mime);
+    return 'done';
+  }
+  if (peek.needsFullDownload) return 'whole';
+  const err = formatError(peek.format) ?? new ArchiveError('empty', 'This archive has no images in it.');
+  giveUp(file, err.message, true, err.code);
+  return 'done';
+}
+
+// --- Step 4: the whole file -------------------------------------------------
+
+function saveData(): boolean {
+  return (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+}
+
+function queueWhole(job: Job) {
+  const { file } = job;
+  if (file.size > WHOLE_FILE_LIMIT) {
+    giveUp(file, `Too big to download just for its cover (${formatBytes(file.size)}). Open it once and the cover is saved.`, false);
+    return;
+  }
+  if (!job.manual && saveData()) {
+    giveUp(file, 'Skipped to save data. Open it once and the cover is saved.', false);
+    return;
+  }
+  if (!job.manual && autoWholeBytes + file.size > AUTO_WHOLE_BUDGET) {
+    giveUp(file, 'Held back after a lot of downloading. “Find missing covers” in Settings fetches the rest.', false);
+    return;
+  }
+  if (!wholeQueue.some((j) => j.file.hash === file.hash)) wholeQueue.push({ ...job, seq: ++seq });
+  pumpWhole();
+}
+
+let wholeWorker: ArchiveClient | null = null;
+let wholeIdle: ReturnType<typeof setTimeout> | null = null;
+
+/** A worker of its own, so a long unpack never holds up the quick covers, closed when idle to free memory. */
+function wholeArchive(): ArchiveClient {
+  if (wholeIdle) clearTimeout(wholeIdle);
+  wholeIdle = null;
+  return (wholeWorker ??= new ArchiveClient());
+}
+
+function pumpWhole() {
+  while (wholeActive < 1) {
+    const job = take(wholeQueue);
+    if (!job) {
+      if (wholeWorker && !wholeIdle) {
+        wholeIdle = setTimeout(() => {
+          wholeWorker?.terminate();
+          wholeWorker = null;
+          wholeIdle = null;
+        }, 20_000);
+      }
       return;
     }
-    await storeCover(file.hash, peek.cover.bytes, peek.cover.mime);
-  } catch (err) {
-    failed.add(file.hash);
-    publish(file.hash, null);
-    console.warn(`Longbox: no cover for ${file.path}:`, (err as Error)?.message ?? err);
-    if (err instanceof ArchiveError && config) {
-      config.onMeta(file.hash, { v: META_VERSION, info: null, error: err.message, scannedAt: Date.now() });
-    }
-    if (!(err instanceof ArchiveError) && !(err instanceof DropboxError)) throw err;
+    wholeActive++;
+    inflight.add(job.file.hash);
+    coverFromWholeFile(job)
+      .catch((err) => handleFailure(job, err, true))
+      .finally(() => {
+        wholeActive--;
+        inflight.delete(job.file.hash);
+        pumpWhole();
+      });
   }
 }
+
+async function coverFromWholeFile(job: Job): Promise<void> {
+  const { file } = job;
+  let data = await getCachedArchive(file.hash);
+  if (!data) {
+    if (!job.manual) autoWholeBytes += file.size;
+    const { bytes } = await dropbox.download(file.id, { expectedSize: file.size });
+    data = bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : bytes.slice().buffer;
+  }
+  const result = await wholeArchive().cover(data);
+  config?.onMeta(file.hash, {
+    v: META_VERSION,
+    info: result.comicInfoXml ? parseComicInfo(result.comicInfoXml) : null,
+    pages: result.pages,
+    scannedAt: Date.now(),
+  });
+  await storeCover(file.hash, result.bytes, result.mime);
+}
+
+// --- Failures ---------------------------------------------------------------
+
+function codeOf(err: unknown): string | null {
+  if (err instanceof ArchiveError || err instanceof ArchiveWorkerError) return err.code;
+  return null;
+}
+
+function messageOf(err: unknown): string {
+  return (err as Error)?.message || String(err);
+}
+
+/** Worth another go in a while: Dropbox busy or down, the network, a crashed worker. */
+function isTransient(err: unknown): boolean {
+  if (err instanceof DropboxError) return err.status === 429 || err.status >= 500;
+  if (err instanceof ArchiveWorkerError) return err.code === 'worker';
+  return err instanceof TypeError; // fetch's network failure
+}
+
+function handleFailure(job: Job, err: unknown, whole: boolean) {
+  const { file } = job;
+  if (isTransient(err) && job.attempts < RETRY_DELAYS.length) {
+    setTimeout(() => enqueue(file, job.priority, job.manual, job.attempts + 1), RETRY_DELAYS[job.attempts]);
+    return;
+  }
+  const code = codeOf(err);
+  if (err instanceof AuthError) giveUp(file, 'Not connected to Dropbox.', false);
+  else if (err instanceof DropboxError && err.isNotFound) giveUp(file, 'The file moved or was deleted after the last scan. A rescan will catch up.', false);
+  else giveUp(file, messageOf(err), whole && code != null && PERMANENT.has(code), code);
+  if (!(err instanceof ArchiveError || err instanceof ArchiveWorkerError || err instanceof DropboxError || err instanceof AuthError)) {
+    console.warn(`Longbox: no cover for ${file.path}:`, messageOf(err));
+  }
+}
+
+/** No cover for this file this session; `remember` notes it in the synced metadata for good. */
+function giveUp(file: FileEntry, message: string, remember: boolean, code?: string | null) {
+  failed.add(file.hash);
+  reasons.set(file.hash, message);
+  if (remember && code && config) {
+    const prev = config.getMeta(file.hash);
+    config.onMeta(file.hash, { ...(prev ?? { v: META_VERSION, info: null }), error: message, noCover: { code, v: COVER_VERSION }, scannedAt: Date.now() });
+  }
+  publish(file.hash, null);
+}
+
+// --- Thumbnails -------------------------------------------------------------
 
 /** Shrink a page image into a cover thumbnail, keep it locally and share it through Dropbox. */
 export async function storeCover(hash: string, bytes: Uint8Array, mime: string): Promise<void> {
   const blob = await makeThumbnail(bytes, mime);
   await putCoverBlob(hash, blob);
-  publish(hash, blob);
   failed.delete(hash);
+  reasons.delete(hash);
+  publish(hash, blob);
   if (config?.shareCovers() && !remoteIndex?.has(hash)) {
     uploadQueue.push({ hash, blob });
     void drainUploads();
@@ -299,6 +478,13 @@ async function drainUploads() {
   }
 }
 
+/** After the cover cache is cleared: forget what's in memory too, so covers are fetched or made again. */
+export function forgetCovers(): void {
+  urls.clear();
+  failed.clear();
+  reasons.clear();
+}
+
 /** Load every locally cached cover for the given hashes into memory right away. */
 export async function warmCovers(hashes: string[]): Promise<void> {
   await Promise.all(
@@ -308,4 +494,93 @@ export async function warmCovers(hashes: string[]): Promise<void> {
       if (blob) publish(h, blob);
     }),
   );
+}
+
+// --- Find missing covers (Settings) ------------------------------------------
+
+export interface CoverProblem {
+  hash: string;
+  name: string;
+  path: string;
+  reason: string;
+}
+
+export interface BulkProgress {
+  running: boolean;
+  total: number;
+  done: number;
+  made: number;
+  problems: CoverProblem[];
+}
+
+interface Bulk extends BulkProgress {
+  pending: Map<string, FileEntry>;
+}
+
+let bulk: Bulk | null = null;
+const bulkListeners = new Set<(p: BulkProgress | null) => void>();
+
+function bulkSnapshot(): BulkProgress | null {
+  return bulk ? { running: bulk.running, total: bulk.total, done: bulk.done, made: bulk.made, problems: bulk.problems } : null;
+}
+
+function emitBulk() {
+  const snap = bulkSnapshot();
+  for (const fn of bulkListeners) fn(snap);
+}
+
+export function bulkProgress(): BulkProgress | null {
+  return bulkSnapshot();
+}
+
+export function subscribeBulk(fn: (p: BulkProgress | null) => void): () => void {
+  bulkListeners.add(fn);
+  return () => bulkListeners.delete(fn);
+}
+
+function settleBulk(hash: string, made: boolean) {
+  const file = bulk?.pending.get(hash);
+  if (!bulk || !file) return;
+  bulk.pending.delete(hash);
+  bulk.done++;
+  if (made) bulk.made++;
+  else bulk.problems = [...bulk.problems, { hash, name: file.name, path: file.path, reason: reasons.get(hash) ?? 'No cover could be made.' }];
+  if (!bulk.pending.size) bulk.running = false;
+  emitBulk();
+}
+
+/** How many of these files have a cover on this device. */
+export async function countCovers(files: FileEntry[]): Promise<{ have: number; total: number }> {
+  const kept = await listCoverHashes();
+  const hashes = new Set(files.map((f) => f.hash));
+  let have = 0;
+  for (const h of hashes) if (kept.has(h) || urls.has(h)) have++;
+  return { have, total: hashes.size };
+}
+
+/** Make a cover for every file that doesn't have one yet, behind whatever is on screen. */
+export async function findMissingCovers(files: FileEntry[]): Promise<void> {
+  if (bulk?.running) return;
+  const kept = await listCoverHashes();
+  const todo = new Map<string, FileEntry>();
+  for (const f of files) if (!kept.has(f.hash) && !urls.has(f.hash) && !todo.has(f.hash)) todo.set(f.hash, f);
+  bulk = { running: todo.size > 0, total: todo.size, done: 0, made: 0, problems: [], pending: todo };
+  emitBulk();
+  for (const f of [...todo.values()]) {
+    failed.delete(f.hash);
+    enqueue(f, -1, true);
+  }
+}
+
+/** Stop after the covers already being made; the rest stay as they are. */
+export function stopFindingCovers(): void {
+  if (!bulk) return;
+  const pending = bulk.pending;
+  for (const q of [queue, wholeQueue]) {
+    for (let i = q.length - 1; i >= 0; i--) if (q[i].manual && pending.has(q[i].file.hash)) q.splice(i, 1);
+  }
+  for (const h of [...pending.keys()]) if (!inflight.has(h)) pending.delete(h);
+  bulk.total = bulk.done + pending.size;
+  bulk.running = pending.size > 0;
+  emitBulk();
 }

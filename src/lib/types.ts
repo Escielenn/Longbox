@@ -21,6 +21,11 @@ export interface ComicMeta {
   pages?: number;
   scannedAt: number;
   error?: string;
+  /**
+   * The file itself can't give a cover (password-protected, not a comic
+   * archive, damaged). `v` is the cover code's version, so a later fix retries.
+   */
+  noCover?: { code: string; v: number };
 }
 
 export interface ReadingRecord {

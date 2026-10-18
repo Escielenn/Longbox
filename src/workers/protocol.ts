@@ -26,6 +26,7 @@ export type WorkerRequest =
   | { type: 'page'; id: number; session: string; index: number }
   | { type: 'close'; id: number; session: string }
   | { type: 'rarFirst'; id: number; data: ArrayBuffer; want: 'image' | 'comicinfo' }
+  | { type: 'cover'; id: number; data: ArrayBuffer }
   | { type: 'thumb'; id: number; bytes: ArrayBuffer; mime: string; maxWidth: number };
 
 export interface WorkerErrorPayload {
