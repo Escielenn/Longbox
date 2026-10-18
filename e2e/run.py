@@ -532,9 +532,7 @@ def main():
             assert any(k.startswith("/apps/longbox/covers/custom/") for k in fake.files), "the custom cover never reached Dropbox"
             page.wait_for_timeout(300)
             r.shot(page, "35-custom-cover")
-            sheet.get_by_role("button", name="Use the original cover").click()
-            expect(sheet.get_by_role("button", name="Use the original cover")).to_have_count(0)
-            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")  # kept for now: the second device should pick it up
             expect(page.locator(".issue", has_text="Seed of Destruction, Part Two")).to_have_count(1)
 
             # Rate straight from a tile, filter by rating, and find it on the favorites shelf.
@@ -611,6 +609,14 @@ def main():
                 page.wait_for_timeout(300)
             else:
                 raise AssertionError("the custom run never reached Dropbox")
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                meta = fake.json_file("/Apps/Longbox/metadata.json") or {}
+                if any(c.get("customCover") for c in meta.get("comics", {}).values()):
+                    break
+                page.wait_for_timeout(300)
+            else:
+                raise AssertionError("the custom cover never reached the synced metadata")
             ctx2 = r.context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
             ctx2.add_init_script(
                 """
@@ -653,7 +659,28 @@ def main():
             p2.wait_for_timeout(400)
             r.shot(p2, "31-mobile-issue-sheet")
             p2.keyboard.press("Escape")
+            # The cover image chosen on the first device shows here too.
+            p2.goto(BASE + "#/series")
+            p2.locator(".series-card", has_text="Hellboy").click()
+            expect(p2.locator(".issue", has_text="Seed of Destruction, Part Two").locator(".cover img")).to_be_attached(timeout=20000)
+            deadline = time.time() + 15
+            while not any("covers/custom/" in line and "/2/files/download" in line for line in fake.log) and time.time() < deadline:
+                p2.wait_for_timeout(300)
+            assert any("covers/custom/" in line and "/2/files/download" in line for line in fake.log), "the second device never fetched the custom cover"
             ctx2.close()
+
+        _()
+
+        @step("going back to a comic's own cover")
+        def _():
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Hellboy").click()
+            page.get_by_role("button", name="No. 2: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name=re.compile(r"No\. 2$"))
+            sheet.get_by_role("button", name="Use the original cover").click()
+            expect(sheet.get_by_role("button", name="Use the original cover")).to_have_count(0)
+            expect(sheet.get_by_role("button", name="Change cover")).to_be_visible()
+            page.keyboard.press("Escape")
 
         _()
 
