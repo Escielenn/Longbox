@@ -4,7 +4,7 @@
  * turn it on. The logic lives in server/lock.ts so it can be tested.
  */
 import { next } from '@vercel/functions';
-import { gate } from './server/lock';
+import { gate } from './server/lock.js';
 
 declare const process: { env: Record<string, string | undefined> };
 

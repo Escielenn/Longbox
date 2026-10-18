@@ -7,7 +7,7 @@
  * it. The HMAC key is derived from the password, so changing the password
  * signs every device out.
  */
-import { lockPage } from './lockPage';
+import { lockPage } from './lockPage.js';
 
 export const SESSION_COOKIE = 'longbox_session';
 export const SESSION_DAYS = 180;

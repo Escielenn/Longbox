@@ -11,3 +11,4 @@ dev-dist/
 /e2e/fixtures/out/
 /e2e/screenshots/
 __pycache__/
+/.vercel-sim/
