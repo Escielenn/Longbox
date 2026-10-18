@@ -6,10 +6,12 @@
  * Opened from anywhere through openIssueSheet(); DialogHost renders it, along
  * with the other dialogs that several screens share.
  */
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { CREATOR_ROLES } from '../lib/comicInfo';
-import { issueLabel, plural } from '../lib/format';
+import { clearCustomCover, setCustomCover } from '../lib/covers';
+import { DropboxError } from '../lib/dropbox/api';
+import { coverDate, issueLabel, plural } from '../lib/format';
 import { noteKey, type Comic } from '../lib/library';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
@@ -29,16 +31,31 @@ interface DialogState {
   sheet: SheetTarget | null;
   editing: string | null;
   print: { seriesKey: string; preset?: string } | null;
+  /** Comics being filed under another series. */
+  move: string[] | null;
+  publishers: boolean;
+  duplicates: boolean;
+  names: boolean;
 }
 
-const useDialogs = create<DialogState>(() => ({ sheet: null, editing: null, print: null }));
+const useDialogs = create<DialogState>(() => ({ sheet: null, editing: null, print: null, move: null, publishers: false, duplicates: false, names: false }));
 
 export const openIssueSheet = (sheet: SheetTarget) => useDialogs.setState({ sheet });
 export const openComicEditor = (id: string) => useDialogs.setState({ sheet: null, editing: id });
 export const openPrintCopies = (seriesKey: string, preset?: string) => useDialogs.setState({ sheet: null, print: { seriesKey, preset } });
+export const openMoveToSeries = (comicIds: string[]) => useDialogs.setState({ sheet: null, move: comicIds });
+export const openPublishers = () => useDialogs.setState({ publishers: true });
+export const openDuplicates = () => useDialogs.setState({ duplicates: true });
+export const openNameCleanup = () => useDialogs.setState({ names: true });
+
+// Opened now and then, so loaded when first needed rather than with the app.
+const MoveToSeriesDialog = lazy(() => import('./MoveToSeriesDialog').then((m) => ({ default: m.MoveToSeriesDialog })));
+const PublishersDialog = lazy(() => import('./PublishersDialog').then((m) => ({ default: m.PublishersDialog })));
+const DuplicatesDialog = lazy(() => import('./DuplicatesDialog').then((m) => ({ default: m.DuplicatesDialog })));
+const NamesDialog = lazy(() => import('./NamesDialog').then((m) => ({ default: m.NamesDialog })));
 
 export function DialogHost() {
-  const { sheet, editing, print } = useDialogs();
+  const { sheet, editing, print, move, publishers, duplicates, names } = useDialogs();
   const library = useStore((s) => s.library);
   const editComic = editing ? library.byId.get(editing) : undefined;
   const printSeries = print ? library.seriesByKey.get(print.seriesKey) : undefined;
@@ -47,7 +64,125 @@ export function DialogHost() {
       {sheet ? <IssueSheet target={sheet} onClose={() => useDialogs.setState({ sheet: null })} /> : null}
       {editComic ? <EditComicDialog comic={editComic} onClose={() => useDialogs.setState({ editing: null })} /> : null}
       {printSeries ? <PrintCopiesDialog series={printSeries} preset={print?.preset} onClose={() => useDialogs.setState({ print: null })} /> : null}
+      <Suspense fallback={null}>
+        {move ? <MoveToSeriesDialog comicIds={move} onClose={() => useDialogs.setState({ move: null })} /> : null}
+        {publishers ? <PublishersDialog onClose={() => useDialogs.setState({ publishers: false })} /> : null}
+        {duplicates ? <DuplicatesDialog onClose={() => useDialogs.setState({ duplicates: false })} /> : null}
+        {names ? <NamesDialog onClose={() => useDialogs.setState({ names: false })} /> : null}
+      </Suspense>
     </>
+  );
+}
+
+/** Swap in your own cover image, or go back to the comic's first page. */
+function CoverActions({ comic }: { comic: Comic }) {
+  const custom = useStore((s) => !!s.meta.comics[comic.file.hash]?.customCover);
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={async (e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = '';
+          if (!picked) return;
+          if (!picked.type.startsWith('image/')) {
+            toast('That file isn’t an image.', 'error');
+            return;
+          }
+          const hadCustom = custom;
+          setBusy(true);
+          try {
+            await setCustomCover(comic.file, picked);
+            toast('Cover changed on all your devices', 'info', hadCustom ? undefined : { label: 'Undo', run: () => void clearCustomCover(comic.file) });
+          } catch (err) {
+            toast(err instanceof DropboxError ? `The new cover shows here, but it couldn’t be saved to Dropbox: ${err.message}` : 'That image couldn’t be read.', 'error');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <button type="button" className="button" onClick={() => input.current?.click()} disabled={busy}>
+        <Icon name="image" size={18} /> {busy ? 'Saving' : 'Change cover'}
+      </button>
+      {custom ? (
+        <button
+          type="button"
+          className="button button-quiet"
+          onClick={() => {
+            void clearCustomCover(comic.file);
+            toast('Back to the comic’s own cover');
+          }}
+        >
+          Use the original cover
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** The story title, edited in place: Enter saves, Escape leaves it as it was. */
+function EditableTitle({ comic, fallback }: { comic: Comic | undefined; fallback: string }) {
+  const patchComicOverrides = useStore((s) => s.patchComicOverrides);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  if (!comic) return <h2>{fallback}</h2>;
+  const save = () => {
+    const t = text.trim();
+    setEditing(false);
+    if (t === (comic.title ?? '')) return;
+    patchComicOverrides([comic.id], { title: t || undefined });
+    toast(t ? 'Title saved' : 'Back to the title from the file');
+  };
+  if (editing) {
+    return (
+      <form
+        className="title-edit"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <input
+          className="input"
+          value={text}
+          autoFocus
+          aria-label="Story title"
+          placeholder="Story title"
+          maxLength={200}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setEditing(false);
+            }
+          }}
+        />
+      </form>
+    );
+  }
+  return (
+    <div className="editable-title">
+      <h2>{comic.title || fallback}</h2>
+      <button
+        type="button"
+        className="icon-button title-edit-button"
+        aria-label={comic.title ? 'Edit the title' : 'Add a title'}
+        title={comic.title ? 'Edit the title' : 'Add a title'}
+        onClick={() => {
+          setText(comic.title ?? '');
+          setEditing(true);
+        }}
+      >
+        <Icon name="edit" size={16} />
+      </button>
+    </div>
   );
 }
 
@@ -152,7 +287,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
           <p className="kicker">
             {series.name} · {title}
           </p>
-          <h2>{shown?.title || `${series.name} ${title}`}</h2>
+          <EditableTitle comic={shown} fallback={`${series.name} ${title}`} />
           {creators ? <p className="muted">{creators}</p> : null}
           {!shown ? <p className={`sheet-status${print ? '' : ' is-wanted'}`}>{print ? 'Print copy only. Not in your Dropbox.' : 'Wanted. Not in your Dropbox.'}</p> : null}
           {coverIssue ? <p className="sheet-cover-note">No cover: {coverIssue}</p> : null}
@@ -180,6 +315,12 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
                 <span className="muted">Not started{pages ? `, ${plural(pages, 'page')}` : ''}</span>
               )}
             </span>
+          </div>
+        ) : null}
+        {shown && coverDate(shown) ? (
+          <div className="sheet-field">
+            <span className="field-label">Cover date</span>
+            <span>{coverDate(shown)}</span>
           </div>
         ) : null}
         <div className="sheet-field">
@@ -271,6 +412,10 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
               <button type="button" className="button" onClick={() => openComicEditor(shown.id)}>
                 Edit details
               </button>
+              <button type="button" className="button" onClick={() => openMoveToSeries([shown.id])}>
+                Move to series
+              </button>
+              <CoverActions comic={shown} />
               <button type="button" className="button button-quiet" onClick={() => window.open(dropboxWebUrl(shown.file.path), '_blank', 'noopener')}>
                 <Icon name="external" size={16} />
                 Dropbox

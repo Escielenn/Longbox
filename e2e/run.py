@@ -308,7 +308,7 @@ def main():
             r.shot(page, "25-issue-card")
             sheet.get_by_role("button", name="Close").click()
             tile = page.locator(".issue-cell").first
-            expect(tile.get_by_role("img", name="Rated 4 out of 5")).to_be_visible()
+            expect(tile.get_by_role("radio", name="4 stars")).to_have_attribute("aria-checked", "true")
             expect(tile.locator(".stamp")).to_have_text("In print")
             expect(page.locator(".card-rating")).to_contain_text("4.0 average, 1 rated")
 
@@ -504,6 +504,100 @@ def main():
             expect(covers).to_contain_text(re.compile(r"All \d+ comics have covers on this device"))
             expect(covers.locator(".cover-problems")).to_have_count(0)
             r.shot(page, "34-settings-covers")
+
+        _()
+
+        @step("library editing: dated names, titles, ratings, moving, publishers, tidying, custom covers")
+        def _():
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Hellboy").click()
+            # "1994-04 Hellboy - Seed of Destruction 02 (of 04).cbz" joined its series; the date is its cover date.
+            page.get_by_role("button", name="No. 2: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name="Hellboy - Seed of Destruction No. 2")
+            expect(sheet).to_contain_text("Cover date")
+            expect(sheet).to_contain_text("April 1994")
+            sheet.get_by_role("button", name="Add a title").click()
+            sheet.get_by_role("textbox", name="Story title").fill("Seed of Destruction, Part Two")
+            sheet.get_by_role("textbox", name="Story title").press("Enter")
+            expect(sheet.get_by_role("heading", name="Seed of Destruction, Part Two")).to_be_visible()
+            img = sheet.locator(".sheet-cover .cover img")
+            img.wait_for(timeout=15000)
+            before = img.get_attribute("src")
+            sheet.locator("input[type=file]").set_input_files(os.path.join(ROOT, "e2e/fixtures/out/upload-cover.jpg"))
+            expect(sheet.get_by_role("button", name="Use the original cover")).to_be_visible(timeout=10000)
+            expect(img).not_to_have_attribute("src", before)
+            deadline = time.time() + 10
+            while not any(k.startswith("/apps/longbox/covers/custom/") for k in fake.files) and time.time() < deadline:
+                page.wait_for_timeout(200)
+            assert any(k.startswith("/apps/longbox/covers/custom/") for k in fake.files), "the custom cover never reached Dropbox"
+            page.wait_for_timeout(300)
+            r.shot(page, "35-custom-cover")
+            sheet.get_by_role("button", name="Use the original cover").click()
+            expect(sheet.get_by_role("button", name="Use the original cover")).to_have_count(0)
+            page.keyboard.press("Escape")
+            expect(page.locator(".issue", has_text="Seed of Destruction, Part Two")).to_have_count(1)
+
+            # Rate straight from a tile, filter by rating, and find it on the favorites shelf.
+            tile = page.locator(".issue", has=page.get_by_role("button", name="No. 1: rating, print copy and bookmarks"))
+            tile.hover()
+            tile.get_by_role("radio", name="5 stars").click()
+            expect(tile.get_by_role("radio", name="5 stars")).to_have_attribute("aria-checked", "true")
+            page.get_by_role("button", name=re.compile(r"^Rated")).click()
+            expect(page.locator(".issue-grid .issue:not(.is-missing)")).to_have_count(1)
+            page.get_by_role("button", name=re.compile(r"^All")).click()
+            page.goto(BASE + "#/")
+            expect(page.get_by_role("region", name="Your favorites")).to_contain_text("Hellboy")
+
+            # Move an issue to another series, follow it there, then undo.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Akira").click()
+            page.get_by_role("button", name=re.compile(r"^Options for Akira")).click()
+            page.get_by_role("menuitem", name="Move to another series").click()
+            move = page.get_by_role("dialog", name=re.compile(r"^Move Akira"))
+            move.get_by_role("textbox", name="Find a series").fill("sag")
+            r.shot(page, "36-move-to-series")
+            move.get_by_role("button", name=re.compile(r"^Saga")).click()
+            expect(page.locator(".series-title")).to_have_text("Saga")
+            expect(page.locator(".toast")).to_contain_text("Moved Akira")
+            page.get_by_role("button", name="Undo").click()
+            expect(page.locator(".toast")).to_contain_text("Move undone")
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Drag one series onto another, confirm, then undo.
+            page.locator(".series-card", has_text="Akira").drag_to(page.locator(".series-card", has_text="Saga"))
+            confirm = page.get_by_role("dialog", name="Move these issues?")
+            expect(confirm).to_contain_text("Akira")
+            confirm.get_by_role("button", name=re.compile(r"^Move 1 issue")).click()
+            expect(page.locator(".series-card")).to_have_count(3)
+            page.get_by_role("button", name="Undo").click()
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Publishers: merge two, then undo.
+            page.get_by_role("button", name="Tidy up the library").click()
+            page.get_by_role("menuitem", name="Merge publishers").click()
+            pubs = page.get_by_role("dialog", name="Publishers")
+            pubs.get_by_role("checkbox", name=re.compile(r"^Kodansha")).check()
+            pubs.get_by_role("checkbox", name=re.compile(r"^Image")).check()
+            pubs.locator(".publisher-merge input").fill("Image")
+            r.shot(page, "37-publishers")
+            pubs.get_by_role("button", name="Merge").click()
+            expect(pubs.get_by_role("checkbox", name=re.compile(r"^Kodansha"))).to_have_count(0)
+            page.get_by_role("button", name="Undo").click()
+            expect(pubs.get_by_role("checkbox", name=re.compile(r"^Kodansha"))).to_have_count(1)
+            pubs.get_by_role("button", name="Done").click()
+
+            # The tidy tools report a tidy library.
+            page.get_by_role("button", name="Tidy up the library").click()
+            page.get_by_role("menuitem", name="Find duplicates").click()
+            dups = page.get_by_role("dialog", name="Find duplicates")
+            expect(dups).to_contain_text("None found")
+            expect(dups).to_contain_text("Every issue is here once")
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="Tidy up the library").click()
+            page.get_by_role("menuitem", name="Clean up names").click()
+            expect(page.get_by_role("dialog", name="Clean up names")).to_contain_text("Every series name looks tidy")
+            page.keyboard.press("Escape")
 
         _()
 

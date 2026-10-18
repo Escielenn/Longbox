@@ -3,7 +3,7 @@ import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
 import { Icon } from '../components/Icon';
-import { openPrintCopies } from '../components/IssueSheet';
+import { openMoveToSeries, openPrintCopies } from '../components/IssueSheet';
 import { GapTile, IssueTile, dropboxWebUrl } from '../components/IssueTile';
 import { MatchDialog } from '../components/MatchDialog';
 import { Menu } from '../components/Menu';
@@ -19,7 +19,7 @@ import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
 
 type GridItem = { kind: 'comic'; comic: Comic; at: number } | { kind: 'gap'; cells: RunCell[]; at: number };
-type Filter = 'all' | 'unread' | 'print' | 'bookmarked';
+type Filter = 'all' | 'unread' | 'rated' | 'print' | 'bookmarked';
 
 /** Owned issues in order, with the missing ones slotted in between. Plain runs of three or more wants share one slot. */
 function gridItems(series: Series): GridItem[] {
@@ -120,13 +120,19 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const counts = {
     all: series.comics.length + run.missing.length,
     unread: unreadIds.length,
+    rated: series.rating?.count ?? 0,
     print: series.printCount,
     bookmarked: series.comics.filter((c) => c.bookmarks.length).length,
   };
   const visible = items.filter((it) => {
     if (filter === 'all') return true;
-    if (it.kind === 'gap') return filter === 'print' && it.cells.length === 1 && it.cells[0].status === 'print';
+    if (it.kind === 'gap') {
+      if (it.cells.length !== 1) return false;
+      if (filter === 'rated') return !!series.notes.get(it.cells[0].key)?.rating;
+      return filter === 'print' && it.cells[0].status === 'print';
+    }
     if (filter === 'unread') return it.comic.status !== 'read';
+    if (filter === 'rated') return !!it.comic.rating;
     if (filter === 'print') return it.comic.print;
     return it.comic.bookmarks.length > 0;
   });
@@ -230,6 +236,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   { label: 'Set the run', icon: 'gaps', onSelect: () => setDialog('run') },
                   { label: series.cv ? 'Change ComicVine match' : 'Match on ComicVine', icon: 'link', onSelect: () => setDialog('match') },
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
+                  { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
                   {
                     label: series.manga ? 'Read left to right' : 'Read right to left (manga)',
                     icon: 'direction',
@@ -295,6 +302,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
               [
                 ['all', 'All'],
                 ['unread', 'Unread'],
+                ['rated', 'Rated'],
                 ['print', 'In print'],
                 ['bookmarked', 'Bookmarked'],
               ] as Array<[Filter, string]>

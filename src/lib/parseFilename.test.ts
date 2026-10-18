@@ -3,7 +3,7 @@ import { normalizeIssueNumber, parseComicFilename, parseSeriesFolder, seriesKey 
 
 function p(name: string) {
   const r = parseComicFilename(name);
-  return { series: r.series, number: r.number, volume: r.volume, volumeYear: r.volumeYear, year: r.year, title: r.title, count: r.count, format: r.format };
+  return { series: r.series, number: r.number, volume: r.volume, volumeYear: r.volumeYear, year: r.year, month: r.month, title: r.title, count: r.count, format: r.format };
 }
 
 describe('parseComicFilename', () => {
@@ -26,6 +26,42 @@ describe('parseComicFilename', () => {
     ['Batman.050.2018.cbr', { series: 'Batman', number: '50', year: 2018 }],
     ['2000AD 2350 2023.cbr', { series: '2000AD', number: '2350', year: 2023 }],
   ])('%s', (name, expected) => {
+    expect(p(name)).toMatchObject(expected);
+  });
+
+  it.each([
+    ['1981-05 Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5, title: null, volumeYear: null }],
+    ['1981-05 Uncanny X-Men 141 - Days of Future Past.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5, title: 'Days of Future Past' }],
+    ['1981-05 - Uncanny X-Men #141 - Days of Future Past.cbz', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5, title: 'Days of Future Past' }],
+    ['1981.05 Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['1981_05_Uncanny_X-Men_141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['1981 05 Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['198105 Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['(1981-05) Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['[1981-05] Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['1981-05-14 Uncanny X-Men 141.cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['2018-05 Batman 045 - The Fall (Digital).cbr', { series: 'Batman', number: '45', year: 2018, month: 5, title: 'The Fall' }],
+    ['1963-09 X-Men 001 (1963).cbr', { series: 'X-Men', number: '1', year: 1963, month: 9 }],
+    ['1975-08 Giant-Size X-Men 001.cbr', { series: 'Giant-Size X-Men', number: '1', year: 1975, month: 8 }],
+    ['1992-12 Spider-Man 2099 001.cbr', { series: 'Spider-Man 2099', number: '1', year: 1992, month: 12 }],
+    ['1977-06 Star Wars 001 - Star Wars.cbr', { series: 'Star Wars', number: '1', year: 1977, month: 6, title: 'Star Wars' }],
+    ['Uncanny X-Men 141 (1981-05).cbr', { series: 'Uncanny X-Men', number: '141', year: 1981, month: 5 }],
+    ['Avengers 196 (June 1980).cbr', { series: 'Avengers', number: '196', year: 1980, month: 6 }],
+    ['Avengers 197 (Jul. 1980).cbr', { series: 'Avengers', number: '197', year: 1980, month: 7 }],
+  ])('reads the cover date in front of %s', (name, expected) => {
+    expect(p(name)).toMatchObject(expected);
+  });
+
+  it.each([
+    ['1985 01 (of 06) (2008).cbr', { series: '1985', number: '1', month: null }],
+    ['1985 01.cbr', { series: '1985', number: '1', month: null }],
+    ['1963 01 - Mystery Incorporated (1993).cbr', { series: '1963', number: '1', title: 'Mystery Incorporated', month: null }],
+    ['2001 A Space Odyssey 01.cbr', { series: '2001 A Space Odyssey', number: '1' }],
+    ['2020 Iron Man 01.cbr', { series: '2020 Iron Man', number: '1' }],
+    ['1602 01 (of 08).cbr', { series: '1602', number: '1' }],
+    ['2000AD 2350 (2023).cbr', { series: '2000AD', number: '2350', year: 2023 }],
+    ['1984 01 (of 08).cbr', { series: '1984', number: '1' }],
+  ])('keeps a year that is the series name in %s', (name, expected) => {
     expect(p(name)).toMatchObject(expected);
   });
 

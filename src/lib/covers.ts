@@ -25,7 +25,7 @@ import { parseComicInfo, type ComicInfo } from './comicInfo';
 import { AuthError } from './dropbox/auth';
 import { dropbox, DropboxError } from './dropbox/api';
 import { bytes as formatBytes } from './format';
-import { getCachedArchive, getCoverBlob, kvGet, kvSet, listCoverHashes, putCoverBlob } from './storage';
+import { getCachedArchive, getCoverBlob, kvGet, kvSet, listCoverHashes, putCoverBlob, removeCoverBlob } from './storage';
 import type { ComicMeta, FileEntry } from './types';
 
 export const META_VERSION = 1;
@@ -180,6 +180,7 @@ function pump() {
 
 async function run(job: Job): Promise<void> {
   const { file } = job;
+  if (await showCustomCover(file)) return;
   const local = await getCoverBlob(file.hash);
   if (local) {
     publish(file.hash, local);
@@ -310,6 +311,106 @@ async function coverFromWholeFile(job: Job): Promise<void> {
     scannedAt: Date.now(),
   });
   await storeCover(file.hash, result.bytes, result.mime);
+}
+
+// --- Your own cover images -----------------------------------------------------
+
+let customShown: Map<string, number> | null = null;
+
+/** Which custom cover (by the time it was chosen) this device has for each comic. */
+async function customStamps(): Promise<Map<string, number>> {
+  customShown ??= new Map(Object.entries((await kvGet<Record<string, number>>('customCovers')) ?? {}));
+  return customShown;
+}
+
+async function setCustomStamp(hash: string, at: number | null): Promise<void> {
+  const m = await customStamps();
+  if (at == null) m.delete(hash);
+  else m.set(hash, at);
+  await kvSet('customCovers', Object.fromEntries(m));
+}
+
+function customPath(hash: string) {
+  return `${config?.coversDir ?? '/Apps/Longbox/covers'}/custom/${hash}.jpg`;
+}
+
+/**
+ * Show the cover image you chose for this comic, fetching it if another
+ * device chose it. False when there's none (or it isn't in Dropbox yet).
+ */
+async function showCustomCover(file: FileEntry): Promise<boolean> {
+  const at = config?.getMeta(file.hash)?.customCover;
+  const stamps = await customStamps();
+  if (!at) {
+    if (stamps.has(file.hash)) {
+      // Another device went back to the comic's own cover.
+      await setCustomStamp(file.hash, null);
+      await removeCoverBlob(file.hash);
+    }
+    return false;
+  }
+  if (stamps.get(file.hash) === at) {
+    const local = await getCoverBlob(file.hash);
+    if (local) {
+      publish(file.hash, local);
+      return true;
+    }
+  }
+  if (navigator.onLine === false) return false;
+  try {
+    const { bytes } = await dropbox.download(customPath(file.hash));
+    const blob = new Blob([bytes as BlobPart], { type: 'image/jpeg' });
+    await putCoverBlob(file.hash, blob);
+    await setCustomStamp(file.hash, at);
+    failed.delete(file.hash);
+    reasons.delete(file.hash);
+    publish(file.hash, blob);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Use your own picture as a comic's cover, here and on your other devices. */
+export async function setCustomCover(file: FileEntry, image: Blob): Promise<void> {
+  const blob = await makeThumbnail(new Uint8Array(await image.arrayBuffer()), image.type || 'image/jpeg');
+  const at = Date.now();
+  await putCoverBlob(file.hash, blob);
+  await setCustomStamp(file.hash, at);
+  failed.delete(file.hash);
+  reasons.delete(file.hash);
+  publish(file.hash, blob);
+  // Noted in the synced metadata, then shared. A device that looks before the
+  // upload lands keeps its usual cover and looks again at the next sync.
+  const prev = config?.getMeta(file.hash);
+  config?.onMeta(file.hash, { ...(prev ?? { v: META_VERSION, info: null }), customCover: at, scannedAt: at });
+  await dropbox.upload(customPath(file.hash), blob, 'overwrite');
+}
+
+/** Go back to the comic's own first page as its cover. */
+export async function clearCustomCover(file: FileEntry): Promise<void> {
+  const prev = config?.getMeta(file.hash);
+  if (prev?.customCover) {
+    const { customCover: _dropped, ...rest } = prev;
+    config?.onMeta(file.hash, { ...rest, scannedAt: Date.now() });
+  }
+  await setCustomStamp(file.hash, null);
+  await removeCoverBlob(file.hash);
+  urls.delete(file.hash);
+  failed.delete(file.hash);
+  enqueue(file, 20, false);
+}
+
+/** After syncing: pick up cover images chosen (or dropped) on another device for covers already on screen. */
+export async function refreshCustomCovers(files: FileEntry[]): Promise<void> {
+  const stamps = await customStamps();
+  for (const f of files) {
+    const at = config?.getMeta(f.hash)?.customCover;
+    if ((at ?? null) === (stamps.get(f.hash) ?? null) || !urls.has(f.hash)) continue;
+    urls.delete(f.hash);
+    failed.delete(f.hash);
+    enqueue(f, 5, false);
+  }
 }
 
 // --- Failures ---------------------------------------------------------------

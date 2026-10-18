@@ -23,6 +23,8 @@ export interface ParsedComicName {
   volumeYear: number | null;
   /** Cover or publication year of this issue. */
   year: number | null;
+  /** Cover month (1 to 12), from a date such as "1981-05" or "(May 1981)". */
+  month: number | null;
   /** Story title after " - ". */
   title: string | null;
   /** Total issues from "(of 04)". */
@@ -92,6 +94,40 @@ function classify(text: string): Token {
   return { text, kind: 'word' };
 }
 
+const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+function monthFromName(word: string): number | null {
+  const w = word.toLowerCase().replace(/\.$/, '');
+  if (w.length < 3) return null;
+  if (w === 'sept') return 9;
+  const i = MONTH_NAMES.findIndex((m) => m.startsWith(w));
+  return i >= 0 ? i + 1 : null;
+}
+
+/**
+ * A cover date some collections put in front of every file so they sort by
+ * publication: "1981-05 Uncanny X-Men 141", "1981.05 - …", "(1981-05) …",
+ * "1981-05-14 …", "198105 …". It is never part of the series name.
+ */
+const DATE_PREFIX =
+  /^[([]?(?<y>(?:19|20)\d{2})(?:(?<sep>[-._/ ])(?<m>0[1-9]|1[0-2])(?:[-._/](?:0[1-9]|[12]\d|3[01]))?|(?<m2>0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?)[)\]]?(?=$|[\s\-–—_.,:)\]])[\s\-–—_.,:)\]]*/;
+
+/**
+ * Split a leading cover date off a name, but only when a title follows it:
+ * "1985 01 (of 06)" is issue 1 of the series 1985, and "1963 01 - Mystery
+ * Incorporated" is issue 1 of 1963, since a date written with a space needs
+ * an issue number after it.
+ */
+export function splitDatePrefix(base: string): { year: number; month: number; rest: string } | null {
+  const m = base.match(DATE_PREFIX);
+  if (!m?.groups) return null;
+  const rest = base.slice(m[0].length);
+  const text = rest.replace(/\([^()]*\)|\[[^[\]]*\]/g, '');
+  if (!/\p{L}/u.test(text)) return null;
+  if (m.groups.sep === ' ' && !/(^|[\s#])\d/.test(text)) return null;
+  return { year: parseInt(m.groups.y, 10), month: parseInt(m.groups.m ?? m.groups.m2, 10), rest };
+}
+
 function cleanSeries(text: string): string {
   return text
     .replace(/\s+/g, ' ')
@@ -100,7 +136,9 @@ function cleanSeries(text: string): string {
 }
 
 export function parseComicFilename(filename: string): ParsedComicName {
-  let base = stripExtension(filename.split('/').pop() ?? filename);
+  let base = stripExtension(filename.split('/').pop() ?? filename).trim();
+  const dated = splitDatePrefix(base);
+  if (dated) base = dated.rest;
   base = base.replace(/_/g, ' ');
   if (!/\s/.test(base) && (base.match(/\./g) ?? []).length >= 2) base = base.replace(/\./g, ' ');
 
@@ -120,7 +158,8 @@ export function parseComicFilename(filename: string): ParsedComicName {
     numberValue: null,
     volume: null,
     volumeYear: null,
-    year: null,
+    year: dated?.year ?? null,
+    month: dated?.month ?? null,
     title: null,
     count: null,
     format: 'issue',
@@ -220,11 +259,19 @@ export function parseComicFilename(filename: string): ParsedComicName {
   });
   groups.forEach((g, idx) => {
     const pos = groupPositions.get(idx) ?? 'after';
-    const year = g.match(/^(?:c\.?\s*|[A-Za-z]{3,9}\.?,?\s+)?(\d{4})$/);
+    const year = g.match(/^(?:c\.?\s*|([A-Za-z]{3,9})\.?,?\s+)?(\d{4})$/);
     const range = g.match(/^(\d{4})\s*[-–]\s*(\d{4}|present|now|\s*)$/i);
     const of = g.match(/^of\s*(\d+)$/i);
-    if (year && plausibleYear(+year[1])) {
-      const y = parseInt(year[1], 10);
+    const yearMonth = g.match(/^((?:19|20)\d{2})[-./ ](0[1-9]|1[0-2])(?:[-./ ](0[1-9]|[12]\d|3[01]))?$/);
+    if (yearMonth) {
+      // "(1981-05)": a cover date.
+      if (result.year == null || result.year === +yearMonth[1]) {
+        result.year = parseInt(yearMonth[1], 10);
+        result.month ??= parseInt(yearMonth[2], 10);
+      }
+    } else if (year && plausibleYear(+year[2])) {
+      const y = parseInt(year[2], 10);
+      if (year[1] && result.month == null) result.month = monthFromName(year[1]);
       if (pos === 'before' && issueIdx >= 0 && result.volumeYear == null) result.volumeYear = y;
       else if (result.year == null) result.year = y;
       else if (result.volumeYear == null) result.volumeYear = Math.min(y, result.year);

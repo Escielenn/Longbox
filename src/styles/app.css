@@ -1712,6 +1712,43 @@ button.issue-num:hover {
   margin-top: 1px;
 }
 
+/* Rating straight from a tile: the stars show once rated, or while you point at the tile. */
+.star-input.is-small {
+  margin: 0 -3px;
+}
+
+.star-input.is-small button {
+  width: 18px;
+  height: 18px;
+}
+
+.star-input.is-small svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2;
+}
+
+.issue-marks .star-input.is-small:not(.is-rated) {
+  opacity: 0;
+}
+
+.issue:hover .issue-marks .star-input.is-small,
+.issue:focus-within .issue-marks .star-input.is-small {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .issue-marks .star-input.is-small:not(.is-rated) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .issue-marks .star-input.is-small {
+    transition: opacity 120ms ease;
+  }
+}
+
 .issue-caption .menu-trigger,
 .issue-caption .icon-button {
   width: 34px;
@@ -3932,4 +3969,345 @@ body.reading .toast-host {
     border-color: var(--line);
     box-shadow: 0 2px 6px rgba(var(--shadow), 0.1);
   }
+}
+
+/* ---------- Library editing: titles, moving, publishers, tidying ---------- */
+
+.toast.has-action {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.toast-action {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--highlight);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.toolbar .menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1.5px solid var(--ink);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.toolbar .menu-trigger:hover {
+  background: var(--card-2);
+}
+
+.form-error {
+  color: var(--danger);
+  font-size: 14px;
+}
+
+/* Issue card: title edited in place, cover image actions. */
+.editable-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.editable-title .title-edit-button {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -2px;
+  color: var(--ink-3);
+}
+
+.editable-title .title-edit-button:hover {
+  color: var(--ink);
+}
+
+.title-edit .input {
+  width: 100%;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 20px;
+}
+
+/* Move to series */
+.move-kicker {
+  margin-top: 4px;
+}
+
+.move-options {
+  display: grid;
+  gap: 2px;
+  max-height: min(52vh, 440px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.move-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.move-option:hover,
+.move-option:focus-visible {
+  background: var(--card-2);
+}
+
+.move-option .cover,
+.dup-choice .cover {
+  flex: none;
+  width: 38px;
+}
+
+.move-option .cover-blank-num,
+.dup-choice .cover-blank-num {
+  display: none;
+}
+
+.move-option-text,
+.dup-text,
+.publisher-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.move-option-text strong,
+.dup-text strong,
+.publisher-text strong {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.move-option-text .muted,
+.dup-text .muted,
+.publisher-text .muted {
+  font-size: 13px;
+}
+
+.move-new {
+  margin-top: 12px;
+}
+
+/* Publishers */
+.publisher-list {
+  display: grid;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.publisher-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+}
+
+.publisher-list li.is-picked {
+  background: color-mix(in srgb, var(--highlight) 22%, transparent);
+}
+
+.publisher-merge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.publisher-merge .field {
+  flex: 1 1 240px;
+}
+
+/* Find duplicates, clean up names */
+.tidy-head {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 19px;
+  margin-bottom: 8px;
+}
+
+.tidy-section {
+  margin-top: 26px;
+}
+
+.dup-groups,
+.dup-issues,
+.name-rows {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dup-group,
+.name-row {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.dup-choices {
+  display: grid;
+  gap: 6px;
+}
+
+.dup-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.dup-choice.is-kept {
+  border-color: var(--ink);
+  background: var(--card-2);
+}
+
+.dup-choice input {
+  accent-color: var(--ink);
+}
+
+.dup-issues > li {
+  display: grid;
+  gap: 4px;
+}
+
+.dup-issues ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.dup-issues ul li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.dup-file {
+  overflow-wrap: anywhere;
+}
+
+.name-current {
+  display: grid;
+  gap: 1px;
+}
+
+.name-fix {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.name-fix .input {
+  flex: 1 1 240px;
+}
+
+.cv-picks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cv-pick {
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-strong);
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cv-pick:hover {
+  border-style: solid;
+  background: var(--card-2);
+}
+
+.cv-pick .muted {
+  font-size: 13px;
+}
+
+/* Dragging one series onto another */
+.series-card {
+  position: relative;
+}
+
+.series-card.is-drop-target > .cover {
+  box-shadow: 0 0 0 6px var(--ballpoint), 0 3px 8px 5px rgba(var(--shadow), 0.12);
+}
+
+.drop-label {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  padding: 6px 10px;
+  background: var(--ballpoint);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.drag-hint {
+  display: none;
+  margin: 10px 0 0;
+  font-size: 13.5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .drag-hint {
+    display: block;
+  }
+}
+
+body.is-dragging-series .drag-hint {
+  display: block;
+  color: var(--ballpoint);
+  font-weight: 600;
 }

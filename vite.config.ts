@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import { unrarWithoutEval } from './build/unrarWithoutEval';
+import { unrarWithoutEval } from './build/unrarWithoutEval.ts';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 

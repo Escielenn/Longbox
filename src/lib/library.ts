@@ -35,6 +35,8 @@ export interface Comic {
   numberValue: number | null;
   title: string | null;
   year: number | null;
+  /** Cover month, 1 to 12, when the file name or ComicInfo gives one. */
+  month: number | null;
   format: ComicFormat;
   publisher: string | null;
   creators: Creators;
@@ -101,6 +103,19 @@ export interface Library {
   creatorsByKey: Map<string, CreatorEntry>;
   /** Every live bookmark, most recently made first. */
   bookmarks: Array<{ comic: Comic; bookmark: Bookmark }>;
+  /** Publishers as shown, with the spellings and groups each one covers. */
+  publishers: PublisherEntry[];
+}
+
+export interface PublisherEntry {
+  name: string;
+  seriesCount: number;
+  /** Every spelling found in your files (and corrections) that shows as this publisher. */
+  spellings: string[];
+  /** Publisher keys filed under this name; more than one when publishers were merged. */
+  keys: string[];
+  /** Keys merged in by hand (they'd show under another name otherwise). */
+  mergedKeys: string[];
 }
 
 export interface LibraryInput {
@@ -113,6 +128,8 @@ export interface LibraryInput {
   gapStart: GapStart;
   notes?: Record<string, IssueNote>;
   bookmarks?: Record<string, Bookmark>;
+  /** Publisher names chosen by hand, by publisher key. */
+  publisherNames?: Record<string, string>;
 }
 
 /** The key a note about an issue is filed under: series plus issue number. */
@@ -174,6 +191,49 @@ export function publisherFromPath(path: string): string | null {
   return null;
 }
 
+const CORPORATE = /\b(inc|llc|ltd|co|corp|corporation|company|limited)\b/g;
+const PUBLISHER_SUFFIX =
+  /\s(comics group|comic group|comics|comic|entertainment|publishing|publications|publishers|press|studios|studio|books|media|productions|worldwide|group|magazines|international)$/;
+
+/**
+ * A publisher's name with the corporate trimmings taken off, so "Marvel",
+ * "Marvel Comics", "Marvel Entertainment" and "Marvel Worldwide, Inc." all
+ * come out as "marvel". Imprints keep their own key ("marvel knights").
+ */
+export function publisherKey(name: string): string {
+  let k = seriesKey(name).replace(CORPORATE, ' ').replace(/\s+/g, ' ').trim();
+  for (let prev = ''; prev !== k && k.includes(' '); ) {
+    prev = k;
+    k = k.replace(PUBLISHER_SUFFIX, '').trim();
+  }
+  return k || seriesKey(name);
+}
+
+/** Turns any spelling of a publisher into the name Longbox shows. */
+function publisherResolver(spellings: Array<string | null | undefined>, chosen: Record<string, string>) {
+  const tally = new Map<string, Map<string, number>>();
+  for (const raw of spellings) {
+    const name = raw?.trim();
+    if (!name) continue;
+    const k = publisherKey(name);
+    let t = tally.get(k);
+    if (!t) tally.set(k, (t = new Map()));
+    t.set(name, (t.get(name) ?? 0) + 1);
+  }
+  const shown = new Map<string, string>();
+  for (const [k, t] of tally) {
+    // A well-known publisher keeps its usual name; otherwise the most common spelling (the shorter on a tie).
+    const best = [...t.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0];
+    shown.set(k, PUBLISHER_KEYS.get(k) ?? best);
+  }
+  return (raw: string | null | undefined): string | null => {
+    const name = raw?.trim();
+    if (!name) return null;
+    const k = publisherKey(name);
+    return chosen[k] ?? shown.get(k) ?? PUBLISHER_KEYS.get(k) ?? name;
+  };
+}
+
 function namesMatch(a: string, b: string): boolean {
   const ka = seriesKey(a);
   const kb = seriesKey(b);
@@ -202,6 +262,7 @@ interface Identity {
   number: string | null;
   numberValue: number | null;
   year: number | null;
+  month: number | null;
   title: string | null;
   count: number | null;
   info: ComicInfo | null;
@@ -221,8 +282,21 @@ function identify(file: FileEntry, meta: ComicMeta | undefined, override: ComicO
   let volumeYear = parsed.volumeYear;
   let volumeNum = parsed.volume;
   let usedFolder: string | null = null;
+  /** Filed by hand under an exact series: its key decides the group. */
+  let filed: { nameKey: string; volumeYear: number | null; volumeNum: number | null; collected: boolean } | null = null;
 
-  if (override?.series) {
+  if (override?.seriesKey) {
+    const [nameKey, vol = '', fmt = ''] = override.seriesKey.split('|');
+    name = override.series || nameKey;
+    filed = {
+      nameKey,
+      volumeYear: /^\d{4}$/.test(vol) ? parseInt(vol, 10) : null,
+      volumeNum: /^v\d+$/.test(vol) ? parseInt(vol.slice(1), 10) : null,
+      collected: fmt === 'tpb',
+    };
+    volumeYear = filed.volumeYear;
+    volumeNum = filed.volumeNum;
+  } else if (override?.series) {
     name = override.series;
     volumeYear = override.volumeYear ?? null;
     volumeNum = null;
@@ -248,12 +322,13 @@ function identify(file: FileEntry, meta: ComicMeta | undefined, override: ComicO
   const fromInfo = info?.number ? normalizeIssueNumber(info.number) : null;
   const fromOverride = override?.number ? normalizeIssueNumber(override.number) : null;
   const num = fromOverride ?? fromInfo;
-  const format = collectedFromInfo(info) ?? (parsed.format !== 'issue' ? parsed.format : /\bannual$/i.test(name) ? 'annual' : 'issue');
+  let format: ComicFormat = collectedFromInfo(info) ?? (parsed.format !== 'issue' ? parsed.format : /\bannual$/i.test(name) ? 'annual' : 'issue');
+  if (filed) format = filed.collected ? 'collected' : format === 'collected' ? 'issue' : format;
 
   return {
     file,
     name: name.trim(),
-    nameKey: seriesKey(name),
+    nameKey: filed?.nameKey ?? seriesKey(name),
     volumeYear,
     volumeNum,
     format,
@@ -261,6 +336,7 @@ function identify(file: FileEntry, meta: ComicMeta | undefined, override: ComicO
     number: num ? num.number : parsed.number,
     numberValue: num ? num.value : parsed.numberValue,
     year: info?.year ?? parsed.year,
+    month: info?.month ?? (info?.year == null || info.year === parsed.year ? parsed.month : null),
     title: override?.title ?? info?.title ?? parsed.title,
     count: info?.count ?? parsed.count,
     info,
@@ -337,6 +413,7 @@ export function compareComics(a: Comic, b: Comic): number {
   const bv = b.numberValue ?? Number.POSITIVE_INFINITY;
   if (av !== bv) return av - bv;
   if ((a.year ?? 0) !== (b.year ?? 0)) return (a.year ?? 0) - (b.year ?? 0);
+  if ((a.month ?? 0) !== (b.month ?? 0)) return (a.month ?? 0) - (b.month ?? 0);
   return naturalCompare(a.file.name, b.file.name);
 }
 
@@ -421,16 +498,28 @@ export function buildLibrary(input: LibraryInput): Library {
     nameCounts.set(nk, (nameCounts.get(nk) ?? 0) + 1);
   }
 
+  const publisherNames = input.publisherNames ?? {};
+  const resolvePublisher = publisherResolver(
+    [
+      ...ids.map((i) => i.override?.publisher ?? i.info?.publisher),
+      ...Object.values(input.seriesOverrides).map((o) => o?.publisher),
+      ...Object.values(input.cv).map((v) => v?.publisher),
+    ],
+    publisherNames,
+  );
+
   const comics: Comic[] = [];
   const series: Series[] = [];
   for (const group of finalGroups) {
     const head = group[0];
     const key = `${head.nameKey}|${volumeKey(head)}|${head.format === 'collected' ? 'tpb' : ''}`;
     const so = input.seriesOverrides[key] ?? null;
+    // Comics moved here by hand don't get a say in the name: their own files disagree with it.
+    const native = group.filter((i) => !i.override?.seriesKey);
     const displayName =
       so?.name ||
-      mostCommon(group.map((i) => i.info?.series)) ||
-      mostCommon(group.map((i) => (i.folder ? parseSeriesFolder(i.folder).name : null))) ||
+      mostCommon(native.map((i) => i.info?.series)) ||
+      mostCommon(native.map((i) => (i.folder ? parseSeriesFolder(i.folder).name : null))) ||
       mostCommon(group.map((i) => i.name)) ||
       head.name;
 
@@ -441,7 +530,7 @@ export function buildLibrary(input: LibraryInput): Library {
       const note = newer(seriesNotes?.get(ik), notesByFile.get(i.file.id));
       const { status, progress } = statusOf(rec, note);
       const creators: Creators = { ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
-      const publisher = i.override?.publisher ?? i.info?.publisher ?? null;
+      const publisher = resolvePublisher(i.override?.publisher ?? i.info?.publisher);
       const label = i.number != null ? `${displayName} #${i.number}` : displayName;
       return {
         id: i.file.id,
@@ -452,6 +541,7 @@ export function buildLibrary(input: LibraryInput): Library {
         numberValue: i.numberValue,
         title: i.title,
         year: i.year,
+        month: i.month,
         format: i.format,
         publisher,
         creators,
@@ -534,10 +624,10 @@ export function buildLibrary(input: LibraryInput): Library {
       volumeLabel,
       format: head.format,
       publisher:
-        so?.publisher ??
+        resolvePublisher(so?.publisher) ??
         mostCommon(seriesComics.map((c) => c.publisher)) ??
-        cv?.publisher ??
-        publisherFromPath(head.file.path),
+        resolvePublisher(cv?.publisher) ??
+        resolvePublisher(publisherFromPath(head.file.path)),
       years: years.length ? [Math.min(...years), Math.max(...years)] : null,
       comics: seriesComics,
       readCount: seriesComics.filter((c) => c.status === 'read').length,
@@ -607,6 +697,34 @@ export function buildLibrary(input: LibraryInput): Library {
     .flatMap((comic) => comic.bookmarks.map((bookmark) => ({ comic, bookmark })))
     .sort((a, b) => b.bookmark.updatedAt - a.bookmark.updatedAt);
 
+  // Publishers as shown, with every spelling behind each.
+  const pubs = new Map<string, { series: Set<string>; spellings: Set<string>; keys: Set<string> }>();
+  const notePublisher = (raw: string | null | undefined, seriesKey?: string) => {
+    const shown = resolvePublisher(raw);
+    if (!shown) return;
+    let e = pubs.get(shown);
+    if (!e) pubs.set(shown, (e = { series: new Set(), spellings: new Set(), keys: new Set() }));
+    e.spellings.add(raw!.trim());
+    e.keys.add(publisherKey(raw!));
+    if (seriesKey) e.series.add(seriesKey);
+  };
+  for (const i of ids) notePublisher(i.override?.publisher ?? i.info?.publisher);
+  for (const s of series) {
+    notePublisher(s.override?.publisher);
+    notePublisher(s.cv?.publisher);
+    if (s.publisher) notePublisher(s.publisher, s.key);
+  }
+  const publishers: PublisherEntry[] = [...pubs.entries()]
+    .map(([name, e]) => ({
+      name,
+      seriesCount: e.series.size,
+      spellings: [...e.spellings].sort(naturalCompare),
+      keys: [...e.keys],
+      mergedKeys: [...e.keys].filter((k) => publisherNames[k] === name && k !== publisherKey(name)),
+    }))
+    .filter((p) => p.seriesCount > 0 || p.mergedKeys.length > 0)
+    .sort((a, b) => naturalCompare(a.name, b.name));
+
   return {
     comics,
     byId,
@@ -615,6 +733,7 @@ export function buildLibrary(input: LibraryInput): Library {
     creators,
     creatorsByKey: new Map(creators.map((c) => [c.key, c])),
     bookmarks,
+    publishers,
   };
 }
 

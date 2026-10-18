@@ -1,13 +1,57 @@
+import { useState } from 'react';
 import type { Series } from '../lib/library';
 import { issueLabel, seriesSummary } from '../lib/format';
 import { routeHref } from '../router';
 import { Cover } from './Cover';
 import { RunStrip } from './RunStrip';
 
-export function SeriesCard({ series }: { series: Series }) {
+const SERIES_TYPE = 'application/x-longbox-series';
+/** The series being dragged (drag events can't read their data until the drop). */
+let dragging: string | null = null;
+
+/**
+ * A series on the shelf. With `onDropSeries`, cards can be dragged onto one
+ * another: dropping one series on another files its issues there.
+ */
+export function SeriesCard({ series, onDropSeries }: { series: Series; onDropSeries?: (fromKey: string, onto: Series) => void }) {
   const missing = series.run.missing.length;
+  const [over, setOver] = useState(false);
+
+  const dnd = onDropSeries
+    ? {
+        draggable: true,
+        onDragStart: (e: React.DragEvent) => {
+          dragging = series.key;
+          e.dataTransfer.setData(SERIES_TYPE, series.key);
+          e.dataTransfer.setData('text/plain', series.name);
+          e.dataTransfer.effectAllowed = 'move';
+          document.body.classList.add('is-dragging-series');
+        },
+        onDragEnd: () => {
+          dragging = null;
+          document.body.classList.remove('is-dragging-series');
+        },
+        onDragOver: (e: React.DragEvent) => {
+          if (!e.dataTransfer.types.includes(SERIES_TYPE) || dragging === series.key) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (!over) setOver(true);
+        },
+        onDragLeave: (e: React.DragEvent) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+        },
+        onDrop: (e: React.DragEvent) => {
+          setOver(false);
+          const from = e.dataTransfer.getData(SERIES_TYPE);
+          if (!from || from === series.key) return;
+          e.preventDefault();
+          onDropSeries(from, series);
+        },
+      }
+    : {};
+
   return (
-    <a className="series-card" href={routeHref({ name: 'seriesDetail', key: series.key })}>
+    <a className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
       <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} />
       <div className="series-card-body">
         <h3 className="series-card-title">{series.name}</h3>
@@ -24,6 +68,7 @@ export function SeriesCard({ series }: { series: Series }) {
           {series.run.complete && series.run.expectedCount > 1 ? <span className="stat-complete">Complete</span> : null}
         </p>
       </div>
+      {over ? <span className="drop-label">Move issues here</span> : null}
     </a>
   );
 }

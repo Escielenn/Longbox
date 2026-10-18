@@ -26,6 +26,8 @@ export interface ComicMeta {
    * archive, damaged). `v` is the cover code's version, so a later fix retries.
    */
   noCover?: { code: string; v: number };
+  /** When you chose your own cover image (kept in Apps/Longbox/covers/custom). */
+  customCover?: number;
 }
 
 export interface ReadingRecord {
@@ -43,6 +45,12 @@ export interface ReadingRecord {
 
 export interface ComicOverride {
   series?: string;
+  /**
+   * Filed by hand under this exact series (a Series key), from "Move to
+   * series" or by dropping one series onto another. `series` then holds the
+   * name it had when moved, for display.
+   */
+  seriesKey?: string;
   number?: string;
   volumeYear?: number;
   title?: string;
@@ -80,6 +88,11 @@ export interface SyncedSettings {
   roots: string[];
   gapStart: GapStart;
   comicvineKey?: string;
+  /**
+   * Publisher names chosen by hand, by publisher key (see publisherKey):
+   * merging "Atlas" into "Marvel" files the key "atlas" under "Marvel".
+   */
+  publisherNames?: Record<string, string>;
   updatedAt: number;
 }
 

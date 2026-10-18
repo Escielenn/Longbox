@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { CREATOR_ROLES, ROLE_LABELS, splitList, type CreatorRole, type Creators } from '../lib/comicInfo';
 import type { Comic } from '../lib/library';
+import { parseComicFilename, parseSeriesFolder } from '../lib/parseFilename';
 import { useStore } from '../store/store';
+import { Icon } from './Icon';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 
@@ -113,6 +115,24 @@ export function EditComicDialog({ comic, onClose }: { comic: Comic; onClose: () 
         <p className="field-note field-wide">
           File: <code>{comic.file.path}</code>
         </p>
+        <div className="field-wide">
+          <button
+            type="button"
+            className="button button-quiet button-small"
+            onClick={() => {
+              const parsed = parseComicFilename(comic.file.name);
+              const folder = parseSeriesFolder(comic.file.path.split('/').slice(-2, -1)[0] ?? '');
+              if (parsed.series) setSeries(parsed.series);
+              setNumber(parsed.number ?? '');
+              setTitle(parsed.title ?? '');
+              const year = parsed.volumeYear ?? folder.volumeYear;
+              if (year) setVolumeYear(String(year));
+              toast('Filled in from the file name. Save to keep it.');
+            }}
+          >
+            <Icon name="sparkle" size={16} /> Fill in from the file name
+          </button>
+        </div>
         <button type="submit" hidden />
       </form>
     </Modal>

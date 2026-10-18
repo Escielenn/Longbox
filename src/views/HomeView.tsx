@@ -90,7 +90,12 @@ export function HomeView() {
     const gapsSeries = library.series.filter((s) => s.run.missing.length > 0);
     const missing = gapsSeries.reduce((n, s) => n + s.run.missing.length, 0);
     const read = library.comics.filter((c) => c.status === 'read').length;
-    return { inProgress, upNext, added, finished, unreadStart, gapsSeries, missing, read };
+    // Four and five stars, best first, then the most recently rated.
+    const favorites = library.comics
+      .filter((c) => (c.rating ?? 0) >= 4)
+      .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.note?.updatedAt ?? 0) - (a.note?.updatedAt ?? 0))
+      .slice(0, 18);
+    return { inProgress, upNext, added, finished, unreadStart, gapsSeries, missing, read, favorites };
   }, [library]);
 
   if (!library.comics.length) {
@@ -142,6 +147,7 @@ export function HomeView() {
       ) : null}
       <Shelf title="Also in progress" comics={data.inProgress.slice(1)} />
       <Shelf title="Up next in your runs" comics={feature?.kind === 'next' ? data.upNext.slice(1) : data.upNext} />
+      <Shelf title="Your favorites" comics={data.favorites} />
       <Shelf title="Recently added" comics={data.added} more={{ href: '#/series', label: 'All series' }} />
       <Shelf title="Recently finished" comics={data.finished} />
       <p className="collection-line">

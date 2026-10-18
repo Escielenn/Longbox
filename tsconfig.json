@@ -17,11 +17,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "useDefineForClassFields": true,
-    "noEmit": true,
-    "types": [
-      "vite/client",
-      "vite-plugin-pwa/client"
-    ]
+    "noEmit": true
   },
   "include": [
     "src",

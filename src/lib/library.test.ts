@@ -164,3 +164,74 @@ describe('surnameSort', () => {
     expect(surnameSort('Moebius')).toBe('Moebius');
   });
 });
+
+describe('dated file names, moving issues and publishers', () => {
+  it('groups date-first file names into one series with their titles and cover dates', () => {
+    const l = lib([
+      file('/Comics/1981-01 Uncanny X-Men 141 - Days of Future Past.cbr'),
+      file('/Comics/1981-02 Uncanny X-Men 142 - Mind Out of Time.cbr'),
+      file('/Comics/1981-04 Uncanny X-Men 144.cbr'),
+      file('/Comics/1975-08 Giant-Size X-Men 001.cbr'),
+    ]);
+    expect(l.series.map((s) => s.name).sort()).toEqual(['Giant-Size X-Men', 'Uncanny X-Men']);
+    const xm = l.series.find((s) => s.name === 'Uncanny X-Men')!;
+    expect(xm.comics.map((c) => [c.number, c.title, c.year, c.month])).toEqual([
+      ['141', 'Days of Future Past', 1981, 1],
+      ['142', 'Mind Out of Time', 1981, 2],
+      ['144', null, 1981, 4],
+    ]);
+    expect(xm.run.missing.map((m) => m.label)).toContain('143');
+  });
+
+  it('files a moved issue under the exact series it was dropped on', () => {
+    const files = [
+      file('/Comics/Marvel/Uncanny X-Men (1963)/Uncanny X-Men 141 (1981).cbr'),
+      file('/Comics/Marvel/Uncanny X-Men (1963)/Uncanny X-Men 142 (1981).cbr'),
+      file('/Comics/Misc/X Men 143.cbr'),
+    ];
+    const before = lib(files);
+    expect(before.series).toHaveLength(2);
+    const target = before.series.find((s) => s.comics.length === 2)!;
+    const stray = before.series.find((s) => s.comics.length === 1)!;
+    expect(stray.name).toBe('X Men');
+
+    const after = lib(files, {
+      comicOverrides: { [stray.comics[0].id]: { seriesKey: target.key, series: target.name, updatedAt: 1 } },
+      seriesOverrides: { [target.key]: { name: 'X-Men (Claremont era)', updatedAt: 1 } },
+    });
+    expect(after.series).toHaveLength(1);
+    const s = after.series[0];
+    expect(s.key).toBe(target.key);
+    expect(s.name).toBe('X-Men (Claremont era)');
+    expect(s.comics.map((c) => c.number)).toEqual(['141', '142', '143']);
+    expect(s.run.missing).toHaveLength(140);
+  });
+
+  it('shows spellings of one publisher as one, and merges others by hand', () => {
+    const files = ['Avengers 1', 'Thor 1', 'Hulk 1', 'Sgt Fury 1', 'Saga 1', 'Hellboy 1'].map((n) => file(`/Comics/${n}.cbr`));
+    const pub: Record<string, string> = {
+      'Avengers 1': 'Marvel',
+      'Thor 1': 'Marvel Comics',
+      'Hulk 1': 'Marvel Entertainment',
+      'Sgt Fury 1': 'Atlas Comics',
+      'Saga 1': 'Image Comics',
+      'Hellboy 1': 'Dark Horse Comics',
+    };
+    const meta: Record<string, ComicMeta> = {};
+    for (const f of files) meta[f.hash] = { v: 1, info: { publisher: pub[f.name.replace('.cbr', '')], creators: {} } as never, scannedAt: 1 };
+
+    const auto = lib(files, { meta });
+    expect(auto.publishers.map((p) => p.name)).toEqual(['Atlas', 'Dark Horse', 'Image', 'Marvel']);
+    const marvel = auto.publishers.find((p) => p.name === 'Marvel')!;
+    expect(marvel.seriesCount).toBe(3);
+    expect(marvel.spellings).toEqual(['Marvel', 'Marvel Comics', 'Marvel Entertainment']);
+    expect(auto.series.find((s) => s.name === 'Thor')!.publisher).toBe('Marvel');
+
+    const merged = lib(files, { meta, publisherNames: { atlas: 'Marvel' } });
+    expect(merged.publishers.map((p) => p.name)).toEqual(['Dark Horse', 'Image', 'Marvel']);
+    const m = merged.publishers.find((p) => p.name === 'Marvel')!;
+    expect(m.seriesCount).toBe(4);
+    expect(m.mergedKeys).toEqual(['atlas']);
+    expect(merged.series.find((s) => s.name === 'Sgt Fury')!.publisher).toBe('Marvel');
+  });
+});

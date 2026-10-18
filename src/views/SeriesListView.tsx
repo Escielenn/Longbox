@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react';
+import { Icon } from '../components/Icon';
+import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
+import { Menu } from '../components/Menu';
+import { Modal } from '../components/Modal';
+import { moveComicsWithUndo } from '../components/moveComics';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
+import { plural, seriesTitle } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
 import { sortableName, type Series } from '../lib/library';
 import { useStore } from '../store/store';
@@ -29,6 +35,8 @@ const FILTERS: Record<FilterKey, { label: string; test: (s: Series) => boolean }
 
 export function SeriesListView() {
   const series = useStore((s) => s.library.series);
+  const seriesByKey = useStore((s) => s.library.seriesByKey);
+  const [merge, setMerge] = useState<{ from: Series; into: Series } | null>(null);
   const [sort, setSort] = useState<SortKey>('name');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [publisher, setPublisher] = useState('');
@@ -81,12 +89,35 @@ export function SeriesListView() {
               </option>
             ))}
           </select>
+          <Menu
+            label="Tidy up the library"
+            trigger={
+              <>
+                <Icon name="sparkle" size={18} /> Tidy up
+              </>
+            }
+            items={[
+              { label: 'Find duplicates', icon: 'merge', onSelect: openDuplicates },
+              { label: 'Clean up names', icon: 'sparkle', onSelect: openNameCleanup },
+              { label: 'Merge publishers', icon: 'edit', onSelect: openPublishers },
+            ]}
+          />
         </div>
       </div>
+      <p className="drag-hint muted" aria-hidden="true">
+        Drag a series onto another to file its issues there.
+      </p>
       {shown.length ? (
         <div className="series-grid">
           {shown.map((s) => (
-            <SeriesCard key={s.key} series={s} />
+            <SeriesCard
+              key={s.key}
+              series={s}
+              onDropSeries={(fromKey, into) => {
+                const from = seriesByKey.get(fromKey);
+                if (from) setMerge({ from, into });
+              }}
+            />
           ))}
         </div>
       ) : (
@@ -94,6 +125,40 @@ export function SeriesListView() {
           <p>Try a different filter or publisher.</p>
         </EmptyState>
       )}
+      {merge ? (
+        <Modal
+          open
+          title="Move these issues?"
+          onClose={() => setMerge(null)}
+          footer={
+            <>
+              <span />
+              <div className="button-row">
+                <button type="button" className="button" onClick={() => setMerge(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  autoFocus
+                  onClick={() => {
+                    moveComicsWithUndo(merge.from.comics, merge.into);
+                    setMerge(null);
+                  }}
+                >
+                  Move {plural(merge.from.comics.length, 'issue')}
+                </button>
+              </div>
+            </>
+          }
+        >
+          <p>
+            File {merge.from.comics.length === 1 ? 'the issue' : `all ${merge.from.comics.length} issues`} of <strong>{seriesTitle(merge.from)}</strong> under{' '}
+            <strong>{seriesTitle(merge.into)}</strong>?
+          </p>
+          <p className="muted">The files stay where they are in Dropbox. Every device files them the new way, and you can undo it.</p>
+        </Modal>
+      ) : null}
     </div>
   );
 }

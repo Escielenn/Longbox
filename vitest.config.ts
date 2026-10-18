@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { unrarWithoutEval } from './build/unrarWithoutEval';
+import { unrarWithoutEval } from './build/unrarWithoutEval.ts';
 
 export default defineConfig({
   // Run the archive tests against the same CSP-safe unrar glue the app ships.

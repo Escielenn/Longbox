@@ -1,12 +1,12 @@
 import type { RunCell } from '../lib/gaps';
-import type { Comic, Series } from '../lib/library';
+import { noteKey, type Comic, type Series } from '../lib/library';
 import { issueLabel, numberLabel } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
-import { PrintStamp, Ribbon, Stars } from './Collection';
+import { PrintStamp, Ribbon, StarInput, ratingText } from './Collection';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
-import { openComicEditor, openIssueSheet, openPrintCopies } from './IssueSheet';
+import { openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
 import { Menu } from './Menu';
 import { toast } from './Toast';
 
@@ -63,12 +63,18 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
           </button>
           {comic.title ? <span className="issue-title">{comic.title}</span> : null}
           <span className={`issue-status is-${comic.status}`}>{statusText(comic)}</span>
-          {comic.rating || comic.print ? (
-            <span className="issue-marks">
-              {comic.rating ? <Stars value={comic.rating} /> : null}
-              {comic.print ? <PrintStamp /> : null}
-            </span>
-          ) : null}
+          <span className={`issue-marks${comic.rating || comic.print ? ' has-marks' : ''}`}>
+            <StarInput
+              small
+              value={comic.rating}
+              label={`Rate ${comic.label}`}
+              onChange={(v) => {
+                setIssueNotes([{ key: comic.noteKey, fileId: comic.id, current: comic.note }], { rating: v });
+                toast(v ? `${label}: ${ratingText(v)}` : `${label}: rating cleared`);
+              }}
+            />
+            {comic.print ? <PrintStamp /> : null}
+          </span>
         </div>
         <Menu
           label={`Options for ${comic.label}`}
@@ -95,6 +101,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
             },
             !!series && series.comics.length > 1 && { label: 'Mark read up to here', icon: 'check', onSelect: upToHere },
             { label: 'Edit details', icon: 'edit', onSelect: () => openComicEditor(comic.id) },
+            { label: 'Move to another series', icon: 'move', onSelect: () => openMoveToSeries([comic.id]) },
             {
               label: 'Show in Dropbox',
               icon: 'external',
@@ -132,6 +139,12 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
       </button>
     );
   }
+  return <GapSlot series={series} cell={first} />;
+}
+
+/** One missing issue: rate it, note a print copy, or open its card. */
+function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
+  const setIssueNotes = useStore((s) => s.setIssueNotes);
   const note = series.notes.get(first.key);
   const print = first.status === 'print';
   return (
@@ -149,12 +162,18 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
         <div className="issue-text">
           <span className="issue-num">{numberLabel(first.label)}</span>
           <span className={`issue-status${note?.read ? ' is-read' : ''}`}>{note?.read ? 'Read in print' : print ? 'Unread' : 'Not on hand'}</span>
-          {note?.rating || print ? (
-            <span className="issue-marks">
-              {note?.rating ? <Stars value={note.rating} /> : null}
-              {print ? <PrintStamp /> : null}
-            </span>
-          ) : null}
+          <span className={`issue-marks${note?.rating || print ? ' has-marks' : ''}`}>
+            <StarInput
+              small
+              value={note?.rating ?? null}
+              label={`Rate ${numberLabel(first.label)}`}
+              onChange={(v) => {
+                setIssueNotes([{ key: noteKey(series.key, first.key), current: note ?? null }], { rating: v });
+                toast(v ? `${numberLabel(first.label)}: ${ratingText(v)}` : `${numberLabel(first.label)}: rating cleared`);
+              }}
+            />
+            {print ? <PrintStamp /> : null}
+          </span>
         </div>
         <button
           type="button"

@@ -27,14 +27,25 @@ export function Stars({ value, size = 13, label }: { value: number; size?: numbe
  * Five stars to rate with. Picking the current rating again clears it.
  * Arrow keys move between stars, like any radio group.
  */
-export function StarInput({ value, onChange, label = 'Your rating' }: { value: number | null; onChange: (v: number | null) => void; label?: string }) {
+export function StarInput({
+  value,
+  onChange,
+  label = 'Your rating',
+  small = false,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  label?: string;
+  /** The compact row on issue tiles. */
+  small?: boolean;
+}) {
   const group = useRef<HTMLDivElement>(null);
   const current = value ?? 0;
   const focusStar = (k: number) => group.current?.querySelector<HTMLButtonElement>(`[data-star="${k}"]`)?.focus();
   return (
     <div
       ref={group}
-      className="star-input"
+      className={`star-input${small ? ' is-small' : ''}${current ? ' is-rated' : ''}`}
       role="radiogroup"
       aria-label={label}
       onKeyDown={(e) => {

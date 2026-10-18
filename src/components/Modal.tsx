@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Icon } from './Icon';
+import { countDialog, ToastHost } from './Toast';
 
 /** A modal dialog on the native <dialog> element (focus trapping and Escape for free). */
 export function Modal({
@@ -30,6 +31,12 @@ export function Modal({
     if (!d) return;
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    countDialog(1);
+    return () => countDialog(-1);
   }, [open]);
 
   useEffect(() => {
@@ -66,6 +73,7 @@ export function Modal({
           {footer ? <footer className="modal-foot">{footer}</footer> : null}
         </div>
       ) : null}
+      {open ? <ToastHost inDialog /> : null}
     </dialog>
   );
 }

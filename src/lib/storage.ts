@@ -69,6 +69,14 @@ export async function putCoverBlob(hash: string, blob: Blob): Promise<void> {
   }
 }
 
+export async function removeCoverBlob(hash: string): Promise<void> {
+  try {
+    await del(hash, covers());
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Content hashes of every cover kept on this device. */
 export async function listCoverHashes(): Promise<Set<string>> {
   try {

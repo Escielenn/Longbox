@@ -55,3 +55,10 @@ export function seriesSummary(s: Series): string {
   else if (unread > 0 && s.readCount > 0) parts.push(`${unread} unread`);
   return parts.join(', ');
 }
+
+/** "May 1981", or just the year when the month isn't known. */
+export function coverDate(c: { year: number | null; month: number | null }): string | null {
+  if (!c.year) return null;
+  if (!c.month) return String(c.year);
+  return new Date(Date.UTC(c.year, c.month - 1, 1)).toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}

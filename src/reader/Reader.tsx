@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StarInput, ratingText } from '../components/Collection';
 import { Icon } from '../components/Icon';
-import { toast } from '../components/Toast';
+import { toast, ToastHost } from '../components/Toast';
 import { coverUrl } from '../lib/covers';
 import { bytes, issueLabel } from '../lib/format';
 import type { Comic, Series } from '../lib/library';
@@ -729,6 +729,9 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           onClose={() => setPanel(null)}
         />
       ) : null}
+
+      {/* Full screen shows only the reader, so it needs its own toasts (a bookmark, say). */}
+      {fullscreen ? <ToastHost inDialog /> : null}
 
       {ended ? (
         <div className="reader-end" role="region" aria-label="End of issue">

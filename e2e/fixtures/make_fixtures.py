@@ -231,9 +231,13 @@ def main():
     make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 142 (1981).cbr"), "X-Men 142", 6, extras_first=notes(17))
     make_cbr(os.path.join(LIB, "Marvel/Uncanny X-Men (1963)/Uncanny X-Men 144 (1981).cbr"), "X-Men 144", 6, info=xm, info_first=True, solid=True)
     make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 01 (of 04) (1994).cbr"), "Hellboy 1", 5)
-    make_cbz(os.path.join(LIB, "Hellboy - Seed of Destruction 02 (of 04) (1994).cbz"), "Hellboy 2", 5)
+    # A cover date in front of the name, the way some collections sort their files.
+    make_cbz(os.path.join(LIB, "1994-04 Hellboy - Seed of Destruction 02 (of 04).cbz"), "Hellboy 2", 5)
     akira = comic_info("Akira", 1, year=1988, writer="Katsuhiro Otomo", penciller="Katsuhiro Otomo", publisher="Kodansha", manga="YesAndRightToLeft")
     make_cbz(os.path.join(LIB, "Manga/Akira v01 (TPB).cbz"), "Akira 1", 6, info=akira)
+
+    # An image to try "Change cover" with.
+    page("My Cover", "", 3).save(os.path.join(OUT, "upload-cover.jpg"), "JPEG", quality=80)
 
     total = 0
     for root, _dirs, files in os.walk(OUT):

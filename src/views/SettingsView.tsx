@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FolderPicker } from '../components/FolderPicker';
+import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
@@ -379,6 +380,23 @@ export function SettingsView() {
       </Section>
 
       <CoversSection />
+
+      <Section title="Library tools" description="Tidy up how your comics are filed. Nothing here touches the files in Dropbox, and every change can be undone.">
+        <div className="button-row">
+          <button type="button" className="button" onClick={openDuplicates}>
+            <Icon name="merge" size={18} /> Find duplicates
+          </button>
+          <button type="button" className="button" onClick={openNameCleanup}>
+            <Icon name="sparkle" size={18} /> Clean up names
+          </button>
+          <button type="button" className="button" onClick={openPublishers}>
+            <Icon name="edit" size={18} /> Merge publishers
+          </button>
+        </div>
+        <p className="muted">
+          On the Series page you can also drag one series onto another to combine them, and any issue can move to another series from its ⋯ menu.
+        </p>
+      </Section>
 
       <Section title="About">
         <p className="muted">

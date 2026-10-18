@@ -4,7 +4,7 @@
  * cached in IndexedDB, and saved to Dropbox shortly after.
  */
 import { create } from 'zustand';
-import { configureCovers, resetRemoteCoverIndex, META_VERSION } from '../lib/covers';
+import { configureCovers, refreshCustomCovers, resetRemoteCoverIndex, META_VERSION } from '../lib/covers';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { applyScan, scanRoot } from '../lib/dropbox/scan';
@@ -49,6 +49,9 @@ const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collec
 export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
 
 /** Which issue a note is about: its note key, plus the file when there is a digital copy. */
+/** Comic corrections as they were before a change, for Undo (null: there were none). */
+export type OverrideSnapshot = Record<string, Omit<ComicOverride, 'updatedAt'> | null>;
+
 export interface NoteTarget {
   key: string;
   fileId?: string;
@@ -141,6 +144,15 @@ interface StoreActions {
   recordPage(fileId: string, page: number, pages: number): void;
   markRead(fileIds: string[], read: boolean): void;
   setComicOverride(fileId: string, patch: Omit<ComicOverride, 'updatedAt'> | null): void;
+  /** Change some fields of several comics' corrections, keeping the rest. Returns what to restore for Undo. */
+  patchComicOverrides(fileIds: string[], patch: Partial<Omit<ComicOverride, 'updatedAt'>>): OverrideSnapshot;
+  /** File comics under an existing series (by key), or a new one (by name). Returns what to restore for Undo. */
+  moveComics(fileIds: string[], target: { key: string; name: string } | { name: string }): OverrideSnapshot;
+  restoreComicOverrides(snapshot: OverrideSnapshot): void;
+  /** Show these publishers (and every spelling of them) under one name. */
+  mergePublishers(keys: string[], name: string): void;
+  /** Undo a merge: let these publisher keys show under their own names again. */
+  separatePublishers(keys: string[]): void;
   setSeriesOverride(key: string, patch: Partial<Omit<SeriesOverride, 'updatedAt'>> | null): void;
   setSettings(patch: Partial<Omit<SyncedSettings, 'updatedAt'>>): void;
   setLocal(patch: Partial<LocalSettings>): void;
@@ -157,7 +169,7 @@ interface StoreActions {
 
 export type Store = StoreData & StoreActions;
 
-const emptyLibrary: Library = { comics: [], byId: new Map(), series: [], seriesByKey: new Map(), creators: [], creatorsByKey: new Map(), bookmarks: [] };
+const emptyLibrary: Library = { comics: [], byId: new Map(), series: [], seriesByKey: new Map(), creators: [], creatorsByKey: new Map(), bookmarks: [], publishers: [] };
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -190,6 +202,7 @@ export const useStore = create<Store>()((set, get) => {
         gapStart: state.settings.gapStart,
         notes: collection.notes,
         bookmarks: collection.bookmarks,
+        publisherNames: state.settings.publisherNames,
       }),
     });
   }
@@ -340,6 +353,7 @@ export const useStore = create<Store>()((set, get) => {
     if (collectionHasNews(get().collection, remoteCollection)) collectionDirty = true;
     rebuildNow();
     persistLocal();
+    void refreshCustomCovers(get().files);
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
     if (collectionDirty) scheduleCollectionSave(1500);
@@ -588,6 +602,52 @@ export const useStore = create<Store>()((set, get) => {
         ...s,
         comicOverrides: { ...s.comicOverrides, [fileId]: { ...(patch ?? {}), updatedAt: Date.now() } },
       }));
+    },
+
+    patchComicOverrides(fileIds, patch) {
+      const snapshot: OverrideSnapshot = {};
+      const now = Date.now();
+      updateState((s) => {
+        const comicOverrides = { ...s.comicOverrides };
+        for (const id of fileIds) {
+          const prev = comicOverrides[id];
+          snapshot[id] = prev ? { ...prev } : null;
+          const next: ComicOverride = { ...(prev ?? {}), ...patch, updatedAt: now };
+          for (const k of Object.keys(next) as Array<keyof ComicOverride>) if (next[k] === undefined) delete next[k];
+          comicOverrides[id] = next;
+        }
+        return { ...s, comicOverrides };
+      });
+      return snapshot;
+    },
+
+    moveComics(fileIds, target) {
+      return get().patchComicOverrides(
+        fileIds,
+        'key' in target ? { seriesKey: target.key, series: target.name, volumeYear: undefined } : { seriesKey: undefined, series: target.name.trim(), volumeYear: undefined },
+      );
+    },
+
+    restoreComicOverrides(snapshot) {
+      const now = Date.now();
+      updateState((s) => {
+        const comicOverrides = { ...s.comicOverrides };
+        // A newer record, even an empty one, so the undo wins on every device.
+        for (const [id, prev] of Object.entries(snapshot)) comicOverrides[id] = { ...(prev ?? {}), updatedAt: now };
+        return { ...s, comicOverrides };
+      });
+    },
+
+    mergePublishers(keys, name) {
+      const chosen = { ...(get().state.settings.publisherNames ?? {}) };
+      for (const k of keys) chosen[k] = name.trim();
+      get().setSettings({ publisherNames: chosen });
+    },
+
+    separatePublishers(keys) {
+      const chosen = { ...(get().state.settings.publisherNames ?? {}) };
+      for (const k of keys) delete chosen[k];
+      get().setSettings({ publisherNames: chosen });
     },
 
     setSeriesOverride(key, patch) {
