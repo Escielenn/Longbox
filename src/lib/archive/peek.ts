@@ -1,0 +1,135 @@
+/**
+ * Look inside a comic without downloading all of it: the cover, ComicInfo.xml
+ * and the page count for CBZ; the cover for CBR. Works over any ByteSource, so
+ * the same code runs against Dropbox (ranged requests) and local test files.
+ */
+import { naturalCompare } from '../naturalSort';
+import type { ByteSource } from './bytes';
+import { detectFormat, isImageName, type ArchiveFormat } from './detect';
+import { rarFormatOf, stripRar5Locator, walkRarBlocks, type RarEntry } from './rar';
+import { readZipDirectory, readZipEntry, ArchiveError } from './zip';
+import { mimeFromName } from './imageInfo';
+
+export interface PeekResult {
+  format: ArchiveFormat;
+  cover: { name: string; bytes: Uint8Array; mime: string } | null;
+  comicInfoXml: string | null;
+  pageCount: number | null;
+  /** True when the cover could not be found cheaply and needs the whole file. */
+  needsFullDownload: boolean;
+}
+
+export type RarFirstExtractor = (archivePrefix: ArrayBuffer, want: 'image' | 'comicinfo') => Promise<{ name: string; bytes: Uint8Array } | null>;
+
+const HEADER_CHUNK = 64 * 1024;
+/** Covers bigger than this aren't worth a partial fetch; fall back instead. */
+const MAX_COVER_BYTES = 24 * 1024 * 1024;
+
+export function sortPages(names: string[]): string[] {
+  return names.filter(isImageName).sort(naturalCompare);
+}
+
+export function findComicInfo(names: string[]): string | null {
+  const hits = names.filter((n) => /(^|\/)comicinfo\.xml$/i.test(n));
+  if (!hits.length) return null;
+  return hits.sort((a, b) => a.split('/').length - b.split('/').length)[0];
+}
+
+export async function peekComic(src: ByteSource, extractRarFirst: RarFirstExtractor): Promise<PeekResult> {
+  const head = await src.read(0, Math.min(src.size, HEADER_CHUNK));
+  const format = detectFormat(head);
+  if (format === 'zip') return peekZip(src);
+  if (format === 'rar4' || format === 'rar5') return peekRar(src, head, extractRarFirst);
+  return { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: false };
+}
+
+async function peekZip(src: ByteSource): Promise<PeekResult> {
+  const entries = (await readZipDirectory(src)).filter((e) => !e.isDir);
+  const pages = sortPages(entries.map((e) => e.name));
+  const ciName = findComicInfo(entries.map((e) => e.name));
+  let comicInfoXml: string | null = null;
+  if (ciName) {
+    const entry = entries.find((e) => e.name === ciName)!;
+    if (entry.size < 2 * 1024 * 1024) {
+      comicInfoXml = decodeXmlBytes(await readZipEntry(src, entry));
+    }
+  }
+  let cover: PeekResult['cover'] = null;
+  if (pages.length) {
+    const entry = entries.find((e) => e.name === pages[0])!;
+    if (entry.compressedSize <= MAX_COVER_BYTES) {
+      cover = { name: entry.name, bytes: await readZipEntry(src, entry), mime: mimeFromName(entry.name) };
+    }
+  }
+  return { format: 'zip', cover, comicInfoXml, pageCount: pages.length, needsFullDownload: !cover && pages.length > 0 };
+}
+
+async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFirstExtractor): Promise<PeekResult> {
+  const format = rarFormatOf(head);
+  const chunks: Array<{ start: number; bytes: Uint8Array }> = [{ start: 0, bytes: head }];
+  let pos = format === 'rar5' ? 8 : 7;
+  let solid = false;
+  const seen: RarEntry[] = [];
+  let target: RarEntry | null = null;
+
+  for (let round = 0; round < 16 && pos < src.size; round++) {
+    const chunk = round === 0 ? head : await src.read(pos, HEADER_CHUNK);
+    const chunkStart = round === 0 ? 0 : pos;
+    if (round > 0) chunks.push({ start: chunkStart, bytes: chunk });
+    const walk = walkRarBlocks(chunk, format, chunkStart, pos);
+    solid = solid || walk.solid;
+    if (walk.encryptedHeaders) throw new ArchiveError('encrypted', 'This comic is password-protected, which Longbox can’t open.');
+    seen.push(...walk.entries);
+    target = walk.entries.find((e) => !e.isDir && isImageName(e.name)) ?? null;
+    if (target || walk.complete || walk.stoppedAt <= pos) break;
+    pos = walk.stoppedAt;
+  }
+
+  const result: PeekResult = { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: true };
+  if (!target || target.packSize > MAX_COVER_BYTES) return result;
+  const earlierFiles = seen.filter((e) => !e.isDir && e.headerOffset < target!.headerOffset);
+  // In a solid archive every earlier file must really be decompressed first.
+  if (solid && earlierFiles.length) return result;
+
+  /** The archive from byte 0 to `end`, with only headers and the wanted entry filled in. */
+  const prefixUpTo = async (entry: RarEntry): Promise<ArrayBuffer> => {
+    const end = entry.dataOffset + entry.packSize;
+    const prefix = new Uint8Array(end);
+    for (const c of chunks) {
+      if (c.start >= end) continue;
+      prefix.set(c.bytes.subarray(0, Math.min(c.bytes.byteLength, end - c.start)), c.start);
+    }
+    const covered = chunks.some((c) => c.start <= entry.dataOffset && c.start + c.bytes.byteLength >= end);
+    if (!covered) prefix.set(await src.read(entry.dataOffset, entry.packSize), entry.dataOffset);
+    stripRar5Locator(prefix);
+    return prefix.buffer;
+  };
+
+  // ComicInfo.xml stored ahead of the first page comes along for free.
+  const ci = earlierFiles.find((e) => /(^|\/)comicinfo\.xml$/i.test(e.name));
+  if (ci && ci.packSize < 1024 * 1024) {
+    try {
+      const xml = await extractRarFirst(await prefixUpTo(ci), 'comicinfo');
+      if (xml) result.comicInfoXml = decodeXmlBytes(xml.bytes);
+    } catch {
+      /* the cover matters more */
+    }
+  }
+
+  const file = await extractRarFirst(await prefixUpTo(target), 'image');
+  if (!file) return result;
+  return {
+    format,
+    cover: { name: file.name, bytes: file.bytes, mime: mimeFromName(file.name) },
+    comicInfoXml: result.comicInfoXml,
+    pageCount: null,
+    needsFullDownload: false,
+  };
+}
+
+/** Decode a ComicInfo.xml payload that may be UTF-16 or carry a BOM. */
+export function decodeXmlBytes(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  return new TextDecoder('utf-8').decode(bytes);
+}

@@ -1,0 +1,93 @@
+import { useEffect } from 'react';
+import { Mark } from './components/Icon';
+import { Shell } from './components/Shell';
+import { ToastHost } from './components/Toast';
+import { Reader } from './reader/Reader';
+import { useLocation } from './router';
+import { useStore } from './store/store';
+import { CreatorsView } from './views/CreatorsView';
+import { CreatorView } from './views/CreatorView';
+import { GapsView } from './views/GapsView';
+import { HomeView } from './views/HomeView';
+import { FoldersView, SetupView, WelcomeView } from './views/Onboarding';
+import { SearchView } from './views/SearchView';
+import { SeriesListView } from './views/SeriesListView';
+import { SeriesView } from './views/SeriesView';
+import { SettingsView } from './views/SettingsView';
+
+function useTheme() {
+  const theme = useStore((s) => s.local.theme);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', theme);
+  }, [theme]);
+}
+
+function Routes() {
+  const loc = useLocation();
+  const r = loc.route;
+  useEffect(() => {
+    if (!loc.read) window.scrollTo({ top: 0 });
+  }, [loc.path]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  switch (r.name) {
+    case 'home':
+      return <HomeView />;
+    case 'series':
+      return <SeriesListView />;
+    case 'seriesDetail':
+      return <SeriesView seriesKey={r.key} />;
+    case 'creators':
+      return <CreatorsView />;
+    case 'creatorDetail':
+      return <CreatorView creator={r.key} />;
+    case 'gaps':
+      return <GapsView />;
+    case 'search':
+      return <SearchView q={r.q} />;
+    case 'settings':
+      return <SettingsView />;
+  }
+}
+
+export function App() {
+  const phase = useStore((s) => s.phase);
+  const loc = useLocation();
+  useTheme();
+
+  useEffect(() => {
+    void useStore.getState().boot();
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('reading', !!loc.read);
+  }, [loc.read]);
+
+  let content: React.ReactNode;
+  if (phase === 'boot') {
+    content = (
+      <div className="splash" aria-label="Loading">
+        <Mark size={44} />
+      </div>
+    );
+  } else if (phase === 'setup') content = <SetupView />;
+  else if (phase === 'signed-out') content = <WelcomeView />;
+  else if (phase === 'folders') content = <FoldersView />;
+  else
+    content = (
+      <Shell>
+        <Routes />
+      </Shell>
+    );
+
+  return (
+    <>
+      <div className="app" aria-hidden={loc.read ? true : undefined}>
+        {content}
+      </div>
+      {loc.read && (phase === 'ready' || phase === 'boot') ? <Reader fileId={loc.read} /> : null}
+      <ToastHost />
+    </>
+  );
+}

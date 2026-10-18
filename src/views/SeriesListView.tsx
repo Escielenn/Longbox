@@ -1,0 +1,95 @@
+import { useMemo, useState } from 'react';
+import { SeriesCard } from '../components/SeriesCard';
+import { EmptyState, PageHeader } from '../components/Shell';
+import { naturalCompare } from '../lib/naturalSort';
+import { sortableName, type Series } from '../lib/library';
+import { useStore } from '../store/store';
+
+type SortKey = 'name' | 'recent' | 'added' | 'complete' | 'missing';
+type FilterKey = 'all' | 'reading' | 'unread' | 'gaps' | 'complete';
+
+const SORTS: Record<SortKey, { label: string; fn: (a: Series, b: Series) => number }> = {
+  name: { label: 'Title', fn: (a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) },
+  recent: { label: 'Recently read', fn: (a, b) => b.lastActivity - a.lastActivity },
+  added: { label: 'Recently added', fn: (a, b) => b.addedAt - a.addedAt },
+  complete: {
+    label: 'Closest to complete',
+    fn: (a, b) => b.run.ownedInRun / Math.max(1, b.run.expectedCount) - a.run.ownedInRun / Math.max(1, a.run.expectedCount),
+  },
+  missing: { label: 'Most missing', fn: (a, b) => b.run.missing.length - a.run.missing.length },
+};
+
+const FILTERS: Record<FilterKey, { label: string; test: (s: Series) => boolean }> = {
+  all: { label: 'All', test: () => true },
+  reading: { label: 'Reading', test: (s) => (s.readCount > 0 || s.readingCount > 0) && s.readCount < s.comics.length },
+  unread: { label: 'Not started', test: (s) => s.readCount === 0 && s.readingCount === 0 },
+  gaps: { label: 'Has gaps', test: (s) => s.run.missing.length > 0 },
+  complete: { label: 'Complete runs', test: (s) => s.run.complete && s.run.expectedCount > 1 },
+};
+
+export function SeriesListView() {
+  const series = useStore((s) => s.library.series);
+  const [sort, setSort] = useState<SortKey>('name');
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [publisher, setPublisher] = useState('');
+  const [q, setQ] = useState('');
+
+  const publishers = useMemo(() => [...new Set(series.map((s) => s.publisher).filter(Boolean) as string[])].sort(naturalCompare), [series]);
+
+  const shown = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return series
+      .filter(FILTERS[filter].test)
+      .filter((s) => !publisher || s.publisher === publisher)
+      .filter((s) => !needle || s.name.toLowerCase().includes(needle))
+      .sort((a, b) => SORTS[sort].fn(a, b) || naturalCompare(sortableName(a.name), sortableName(b.name)));
+  }, [series, sort, filter, publisher, q]);
+
+  return (
+    <div className="page">
+      <PageHeader title="Series">
+        <span className="count-pill">{shown.length.toLocaleString()}</span>
+      </PageHeader>
+      <div className="toolbar">
+        <div className="segmented" role="radiogroup" aria-label="Show">
+          {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={filter === k} className={filter === k ? 'is-on' : ''} onClick={() => setFilter(k)}>
+              {FILTERS[k].label}
+            </button>
+          ))}
+        </div>
+        <div className="toolbar-group">
+          <input className="input input-filter" type="search" placeholder="Filter by title" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter series by title" />
+          {publishers.length > 1 ? (
+            <select className="select" value={publisher} onChange={(e) => setPublisher(e.target.value)} aria-label="Publisher">
+              <option value="">All publishers</option>
+              {publishers.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <select className="select" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort by">
+            {(Object.keys(SORTS) as SortKey[]).map((k) => (
+              <option key={k} value={k}>
+                {SORTS[k].label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {shown.length ? (
+        <div className="series-grid">
+          {shown.map((s) => (
+            <SeriesCard key={s.key} series={s} />
+          ))}
+        </div>
+      ) : (
+        <EmptyState title="Nothing matches">
+          <p>Try a different filter or publisher.</p>
+        </EmptyState>
+      )}
+    </div>
+  );
+}

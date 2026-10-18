@@ -1,0 +1,112 @@
+import { useMemo, useState } from 'react';
+import { EmptyState, PageHeader } from '../components/Shell';
+import { ROLE_LABELS, type CreatorRole } from '../lib/comicInfo';
+import { surnameSort, type CreatorEntry, type CreatorRoleOrContributor } from '../lib/library';
+import { plural } from '../lib/format';
+import { routeHref } from '../router';
+import { useStore } from '../store/store';
+
+type RoleFilter = 'all' | 'writer' | 'artist' | 'coverArtist' | 'colorist' | 'letterer' | 'editor';
+
+const ROLE_FILTERS: Record<RoleFilter, { label: string; roles: CreatorRoleOrContributor[] }> = {
+  all: { label: 'Everyone', roles: [] },
+  writer: { label: 'Writers', roles: ['writer'] },
+  artist: { label: 'Artists', roles: ['penciller', 'inker'] },
+  coverArtist: { label: 'Cover artists', roles: ['coverArtist'] },
+  colorist: { label: 'Colorists', roles: ['colorist'] },
+  letterer: { label: 'Letterers', roles: ['letterer'] },
+  editor: { label: 'Editors', roles: ['editor'] },
+};
+
+export function roleLabel(role: CreatorRoleOrContributor): string {
+  return role === 'contributor' ? 'Contributor' : ROLE_LABELS[role as CreatorRole];
+}
+
+function initialOf(c: CreatorEntry): string {
+  const ch = surnameSort(c.name).charAt(0).toUpperCase();
+  return /[A-Z]/.test(ch) ? ch : '#';
+}
+
+export function CreatorsView() {
+  const creators = useStore((s) => s.library.creators);
+  const [q, setQ] = useState('');
+  const [role, setRole] = useState<RoleFilter>('all');
+
+  const groups = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const wanted = ROLE_FILTERS[role].roles;
+    const list = creators.filter((c) => (!needle || c.name.toLowerCase().includes(needle)) && (!wanted.length || c.roles.some((r) => wanted.includes(r))));
+    const map = new Map<string, CreatorEntry[]>();
+    for (const c of list) {
+      const k = initialOf(c);
+      map.set(k, [...(map.get(k) ?? []), c]);
+    }
+    return [...map.entries()];
+  }, [creators, q, role]);
+
+  const total = groups.reduce((n, [, l]) => n + l.length, 0);
+
+  if (!creators.length) {
+    return (
+      <div className="page">
+        <PageHeader title="Creators" />
+        <EmptyState title="No credits yet">
+          <p>
+            Credits come from the ComicInfo.xml that many CBZ files carry (written by tools like ComicTagger and Mylar). Longbox reads it as covers load, so
+            names appear here as you browse. You can also match a series on ComicVine, or add names to an issue with Edit details.
+          </p>
+        </EmptyState>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <PageHeader title="Creators">
+        <span className="count-pill">{total.toLocaleString()}</span>
+      </PageHeader>
+      <div className="toolbar">
+        <div className="segmented" role="radiogroup" aria-label="Role">
+          {(Object.keys(ROLE_FILTERS) as RoleFilter[]).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={role === k} className={role === k ? 'is-on' : ''} onClick={() => setRole(k)}>
+              {ROLE_FILTERS[k].label}
+            </button>
+          ))}
+        </div>
+        <input className="input input-filter" type="search" placeholder="Find a name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a creator" />
+      </div>
+      <nav className="letter-index" aria-label="Jump to letter">
+        {groups.map(([letter]) => (
+          <a key={letter} href={`#/creators`} onClick={(e) => {
+            e.preventDefault();
+            document.getElementById(`letter-${letter}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}>
+            {letter}
+          </a>
+        ))}
+      </nav>
+      <div className="creator-index">
+        {groups.map(([letter, list]) => (
+          <section key={letter} className="creator-group" aria-labelledby={`letter-${letter}`}>
+            <h2 id={`letter-${letter}`} className="letter">
+              {letter}
+            </h2>
+            <ul>
+              {list.map((c) => (
+                <li key={c.key}>
+                  <a className="creator-row" href={routeHref({ name: 'creatorDetail', key: c.key })}>
+                    <span className="creator-name">{c.name}</span>
+                    <span className="creator-roles">{c.roles.map(roleLabel).join(', ')}</span>
+                    <span className="creator-count">
+                      {c.comicIds.length ? plural(c.comicIds.length, 'issue') : plural(c.seriesKeys.length, 'series', 'series')}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

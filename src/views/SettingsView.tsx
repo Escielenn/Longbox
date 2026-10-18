@@ -1,0 +1,309 @@
+import { useEffect, useState } from 'react';
+import { FolderPicker } from '../components/FolderPicker';
+import { Icon } from '../components/Icon';
+import { Modal } from '../components/Modal';
+import { PageHeader } from '../components/Shell';
+import { toast } from '../components/Toast';
+import { searchVolumes } from '../lib/comicvine';
+import { configuredAppKey } from '../lib/dropbox/auth';
+import { ago, bytes, plural } from '../lib/format';
+import { archiveCacheUsage, clearArchives, clearCovers } from '../lib/storage';
+import type { ThemeChoice } from '../lib/types';
+import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
+
+function Section({ title, children, description }: { title: string; description?: string; children: React.ReactNode }) {
+  return (
+    <section className="settings-section">
+      <div className="settings-label">
+        <h2>{title}</h2>
+        {description ? <p className="muted">{description}</p> : null}
+      </div>
+      <div className="settings-body">{children}</div>
+    </section>
+  );
+}
+
+function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'is-on' : ''} onClick={() => onChange(v)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function SettingsView() {
+  const s = useStore();
+  const [picking, setPicking] = useState(false);
+  const [draftRoots, setDraftRoots] = useState<string[]>([]);
+  const [cvKey, setCvKey] = useState(s.state.settings.comicvineKey ?? '');
+  const [cvStatus, setCvStatus] = useState<string | null>(null);
+  const [usage, setUsage] = useState<{ count: number; bytes: number } | null>(null);
+
+  useEffect(() => {
+    void archiveCacheUsage().then(setUsage);
+  }, []);
+
+  const roots = s.state.settings.roots;
+  const countByRoot = (r: string) => s.files.filter((f) => f.root === r).length;
+
+  return (
+    <div className="page page-settings">
+      <PageHeader title="Settings" />
+
+      <Section title="Dropbox" description="Longbox reads comics straight from Dropbox. Nothing is uploaded anywhere else.">
+        <div className="settings-row">
+          <div>
+            <strong>{s.account?.name ?? 'Connected'}</strong>
+            {s.account?.email ? <div className="muted">{s.account.email}</div> : null}
+          </div>
+          <button type="button" className="button" onClick={() => void s.signOut()}>
+            Disconnect
+          </button>
+        </div>
+        <p className="muted">
+          Reading progress, corrections and run settings are saved to <code>{STATE_DIR}</code> so every device you use shares them. Last saved{' '}
+          {ago(s.sync.lastSaved)}.
+        </p>
+        {s.sync.status === 'error' && s.sync.error ? (
+          <p className="notice notice-error" role="alert">
+            <Icon name="alert" size={18} /> Couldn’t save to Dropbox: {s.sync.error}
+          </p>
+        ) : null}
+      </Section>
+
+      <Section title="Comic folders" description="Every folder inside these is included.">
+        <ul className="root-list">
+          {roots.map((r) => (
+            <li key={r}>
+              <Icon name="folder" size={20} />
+              <span className="root-path">{r === '/' ? 'Whole Dropbox' : r}</span>
+              <span className="muted">{plural(countByRoot(r), 'comic')}</span>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={`Stop scanning ${r}`}
+                onClick={() => {
+                  if (window.confirm(`Stop including ${r}? Its comics leave the library; nothing is deleted from Dropbox.`)) void s.setRoots(roots.filter((x) => x !== r));
+                }}
+              >
+                <Icon name="trash" size={18} />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="button-row">
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setDraftRoots(roots);
+              setPicking(true);
+            }}
+          >
+            <Icon name="plus" size={18} /> Change folders
+          </button>
+          <button type="button" className="button" disabled={s.scan.running} onClick={() => void s.rescan(true)}>
+            <Icon name="sync" size={18} /> {s.scan.running ? 'Scanning' : 'Rescan everything'}
+          </button>
+        </div>
+        <p className="muted">
+          {plural(s.files.length, 'comic')} found. Last checked {ago(s.scan.lastScan)}.{s.scan.error ? ` ${s.scan.error}` : ''}
+        </p>
+      </Section>
+
+      <Section title="Gaps" description="Where a run starts when Longbox looks for missing issues. A series can override this with its own run.">
+        <Choice
+          label="Count gaps from"
+          value={s.state.settings.gapStart}
+          options={[
+            ['one', 'Issue #1'],
+            ['first-owned', 'First issue I own'],
+          ]}
+          onChange={(v) => s.setSettings({ gapStart: v })}
+        />
+      </Section>
+
+      <Section title="ComicVine" description="Optional. Match a series to ComicVine for its full issue list and credits. Uses your own free API key.">
+        <form
+          className="inline-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const key = cvKey.trim();
+            s.setSettings({ comicvineKey: key || undefined });
+            if (!key) {
+              setCvStatus('Key removed.');
+              return;
+            }
+            setCvStatus('Checking the key');
+            try {
+              await searchVolumes(key, 'Saga');
+              setCvStatus('Key works.');
+            } catch (err) {
+              setCvStatus((err as Error).message);
+            }
+          }}
+        >
+          <label className="visually-hidden" htmlFor="cv-key">
+            ComicVine API key
+          </label>
+          <input id="cv-key" className="input" type="password" value={cvKey} onChange={(e) => setCvKey(e.target.value)} placeholder="ComicVine API key" autoComplete="off" spellCheck={false} />
+          <button type="submit" className="button">
+            Save key
+          </button>
+        </form>
+        <p className="muted">
+          {cvStatus ?? (
+            <>
+              Get a key at{' '}
+              <a className="text-link" href="https://comicvine.gamespot.com/api/" target="_blank" rel="noopener noreferrer">
+                comicvine.gamespot.com/api
+              </a>
+              . It syncs with your reading state.
+            </>
+          )}
+        </p>
+      </Section>
+
+      <Section title="Reading" description="Defaults for this device. The reader’s own controls change them too.">
+        <div className="settings-stack">
+          <Choice<LayoutMode>
+            label="Pages"
+            value={s.local.reader.layout}
+            options={[
+              ['auto', 'Two pages when wide'],
+              ['single', 'One page'],
+              ['double', 'Two pages'],
+            ]}
+            onChange={(v) => s.setReaderPrefs({ layout: v })}
+          />
+          <Choice<FitMode>
+            label="Fit"
+            value={s.local.reader.fit}
+            options={[
+              ['page', 'Whole page'],
+              ['width', 'Width'],
+              ['height', 'Height'],
+              ['original', 'Actual size'],
+            ]}
+            onChange={(v) => s.setReaderPrefs({ fit: v })}
+          />
+          <Choice
+            label="Background"
+            value={s.local.reader.background}
+            options={[
+              ['ink', 'Black'],
+              ['slate', 'Grey'],
+              ['paper', 'White'],
+            ]}
+            onChange={(v) => s.setReaderPrefs({ background: v })}
+          />
+        </div>
+      </Section>
+
+      <Section title="Appearance">
+        <Choice<ThemeChoice>
+          label="Theme"
+          value={s.local.theme}
+          options={[
+            ['system', 'Match device'],
+            ['light', 'Light'],
+            ['dark', 'Dark'],
+          ]}
+          onChange={(v) => s.setLocal({ theme: v })}
+        />
+      </Section>
+
+      <Section title="This device" description="Recently read comics are kept here so they reopen instantly and work offline.">
+        <label className="field">
+          <span>Keep recent comics</span>
+          <select className="select" value={s.local.archiveCacheMB} onChange={(e) => s.setLocal({ archiveCacheMB: parseInt(e.target.value, 10) })}>
+            <option value={0}>Don’t keep</option>
+            <option value={300}>Up to 300 MB</option>
+            <option value={600}>Up to 600 MB</option>
+            <option value={1500}>Up to 1.5 GB</option>
+            <option value={4000}>Up to 4 GB</option>
+          </select>
+        </label>
+        <p className="muted">{usage ? `${plural(usage.count, 'comic')} kept, ${bytes(usage.bytes)}.` : null}</p>
+        <label className="check">
+          <input type="checkbox" checked={s.local.shareCovers} onChange={(e) => s.setLocal({ shareCovers: e.target.checked })} />
+          <span>Save cover thumbnails to Dropbox so other devices skip making them</span>
+        </label>
+        <div className="button-row">
+          <button
+            type="button"
+            className="button"
+            onClick={async () => {
+              await clearArchives();
+              setUsage(await archiveCacheUsage());
+              toast('Kept comics cleared');
+            }}
+          >
+            Clear kept comics
+          </button>
+          <button
+            type="button"
+            className="button"
+            onClick={async () => {
+              await clearCovers();
+              toast('Cover thumbnails cleared. They’ll reload as you browse.');
+            }}
+          >
+            Clear covers
+          </button>
+        </div>
+      </Section>
+
+      <Section title="About">
+        <p className="muted">
+          Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search. In the
+          reader, arrow keys turn pages, <kbd>F</kbd> goes full screen, <kbd>D</kbd> switches one or two pages, and <kbd>M</kbd> flips reading direction.
+        </p>
+        {!configuredAppKey() ? (
+          <button type="button" className="button button-quiet" onClick={() => useStore.setState({ phase: 'setup' })}>
+            Change Dropbox app key
+          </button>
+        ) : null}
+      </Section>
+
+      <Modal
+        open={picking}
+        wide
+        title="Comic folders"
+        onClose={() => setPicking(false)}
+        footer={
+          <>
+            <span className="muted">{draftRoots.length ? draftRoots.join(', ') : 'No folders chosen'}</span>
+            <div className="button-row">
+              <button type="button" className="button" onClick={() => setPicking(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={!draftRoots.length}
+                onClick={() => {
+                  setPicking(false);
+                  void s.setRoots(draftRoots);
+                }}
+              >
+                Save folders
+              </button>
+            </div>
+          </>
+        }
+      >
+        <FolderPicker
+          selected={draftRoots}
+          onToggle={(p) =>
+            setDraftRoots((d) => (d.includes(p) ? d.filter((x) => x !== p) : [...d.filter((x) => !x.toLowerCase().startsWith(`${p.toLowerCase()}/`)), p]))
+          }
+        />
+      </Modal>
+    </div>
+  );
+}
