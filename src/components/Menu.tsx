@@ -48,21 +48,29 @@ export function Menu({ label, items, trigger, align = 'end' }: { label: string; 
         buttons[next]?.focus();
       }
     };
-    const onScroll = () => setOpen(false);
+    // Close when the page scrolls the trigger away, but not for the nudges
+    // browsers make when focusing or clicking inside the menu.
+    const startTop = btn.current?.getBoundingClientRect().top ?? 0;
+    const onScroll = (e: Event) => {
+      if (menu.current && e.target instanceof Node && menu.current.contains(e.target)) return;
+      const top = btn.current?.getBoundingClientRect().top ?? startTop;
+      if (Math.abs(top - startTop) > 24) setOpen(false);
+    };
+    const onResize = () => setOpen(false);
     document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', onScroll);
+    window.addEventListener('resize', onResize);
     return () => {
       document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('resize', onResize);
     };
   }, [open]);
 
   useEffect(() => {
-    if (open && pos) menu.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    if (open && pos) menu.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus({ preventScroll: true });
   }, [open, pos]);
 
   return (

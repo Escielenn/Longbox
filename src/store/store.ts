@@ -10,7 +10,7 @@ import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { applyScan, scanRoot } from '../lib/dropbox/scan';
 import { SyncedJsonFile } from '../lib/dropbox/syncFile';
 import { buildLibrary, relinkReading, type Library } from '../lib/library';
-import { isSyncedMeta, isSyncedState, mergeMeta, mergeState } from '../lib/merge';
+import { isSyncedMeta, isSyncedState, mergeMeta, mergeState, metaHasNews, stateHasNews } from '../lib/merge';
 import { kvGet, kvSet, kvSetMany } from '../lib/storage';
 import {
   emptyMeta,
@@ -133,6 +133,8 @@ let metaDirty = false;
 let savingState: Promise<void> | null = null;
 let savingMeta: Promise<void> | null = null;
 let scanning: Promise<void> | null = null;
+let lastPull = 0;
+let refreshing = false;
 
 export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
@@ -247,15 +249,32 @@ export const useStore = create<Store>()((set, get) => {
 
   async function pullRemote() {
     const [remoteState, remoteMeta] = await Promise.all([stateFile.fetch(), metaFile.fetch()]);
+    lastPull = Date.now();
     if (remoteState) set({ state: mergeState(get().state, remoteState) });
     if (remoteMeta) set({ meta: mergeMeta(get().meta, remoteMeta) });
-    // Push anything this device changed while offline.
-    if (!remoteState || JSON.stringify(get().state) !== JSON.stringify(remoteState)) stateDirty = true;
-    if (!remoteMeta || Object.keys(get().meta.comics).length !== Object.keys(remoteMeta.comics).length) metaDirty = true;
+    // Push anything this device changed while it was offline or away.
+    if (stateHasNews(get().state, remoteState)) stateDirty = true;
+    if (metaHasNews(get().meta, remoteMeta)) metaDirty = true;
     rebuildNow();
     persistLocal();
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
+  }
+
+  /** Coming back to Longbox (another tab, another app): pick up what other devices did. */
+  async function refreshFromDropbox() {
+    if (refreshing || !dropbox.signedIn || get().phase !== 'ready') return;
+    if (Date.now() - lastPull < 15_000) return;
+    refreshing = true;
+    try {
+      await pullRemote();
+      resetRemoteCoverIndex();
+      await get().rescan();
+    } catch {
+      /* offline: keep what we have */
+    } finally {
+      refreshing = false;
+    }
   }
 
   async function startSession() {
@@ -288,10 +307,11 @@ export const useStore = create<Store>()((set, get) => {
   dropbox.onSignedOut = () => set({ phase: 'signed-out', authError: 'Your Dropbox connection expired. Connect again to keep syncing.' });
 
   if (typeof window !== 'undefined') {
-    const flushOnHide = () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'hidden') void get().flush();
+      else void refreshFromDropbox();
     };
-    document.addEventListener('visibilitychange', flushOnHide);
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', () => void get().flush());
     window.addEventListener('online', () => {
       if (stateDirty) void saveState();

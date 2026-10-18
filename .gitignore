@@ -10,3 +10,4 @@ dev-dist/
 /test-results/
 /e2e/fixtures/out/
 /e2e/screenshots/
+__pycache__/

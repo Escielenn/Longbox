@@ -172,6 +172,7 @@ async function makeCover(file: FileEntry): Promise<void> {
   } catch (err) {
     failed.add(file.hash);
     publish(file.hash, null);
+    console.warn(`Longbox: no cover for ${file.path}:`, (err as Error)?.message ?? err);
     if (err instanceof ArchiveError && config) {
       config.onMeta(file.hash, { v: META_VERSION, info: null, error: err.message, scannedAt: Date.now() });
     }

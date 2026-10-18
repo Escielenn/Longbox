@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite';
+import { unrarWithoutEval } from './build/unrarWithoutEval';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   plugins: [
+    unrarWithoutEval(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -34,6 +36,7 @@ export default defineConfig({
   ],
   worker: {
     format: 'es',
+    plugins: () => [unrarWithoutEval()],
   },
   build: {
     target: 'es2022',

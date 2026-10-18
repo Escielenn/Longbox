@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mergeMeta, mergeState } from './merge';
+import { mergeMeta, mergeState, metaHasNews, stateHasNews } from './merge';
 import { emptyMeta, emptyState } from './types';
 
 describe('mergeState', () => {
@@ -38,5 +38,26 @@ describe('mergeMeta', () => {
     const m = mergeMeta(a, b);
     expect(m.comics.h1.info?.series).toBe('Saga');
     expect(m.cv['1'].countOfIssues).toBe(66);
+  });
+});
+
+describe('stateHasNews / metaHasNews', () => {
+  it('spots local records that are newer than Dropbox', () => {
+    const remote = emptyState();
+    remote.reading.a = { read: false, page: 2, pages: 20, updatedAt: 5 };
+    const local = mergeState(emptyState(), remote);
+    expect(stateHasNews(local, remote)).toBe(false);
+    local.reading.a = { ...local.reading.a, page: 3, updatedAt: 6 };
+    expect(stateHasNews(local, remote)).toBe(true);
+    expect(stateHasNews(emptyState(), null)).toBe(true);
+  });
+
+  it('ignores metadata Dropbox already has', () => {
+    const remote = emptyMeta();
+    remote.comics.h = { v: 1, scannedAt: 1, info: null, pages: 10 };
+    const local = mergeMeta(emptyMeta(), remote);
+    expect(metaHasNews(local, remote)).toBe(false);
+    local.comics.h2 = { v: 1, scannedAt: 2, info: null };
+    expect(metaHasNews(local, remote)).toBe(true);
   });
 });

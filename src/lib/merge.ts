@@ -43,6 +43,32 @@ export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
   return { version: 1, comics, cv };
 }
 
+function newerRecords<T extends Stamped>(local: Record<string, T>, remote: Record<string, T>): boolean {
+  for (const [k, v] of Object.entries(local ?? {})) {
+    const r = remote?.[k];
+    if (!r || (v?.updatedAt ?? 0) > (r.updatedAt ?? 0)) return true;
+  }
+  return false;
+}
+
+/** Does this device know something the Dropbox copy doesn't? */
+export function stateHasNews(local: SyncedState, remote: SyncedState | null): boolean {
+  if (!remote) return true;
+  return (
+    (local.settings?.updatedAt ?? 0) > (remote.settings?.updatedAt ?? 0) ||
+    newerRecords(local.reading, remote.reading) ||
+    newerRecords(local.comicOverrides, remote.comicOverrides) ||
+    newerRecords(local.seriesOverrides, remote.seriesOverrides)
+  );
+}
+
+export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
+  if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0;
+  for (const [k, v] of Object.entries(local.comics)) if (betterMeta(remote.comics?.[k], v) && JSON.stringify(remote.comics?.[k]) !== JSON.stringify(v)) return true;
+  for (const [k, v] of Object.entries(local.cv)) if (!remote.cv?.[k] || (v.fetchedAt ?? 0) > (remote.cv[k].fetchedAt ?? 0)) return true;
+  return false;
+}
+
 export function isSyncedState(x: unknown): x is SyncedState {
   return !!x && typeof x === 'object' && (x as SyncedState).version === 1 && typeof (x as SyncedState).reading === 'object';
 }
