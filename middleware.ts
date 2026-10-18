@@ -11,7 +11,7 @@ declare const process: { env: Record<string, string | undefined> };
 export const config = {
   // Everything except the public files listed in server/lock.ts: code, the
   // service worker, fonts and icons. Pages and the API go through the lock.
-  matcher: ['/((?!assets/|fonts/|sw\\.js|workbox-|registerSW\\.js|favicon\\.svg|icon-|apple-touch-icon|manifest\\.webmanifest|robots\\.txt).*)'],
+  matcher: ['/((?!assets/|fonts/|sw\\.js|sw-upgrade\\.js|workbox-|registerSW\\.js|favicon\\.svg|icon-|apple-touch-icon|manifest\\.webmanifest|robots\\.txt).*)'],
 };
 
 export default async function middleware(request: Request): Promise<Response> {

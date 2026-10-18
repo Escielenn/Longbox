@@ -55,8 +55,19 @@ describe('password lock', () => {
     expect(await api.json()).toEqual({ error: 'locked' });
   });
 
+  it('shows the lock screen for a page load the service worker passes on', async () => {
+    // What Chrome sends when the service worker fetches a navigation for the page.
+    const forwarded = new Request(`${SITE}/`, { headers: { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'navigate', accept: 'text/html,*/*;q=0.8' } });
+    const res = (await gate(forwarded, { password: PASSWORD, now: NOW }))!;
+    expect(res.status).toBe(401);
+    expect(await res.text()).toContain(`name="${PASSWORD_FIELD}"`);
+
+    const script = new Request(`${SITE}/data/thing.json`, { headers: { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors', accept: '*/*' } });
+    expect(await (await gate(script, { password: PASSWORD, now: NOW }))!.text()).toBe('Locked');
+  });
+
   it('lets the service worker and the app code through so an old offline copy can update', async () => {
-    for (const path of ['/sw.js', '/workbox-377689fb.js', '/registerSW.js', '/assets/index-abc.js', '/assets/unrar-De7VYsPt.wasm', '/fonts/zilla-slab-600.woff2', '/manifest.webmanifest', '/icon-192.png', '/favicon.svg']) {
+    for (const path of ['/sw.js', '/sw-upgrade.js', '/workbox-377689fb.js', '/registerSW.js', '/assets/index-abc.js', '/assets/unrar-De7VYsPt.wasm', '/fonts/zilla-slab-600.woff2', '/manifest.webmanifest', '/icon-192.png', '/favicon.svg']) {
       expect(await gate(new Request(SITE + path, { headers: { 'sec-fetch-dest': 'script' } }), { password: PASSWORD, now: NOW }), path).toBeNull();
     }
     for (const path of ['/', '/index.html', '/assets', '/sw.js.map.html', '/api/comicvine']) {

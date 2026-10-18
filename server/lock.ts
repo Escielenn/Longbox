@@ -110,7 +110,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * the password, or an old offline copy would keep running forever. Pages and
  * the ComicVine proxy stay locked.
  */
-const PUBLIC = /^\/(?:assets\/|fonts\/|sw\.js$|workbox-[\w-]+\.js$|registerSW\.js$|favicon\.svg$|icon-[\w-]+\.png$|apple-touch-icon\.png$|manifest\.webmanifest$|robots\.txt$)/;
+const PUBLIC = /^\/(?:assets\/|fonts\/|sw\.js$|sw-upgrade\.js$|workbox-[\w-]+\.js$|registerSW\.js$|favicon\.svg$|icon-[\w-]+\.png$|apple-touch-icon\.png$|manifest\.webmanifest$|robots\.txt$)/;
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC.test(pathname);
@@ -158,8 +158,11 @@ export async function gate(request: Request, { password, now = Date.now(), failu
   if ((await session()) !== null) return null;
 
   if (url.pathname.startsWith('/api/')) return json({ error: 'locked' }, 401);
+  // A page load. When the service worker passes one on, Chrome sends
+  // Sec-Fetch-Dest "empty" but keeps Sec-Fetch-Mode "navigate".
   const dest = request.headers.get('sec-fetch-dest');
   const accept = request.headers.get('accept') ?? '';
-  if (dest === 'document' || (!dest && (accept.includes('text/html') || url.pathname === '/'))) return lockScreen(401, false);
+  const isPage = dest === 'document' || request.headers.get('sec-fetch-mode') === 'navigate' || (!dest && (accept.includes('text/html') || url.pathname === '/'));
+  if (isPage) return lockScreen(401, false);
   return new Response('Locked', { status: 401, headers: { ...NO_STORE, 'Content-Type': 'text/plain; charset=utf-8' } });
 }

@@ -31,7 +31,9 @@ export default defineConfig({
         // would stop a locked-out device from installing updates. Pages are
         // cached as you visit them instead (network first, see below).
         globPatterns: ['**/*.{js,css,wasm,woff2,svg,png}'],
-        globIgnores: ['fonts/**'],
+        globIgnores: ['fonts/**', 'sw-upgrade.js'],
+        // Reloads tabs still running a pre-lock offline copy (public/sw-upgrade.js).
+        importScripts: ['sw-upgrade.js'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // Pages always try the network first, so the password lock (middleware)
         // gets a say on every visit. The cached app shell is only for offline use.
@@ -50,6 +52,13 @@ export default defineConfig({
           },
         ],
         cleanupOutdatedCaches: true,
+        // Take over as soon as a new version has installed. The plugin only
+        // turns these on when it injects its own register script, and we
+        // register from main.tsx instead. Without them an update waits until
+        // every Longbox tab is closed, so a device holding an old offline copy
+        // keeps showing it.
+        skipWaiting: true,
+        clientsClaim: true,
       },
     }),
   ],
