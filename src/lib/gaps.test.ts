@@ -43,6 +43,17 @@ describe('computeRun', () => {
     expect(run.missing.map((c) => c.label)).toEqual(['0', '½', '3']);
   });
 
+  it('matches point issues with letters to ComicVine’s, apart from the whole number (F6)', () => {
+    const lr = { number: '1.LR', value: 1.001, status: 'read' as const };
+    const run = computeRun([...owned(1, 2), lr], { startFrom: 'one', knownIssues: ['1', '1.LR', '2', '3'] });
+    expect(run.cells.map((c) => c.label)).toEqual(['1', '1.LR', '2', '3']);
+    expect(run.missing.map((c) => c.label)).toEqual(['3']);
+    // Without ComicVine, owning 1.LR doesn't stand in for #1.
+    const auto = computeRun([lr, ...owned(2)], { startFrom: 'one' });
+    expect(auto.missing.map((c) => c.label)).toEqual(['1']);
+    expect(auto.extras).toEqual(['1.LR']);
+  });
+
   it('counts a variant file as owning the issue and keeps the best status', () => {
     const run = computeRun(
       [

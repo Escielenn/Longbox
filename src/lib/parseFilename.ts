@@ -61,6 +61,13 @@ export function normalizeIssueNumber(raw: string | null | undefined): { number: 
     return { number: `${half[1]}${v}`, value: half[1] ? -v : v };
   }
   s = s.replace(/\s+/g, '');
+  // A point issue with letters is an issue of its own: "1.LR" (Legacy), "001.BEY" (Beyond), "5.NOW".
+  // It sorts just after the whole number and never counts as a copy of it.
+  const lettered = s.match(/^(\d+)\.([a-z]{1,5})$/i);
+  if (lettered) {
+    const whole = parseInt(lettered[1], 10);
+    return { number: `${whole}.${lettered[2].toUpperCase()}`, value: whole + 0.001 };
+  }
   const m = s.match(/^(-?)(\d+)(?:\.(\d+))?([a-z]{1,3})?$/i);
   if (!m) return null;
   const [, sign, intPart, frac, suffix] = m;

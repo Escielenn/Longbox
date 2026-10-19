@@ -112,6 +112,13 @@ describe('parseComicFilename', () => {
     expect(p('X-Men 97 001 (2024).cbz')).toMatchObject({ series: 'X-Men 97', number: '1' });
   });
 
+  it('keeps a point issue with letters (F6)', () => {
+    const r = parseComicFilename('Amazing Spider-Man 001.LR (2017) (Digital).cbz');
+    expect(r.series).toBe('Amazing Spider-Man');
+    expect(r.number).toBe('1.LR');
+    expect(parseComicFilename('Avengers #5.NOW (2013).cbr').number).toBe('5.NOW');
+  });
+
   it('keeps scanner tags out of the series', () => {
     const r = parseComicFilename('X-Force 001 (1991) (Signed) [c2c].cbz');
     expect(r.series).toBe('X-Force');
@@ -131,6 +138,9 @@ describe('normalizeIssueNumber', () => {
     ['½', '½', 0.5],
     ['1/2', '½', 0.5],
     ['#12', '12', 12],
+    ['1.LR', '1.LR', 1.001],
+    ['001.bey', '1.BEY', 1.001],
+    ['5.NOW', '5.NOW', 5.001],
   ])('%s', (raw, number, value) => {
     expect(normalizeIssueNumber(raw)).toEqual({ number, value });
   });
