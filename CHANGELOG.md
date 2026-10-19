@@ -3,6 +3,21 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.5.0-beta.2 (2026-10-19)
+
+- The version shows in small type under the Longbox logo, so you can tell when an update has reached a device.
+- Everything works from the keyboard: a Skip to content link, menus you move through with the arrow keys, dialogs that put you back where you were, and Ctrl+Z (⌘Z on a Mac) to undo from a notice. The reader takes focus when it opens and hands it back when it closes.
+- Screen readers hear each page's title, how many search results there are, and issue names as you see them ("Read Saga No. 4").
+- Notices with an Undo button stay up for ten seconds, and wait while you point at or tab to them.
+- Buttons and fields have darker outlines, and small controls are easier to tap.
+- Longbox starts faster: the first load is about a quarter smaller, and each screen but Home loads when you first open it.
+- Big libraries rebuild more than twice as fast, search keeps up with new comics instead of starting over, and long series show their first issues at once.
+- Coming back to the tab checks Dropbox for changes without downloading everything again.
+- On a phone, a comic over 200 MB asks before opening, since it can need more memory than a phone tab gets.
+- Settings, About has Copy diagnostics: how Longbox is doing on this device, to paste into a message when something goes wrong, with file names and keys taken out.
+- The password lock slows down repeated wrong passwords and turns an address away for ten minutes after 15 wrong ones. It can sign devices in with a secret of its own instead of a key made from the password.
+- A ComicVine lookup that takes longer than 15 seconds is given up instead of hanging, and answers are kept only in your browser.
+
 ## 1.5.0-beta.1 (2026-10-18)
 
 - A cover you chose stays put: opening the comic no longer puts its first page back on every device.
