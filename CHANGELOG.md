@@ -3,6 +3,17 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.5.0-beta.3 (2026-10-19)
+
+- Reading lists: import community reading orders as CBL files (the format ComicRack, Kavita and Komga use), make your own from any issue's or series' ⋯ menu, or save a storyline as a list. Drag issues into the order you want, read on with "Next in", and save a list back out as a CBL file. Lists sync to your other devices.
+- Put a storyline in your own order with Change order on its page. Your order syncs, and Use ComicVine's order puts it back.
+- Download a series, storyline or reading list for offline reading from its ⋯ menu. Downloads stay on the device until you remove them, within the space you choose under Settings, Offline reading (1 GB on a phone and 2 GB on a computer to start).
+- Near the end of an issue, the next one downloads quietly so it opens at once, unless your device is set to save data.
+- The Gaps page, its want list and its CSV include the issues your storylines and reading lists are missing, and Home shows what's next in the storylines and lists you're partway through.
+- Series whose files ComicTagger or Mylar tagged match on ComicVine by themselves. Match series, on the Series page and in Settings, suggests matches for the rest and uses the sure ones in one go.
+- Issues numbered like 1.LR, 001.BEY or 5.NOW keep their numbers and match ComicVine's.
+- CBRs whose pages are stored out of order get the right quick cover.
+
 ## 1.5.0-beta.2 (2026-10-19)
 
 - The version shows in small type under the Longbox logo, so you can tell when an update has reached a device.
