@@ -1,4 +1,5 @@
 /** Main-thread handle on an archive worker. */
+import type { RarWant } from './peek';
 import type { OpenResult, PageResult, ThumbResult, WorkerEvent, WorkerRequest, WorkerResponse } from '../../workers/protocol';
 import type { WholeCover } from './whole';
 
@@ -76,7 +77,7 @@ export class ArchiveClient {
     return this.call<boolean>({ type: 'close', session });
   }
 
-  rarFirst(data: ArrayBuffer, want: 'image' | 'comicinfo' = 'image'): Promise<{ name: string; bytes: Uint8Array } | null> {
+  rarFirst(data: ArrayBuffer, want: RarWant = 'image'): Promise<{ name: string; bytes: Uint8Array } | null> {
     return this.call({ type: 'rarFirst', data, want }, [data]);
   }
 

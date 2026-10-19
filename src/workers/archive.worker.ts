@@ -218,7 +218,11 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         post({ type: 'result', id: msg.id, value: true });
         break;
       case 'rarFirst': {
-        const file = await extractFirstFromRar(msg.data, msg.want === 'comicinfo' ? (n) => /(^|\/)comicinfo\.xml$/i.test(n) : isImageName);
+        const want = msg.want;
+        const file = await extractFirstFromRar(
+          msg.data,
+          typeof want === 'object' ? (n) => n === want.name : want === 'comicinfo' ? (n) => /(^|\/)comicinfo\.xml$/i.test(n) : isImageName,
+        );
         post({ type: 'result', id: msg.id, value: file ? { name: file.name, bytes: file.bytes } : null });
         break;
       }

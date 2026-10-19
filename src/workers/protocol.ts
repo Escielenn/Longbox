@@ -1,3 +1,4 @@
+import type { RarWant } from '../lib/archive/peek';
 import type { ArchiveFormat } from '../lib/archive/detect';
 
 export interface OpenResult {
@@ -25,7 +26,7 @@ export type WorkerRequest =
   | { type: 'open'; id: number; session: string; data: ArrayBuffer }
   | { type: 'page'; id: number; session: string; index: number }
   | { type: 'close'; id: number; session: string }
-  | { type: 'rarFirst'; id: number; data: ArrayBuffer; want: 'image' | 'comicinfo' }
+  | { type: 'rarFirst'; id: number; data: ArrayBuffer; want: RarWant }
   | { type: 'cover'; id: number; data: ArrayBuffer }
   | { type: 'thumb'; id: number; bytes: ArrayBuffer; mime: string; maxWidth: number };
 

@@ -7,7 +7,7 @@ import { parseComicInfo } from '../comicInfo';
 import { BufferSource, RangedSource } from './bytes';
 import { detectFormat, isImageName } from './detect';
 import { sniffImage } from './imageInfo';
-import { peekComic } from './peek';
+import { peekComic, type RarWant } from './peek';
 import { coverFromArchive } from './whole';
 import { extractFirstFromRar, extractRar, listRar, setUnrarWasmLoader, walkRarHeaders } from './rar';
 import { readZipDirectory, readZipEntry } from './zip';
@@ -27,8 +27,41 @@ function buf(bytes: Uint8Array): ArrayBuffer {
 function ranged(bytes: Uint8Array) {
   return new RangedSource(bytes.byteLength, async (start, end) => bytes.slice(start, end));
 }
-const rarFirst = (prefix: ArrayBuffer, want: 'image' | 'comicinfo') =>
-  extractFirstFromRar(prefix, want === 'comicinfo' ? (n) => /comicinfo\.xml$/i.test(n) : isImageName);
+const rarFirst = (prefix: ArrayBuffer, want: RarWant) =>
+  extractFirstFromRar(prefix, typeof want === 'object' ? (n) => n === want.name : want === 'comicinfo' ? (n) => /comicinfo\.xml$/i.test(n) : isImageName);
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(data: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const b of data) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A RAR 4 archive of stored files, in the order given (as e2e/fixtures/make_fixtures.py writes them). */
+function storedRar4(files: Array<[string, Uint8Array]>): Uint8Array {
+  const parts: number[] = [...new TextEncoder().encode('Rar!\x1a\x07\x00')];
+  const block = (type: number, flags: number, body: number[]) => {
+    const head = [type, flags & 0xff, flags >> 8, (7 + body.length) & 0xff, (7 + body.length) >> 8, ...body];
+    const crc = crc32(new Uint8Array(head)) & 0xffff;
+    parts.push(crc & 0xff, crc >> 8, ...head);
+  };
+  const le = (n: number, bytes: number) => Array.from({ length: bytes }, (_, i) => Math.floor(n / 2 ** (8 * i)) & 0xff);
+  block(0x73, 0, [...le(0, 2), ...le(0, 4)]);
+  for (const [name, data] of files) {
+    const nb = [...new TextEncoder().encode(name)];
+    block(0x74, 0x8000, [...le(data.length, 4), ...le(data.length, 4), 3, ...le(crc32(data), 4), ...le(0x5a210000, 4), 29, 0x30, ...le(nb.length, 2), ...le(0o100644, 4), ...nb]);
+    parts.push(...data);
+  }
+  block(0x7b, 0x4000, []);
+  return new Uint8Array(parts);
+}
+
+/** Stand-in pages bigger than one header read, so each header takes a read of its own. */
+const page = (n: number) => new Uint8Array(80 * 1024).fill(n);
 
 beforeAll(() => {
   setUnrarWasmLoader(async () => buf(load(path.resolve('node_modules/node-unrar-js/esm/js/unrar.wasm'))));
@@ -157,6 +190,48 @@ describe.skipIf(!haveFixtures)('RAR (CBR)', () => {
     let xml = '';
     await extractRar(buf(bytes), (n) => /comicinfo\.xml$/i.test(n), (f) => (xml = new TextDecoder().decode(f.bytes)));
     expect(parseComicInfo(xml)?.series).toBe('Test Series');
+  });
+});
+
+describe('CBRs that store their pages out of order (F7)', () => {
+  const cbr = (names: string[]) => storedRar4(names.map((n, i) => [n, page(i + 1)]));
+  const coverOf = async (names: string[]) => {
+    const src = ranged(cbr(names));
+    const peek = await peekComic(src, rarFirst);
+    return { name: peek.cover?.name ?? null, fill: peek.cover?.bytes[0] ?? null, requests: src.requests, whole: peek.needsFullDownload };
+  };
+
+  it('takes the first page stored when the pages are in order, after a look at the second', async () => {
+    const got = await coverOf(['p000.jpg', 'p001.jpg', 'p002.jpg', 'p003.jpg', 'p004.jpg', 'p005.jpg']);
+    expect(got).toMatchObject({ name: 'p000.jpg', fill: 1, whole: false });
+    expect(got.requests).toBeLessThanOrEqual(3);
+  });
+
+  it('finds the first page by name when a later page was stored first', async () => {
+    expect(await coverOf(['p002.jpg', 'p000.jpg', 'p001.jpg'])).toMatchObject({ name: 'p000.jpg', fill: 2, whole: false });
+    expect(await coverOf(['Saga 054-003.jpg', 'Saga 054-004.jpg', 'Saga 054-001.jpg', 'Saga 054-002.jpg'])).toMatchObject({
+      name: 'Saga 054-001.jpg',
+      fill: 3,
+      whole: false,
+    });
+  });
+
+  it('keeps notes and ComicInfo.xml stored ahead of the pages out of the way', async () => {
+    const files: Array<[string, Uint8Array]> = [
+      ['ComicInfo.xml', new TextEncoder().encode('<ComicInfo><Series>Saga</Series></ComicInfo>')],
+      ['p001.jpg', page(9)],
+      ['p000.jpg', page(8)],
+    ];
+    const peek = await peekComic(ranged(storedRar4(files)), rarFirst);
+    expect(peek.cover?.name).toBe('p000.jpg');
+    expect(peek.cover?.bytes[0]).toBe(8);
+    expect(parseComicInfo(peek.comicInfoXml!)?.series).toBe('Saga');
+  });
+
+  it('lets the whole file decide when a long CBR out of order can’t be listed', async () => {
+    const names = Array.from({ length: 320 }, (_, i) => `p${String(320 - i).padStart(3, '0')}.jpg`);
+    const got = await coverOf(names);
+    expect(got).toMatchObject({ name: null, whole: true });
   });
 });
 

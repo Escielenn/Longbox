@@ -19,13 +19,25 @@ export interface PeekResult {
   needsFullDownload: boolean;
 }
 
-export type RarFirstExtractor = (archivePrefix: ArrayBuffer, want: 'image' | 'comicinfo') => Promise<{ name: string; bytes: Uint8Array } | null>;
+/** What to pull out of the start of a RAR: its first image, its ComicInfo.xml, or one file by name. */
+export type RarWant = 'image' | 'comicinfo' | { name: string };
+
+export type RarFirstExtractor = (archivePrefix: ArrayBuffer, want: RarWant) => Promise<{ name: string; bytes: Uint8Array } | null>;
 
 const HEADER_CHUNK = 64 * 1024;
 /** Covers bigger than this aren't worth a partial fetch; fall back instead. */
 const MAX_COVER_BYTES = 24 * 1024 * 1024;
 /** How much of a solid archive's start Longbox will read to reach its first page. */
 const MAX_SOLID_PREFIX = 48 * 1024 * 1024;
+/** Header reads Longbox will make to list a CBR whose pages are stored out of order. */
+const MAX_LIST_ROUNDS = 300;
+
+/** The page number a file name ends with: 5 for "Saga 054-005.jpg" or "p05a.png", none for "cover.jpg". */
+function trailingNumber(name: string): number | null {
+  const base = name.slice(name.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+  const m = /(\d+)[a-z]?$/i.exec(base);
+  return m ? parseInt(m[1], 10) : null;
+}
 
 export function sortPages(names: string[]): string[] {
   return names.filter(isImageName).sort(naturalCompare);
@@ -72,9 +84,15 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
   let pos = format === 'rar5' ? 8 : 7;
   let solid = false;
   const seen: RarEntry[] = [];
-  let target: RarEntry | null = null;
+  const pagesSeen = () => seen.filter((e) => !e.isDir && isImageName(e.name));
+  // The cover is the first page by name. Most CBRs store their pages in that
+  // order, which shows by the second page: then the first page stored is the
+  // cover. A later page stored first means they're out of order, and every
+  // header is read to find the first page by name.
+  let listAll = false;
+  let complete = false;
 
-  for (let round = 0; round < 16 && pos < src.size; round++) {
+  for (let round = 0; round < (listAll ? MAX_LIST_ROUNDS : 16) && pos < src.size; round++) {
     const chunk = round === 0 ? head : await src.read(pos, HEADER_CHUNK);
     const chunkStart = round === 0 ? 0 : pos;
     if (round > 0) chunks.push({ start: chunkStart, bytes: chunk });
@@ -82,10 +100,23 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
     solid = solid || walk.solid;
     if (walk.encryptedHeaders) throw new ArchiveError('encrypted', 'This comic is password-protected, which Longbox can’t open.');
     seen.push(...walk.entries);
-    target = walk.entries.find((e) => !e.isDir && isImageName(e.name)) ?? null;
-    if (target || walk.complete || walk.stoppedAt <= pos) break;
+    complete = walk.complete;
+    if (!listAll) {
+      const [first, second] = pagesSeen();
+      if (first && (trailingNumber(first.name) ?? 0) >= 2) listAll = true;
+      else if (first && second) {
+        if (naturalCompare(second.name, first.name) < 0) listAll = true;
+        else break;
+      }
+    }
+    if (walk.complete || walk.stoppedAt <= pos) break;
     pos = walk.stoppedAt;
   }
+
+  const pages = pagesSeen();
+  // Listed in full, the first by name; listing cut short, the whole file decides.
+  const target: RarEntry | null = listAll ? (complete ? (pages.sort((a, b) => naturalCompare(a.name, b.name))[0] ?? null) : null) : (pages[0] ?? null);
+  const firstStored = seen.find((e) => !e.isDir && isImageName(e.name)) ?? null;
 
   const result: PeekResult = { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: true };
   if (!target || target.packSize > MAX_COVER_BYTES) return result;
@@ -132,7 +163,8 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
     }
   }
 
-  const file = await extractRarFirst(await prefixUpTo(target), 'image');
+  // The first image stored is simply the first one unrar meets; any other is asked for by name.
+  const file = await extractRarFirst(await prefixUpTo(target), target === firstStored ? 'image' : { name: target.name });
   if (!file) return result;
   return {
     format,
