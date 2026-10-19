@@ -7,7 +7,8 @@ import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
 import { runComicVineSelfTest, selfTestReport, type CheckStatus, type SelfTestCheck } from '../lib/cvSelfTest';
-import { clearLookupProgress, lookUpIssues, stopLookups } from '../lib/cvDetails';
+import { clearLookupProgress, lookupBudget, lookUpIssues, stopLookups } from '../lib/cvDetails';
+import { diagnosticsReport, namesToScrub } from '../lib/diagnosticsReport';
 import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { bulkProgress, countCovers, findMissingCovers, forgetCovers, stopFindingCovers, subscribeBulk, type BulkProgress } from '../lib/covers';
 import { configuredAppKey } from '../lib/dropbox/auth';
@@ -43,6 +44,39 @@ function Choice<T extends string>({ value, options, onChange, label }: { value: 
 }
 
 const PROBLEMS_SHOWN = 40;
+
+/** Put the diagnostics report on the clipboard. */
+async function copyDiagnostics(): Promise<void> {
+  const st = useStore.getState();
+  const lib = st.library;
+  const usage = await archiveCacheUsage().catch(() => ({ count: 0, bytes: 0 }));
+  const covers = await countCovers(st.files).catch(() => null);
+  const text = await diagnosticsReport({
+    version: APP_VERSION,
+    phase: st.phase,
+    library: {
+      files: st.files.length,
+      comics: lib.comics.length,
+      series: lib.series.length,
+      matchedSeries: lib.series.filter((s) => s.cvId).length,
+      storylines: lib.storylines.length,
+      characters: lib.characters.length,
+      bookmarks: Object.values(st.collection.bookmarks).filter((b) => !b.deleted).length,
+    },
+    folders: st.state.settings.roots.length,
+    sync: st.sync,
+    scan: { running: st.scan.running, error: st.scan.error, lastScan: st.scan.lastScan },
+    comicvine: { hasKey: !!st.state.settings.comicvineKey, issueDetails: Object.keys(st.meta.cvIssues ?? {}).length, lookupsThisHour: lookupBudget().used },
+    cache: { archives: usage.count, archiveBytes: usage.bytes, archiveBudgetMB: st.local.archiveCacheMB, coversHave: covers?.have ?? null, coversTotal: covers?.total ?? null },
+    knownNames: namesToScrub(st.files, st.state.settings.roots),
+  });
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Diagnostics copied');
+  } catch {
+    toast('Couldn’t reach the clipboard here', 'error');
+  }
+}
 
 function CoversSection() {
   const files = useStore((s) => s.files);
@@ -450,6 +484,18 @@ export function SettingsView() {
           </div>
           <button type="button" className="button" onClick={openWhatsNew}>
             What’s new
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Diagnostics</strong>
+            <div className="muted">
+              How Longbox is doing on this device: sizes, syncing and recent problems, with file and folder names, keys and email addresses taken out. Paste it
+              into a message when something goes wrong.
+            </div>
+          </div>
+          <button type="button" className="button" onClick={() => void copyDiagnostics()}>
+            <Icon name="copy" size={18} /> Copy diagnostics
           </button>
         </div>
         <p className="muted">
