@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { reloadSafely, subscribeUpdate, updatePending } from '../lib/appUpdate';
 import { ago } from '../lib/format';
-import { versionLabel } from '../lib/version';
+import { APP_VERSION, versionLabel } from '../lib/version';
 import { justUpdated } from '../lib/whatsNew';
 import { navigate, routeHref, useLocation, type Route } from '../router';
 import { useStore } from '../store/store';
@@ -146,10 +146,17 @@ export function Shell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <header className="masthead">
-        <a className="brand" href="#/" aria-label="Longbox home">
-          <Mark size={26} />
-          <span className="brand-word">Longbox</span>
-        </a>
+        <div className="brand-block">
+          <a className="brand" href="#/" aria-label="Longbox home">
+            <Mark size={26} />
+            <span className="brand-word">Longbox</span>
+          </a>
+          {/* Which build this is, so you can tell when an update has reached a device. */}
+          <span className="brand-version">
+            <span aria-hidden="true">v{APP_VERSION}</span>
+            <span className="visually-hidden">Version {APP_VERSION}</span>
+          </span>
+        </div>
         <nav className="nav" aria-label="Sections">
           {NAV.map((n) => (
             <a key={n.label} href={routeHref(n.route)} className="nav-link" aria-current={n.match.includes(name) ? 'page' : undefined}>
