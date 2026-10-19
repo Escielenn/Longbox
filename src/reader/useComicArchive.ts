@@ -6,6 +6,7 @@ import { dropbox } from '../lib/dropbox/api';
 import { cacheArchive, getCachedArchive } from '../lib/storage';
 import type { FileEntry } from '../lib/types';
 import { useStore } from '../store/store';
+import { asksFirst, openComic, openFailure } from './openComic';
 
 export interface LoadedPage {
   index: number;
@@ -20,9 +21,6 @@ export type ArchiveStatus =
   | { phase: 'opening' }
   | { phase: 'ready' }
   | { phase: 'error'; message: string };
-
-/** Over this, opening a comic on a phone asks first: unpacking it can take more memory than a phone tab gets. */
-export const PHONE_CONFIRM_BYTES = 200 * 1024 * 1024;
 
 /** A phone (or a small, low-memory tablet), where a huge comic can close the tab. */
 function phoneLike(): boolean {
@@ -52,7 +50,7 @@ export function useComicArchive(file: FileEntry | null) {
 
   useEffect(() => {
     if (!file) return;
-    if (file.size > PHONE_CONFIRM_BYTES && confirmedFor !== file.id && phoneLike()) {
+    if (asksFirst(file, confirmedFor, phoneLike())) {
       setStatus({ phase: 'confirm', size: file.size });
       return;
     }
@@ -75,22 +73,17 @@ export function useComicArchive(file: FileEntry | null) {
 
     (async () => {
       try {
-        let data = await getCachedArchive(file.hash);
-        if (!data) {
-          setStatus({ phase: 'downloading', loaded: 0, total: file.size });
-          const { bytes } = await dropbox.download(file.id, {
-            signal: abort.signal,
-            expectedSize: file.size,
-            onProgress: (l, t) => live && setStatus({ phase: 'downloading', loaded: l, total: t || file.size }),
-          });
-          data = bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : bytes.slice().buffer;
-          // Copy into a Blob before the bytes are handed (and detached) to the worker.
-          void cacheArchive(file.hash, new Blob([data]), budgetMB * 1024 * 1024);
-        }
-        if (!live) return;
-        setStatus({ phase: 'opening' });
-        const result = await readerArchive.open(id, data);
-        if (!live) return;
+        const result = await openComic(
+          file,
+          {
+            cached: getCachedArchive,
+            download: (fileId, o) => dropbox.download(fileId, o),
+            keep: cacheArchive,
+            open: (data) => readerArchive.open(id, data),
+          },
+          { signal: abort.signal, budgetMB, live: () => live, onStep: setStatus },
+        );
+        if (!result) return;
         setPageCount(result.pages.length);
         setPages(new Array(result.pages.length).fill(null));
         if (result.comicInfoXml) {
@@ -101,9 +94,7 @@ export function useComicArchive(file: FileEntry | null) {
         }
         setStatus({ phase: 'ready' });
       } catch (err) {
-        if (!live) return;
-        const message = (err as Error).name === 'AbortError' ? 'Download cancelled.' : (err as Error).message || 'This comic couldn’t be opened.';
-        setStatus({ phase: 'error', message });
+        if (live) setStatus({ phase: 'error', message: openFailure(err) });
       }
     })();
 

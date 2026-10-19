@@ -189,3 +189,73 @@ describe('folders inside other folders, saved by 1.0 (D5)', () => {
     expect(files.filter((f) => f.id === 'id:y').map((f) => f.root)).toEqual(['/Comics']);
   });
 });
+
+describe('saving, pulling and conflicts (H4)', () => {
+  const STATE = '/Apps/Longbox/state.json';
+  const blank = () => ({ version: 1, settings: { roots: ['/Comics'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+  const inDropbox = () => JSON.parse(remote.get(STATE)!.body) as { reading: Record<string, { page: number }> };
+
+  it('saves a page you read to Dropbox, and another device picks it up', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    phone.getState().recordPage('id:s1', 12, 24);
+    await phone.getState().flush();
+    expect(inDropbox().reading['id:s1']?.page).toBe(12);
+    await phone.getState().saveNow();
+
+    // The computer: a device of its own, the same Dropbox.
+    idb.clear();
+    const computer = await freshPage();
+    await computer.getState().boot();
+    expect(computer.getState().state.reading['id:s1']?.page).toBe(12);
+  });
+
+  it('keeps both devices’ reading when they save at the same time', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    // The computer saves its own reading after the phone last looked.
+    remote.set(STATE, { body: JSON.stringify({ ...blank(), reading: { 'id:c2': { read: false, page: 5, pages: 30, updatedAt: Date.now() } } }), rev: 2 });
+    phone.getState().recordPage('id:p1', 9, 20);
+    await phone.getState().flush();
+    expect(inDropbox().reading['id:p1']?.page).toBe(9);
+    expect(inDropbox().reading['id:c2']?.page).toBe(5);
+    expect(phone.getState().state.reading['id:c2']?.page).toBe(5);
+    await phone.getState().saveNow();
+  });
+
+  it('takes the later reading of the same comic, whichever device saves last', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    phone.getState().recordPage('id:s1', 10, 24);
+    // Meanwhile the computer read further, later.
+    remote.set(STATE, { body: JSON.stringify({ ...blank(), reading: { 'id:s1': { read: false, page: 15, pages: 24, updatedAt: Date.now() + 60_000 } } }), rev: 2 });
+    await phone.getState().flush();
+    expect(inDropbox().reading['id:s1']?.page).toBe(15);
+    expect(phone.getState().state.reading['id:s1']?.page).toBe(15);
+    await phone.getState().saveNow();
+  });
+
+  it('keeps what you read offline and sends it once back online', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    net.offline = true;
+    phone.getState().recordPage('id:o1', 3, 10);
+    await phone.getState().flush();
+    expect(phone.getState().sync.status).toBe('offline');
+    expect(inDropbox().reading['id:o1']).toBeUndefined();
+
+    net.offline = false;
+    await phone.getState().flush();
+    expect(inDropbox().reading['id:o1']?.page).toBe(3);
+    expect(phone.getState().sync.status).toBe('idle');
+    await phone.getState().saveNow();
+  });
+});
