@@ -572,7 +572,7 @@ export const useStore = create<Store>()((set, get) => {
     forgetCustomCovers();
     resetRemoteCoverIndex();
     // Comics kept for offline reading came from this account's Dropbox.
-    void clearOffline();
+    void clearOffline().catch(() => undefined);
     tagMisses.clear();
     persisted = {};
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);

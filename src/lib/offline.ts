@@ -52,6 +52,15 @@ const INDEX = 'offlineIndex';
 let db: UseStore | null = null;
 const store = () => (db ??= createStore('longbox-offline', 'comics'));
 
+/** An IndexedDB call that may fail, or throw outright where there's no IndexedDB: either way, carry on. */
+async function quietly(fn: () => Promise<unknown>): Promise<void> {
+  try {
+    await fn();
+  } catch {
+    /* nothing to remove, or nowhere to remove it from */
+  }
+}
+
 async function readIndex(): Promise<OfflineIndex> {
   const ix = await kvGet<OfflineIndex>(INDEX);
   return ix && Array.isArray(ix.entries) && ix.groups ? ix : { entries: [], groups: {} };
@@ -320,7 +329,7 @@ export async function removeOffline(groupKey: string): Promise<void> {
     for (const e of ix.entries) {
       e.groups = e.groups.filter((g) => g !== groupKey);
       if (e.groups.length) keep.push(e);
-      else await del(e.hash, store()).catch(() => undefined);
+      else await quietly(() => del(e.hash, store()));
     }
     ix.entries = keep;
   });
@@ -336,7 +345,7 @@ export async function clearOffline(): Promise<void> {
   stopOfflineDownloads();
   await changeIndex(async (ix) => {
     // Everything in the store, not only what the index names (a copy saved as a tab closed, say).
-    await clear(store()).catch(() => undefined);
+    await quietly(() => clear(store()));
     ix.entries = [];
     ix.groups = {};
   });
