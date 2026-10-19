@@ -135,7 +135,16 @@ export function paragraphs(text: string | null | undefined): string[] {
 }
 
 /** A file's own summary (ComicInfo.xml): usually plain text, sometimes HTML. */
+const summaries = new Map<string, string>();
+
 export function summaryText(text: string | null | undefined, max = 1500): string {
   if (!text?.trim()) return '';
-  return cvText(/<\/?[a-z][^>]*>/i.test(text) ? text : text.replace(/\r\n?/g, '\n').replace(/\n/g, '\n\n'), max);
+  // Remembered: the library is rebuilt after every change, and these don't change with it.
+  const key = max === 1500 ? text : `${max}\u0000${text}`;
+  const hit = summaries.get(key);
+  if (hit !== undefined) return hit;
+  const out = cvText(/<\/?[a-z][^>]*>/i.test(text) ? text : text.replace(/\r\n?/g, '\n').replace(/\n/g, '\n\n'), max);
+  if (summaries.size > 50_000) summaries.clear();
+  summaries.set(key, out);
+  return out;
 }

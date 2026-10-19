@@ -56,3 +56,41 @@ it('asking again for a cover while its whole-file download runs doesn’t downlo
   await new Promise((r) => setTimeout(r, 100));
   expect(wholeDownloads.length).toBe(1);
 });
+
+it('the cover queue hands out the most urgent job first, then the latest asked for (P5)', async () => {
+  const { JobQueue } = await import('./covers');
+  const q = new JobQueue();
+  const job = (name: string, priority: number, seq: number) => ({
+    file: { id: name, path: `/${name}`, pathLower: `/${name}`, name, size: 1, hash: name, modified: '', root: '/' },
+    priority,
+    seq,
+    manual: false,
+    attempts: 0,
+  });
+  const a = job('a', 0, 1);
+  const b = job('b', 5, 2);
+  const c = job('c', 0, 3);
+  q.put(a);
+  q.put(b);
+  q.put(c);
+  // Asked for again: its seq moves up, and the old place in line is skipped.
+  a.seq = 4;
+  q.put(a);
+  q.put(job('d', 0, 5));
+  q.delete('d');
+  expect(q.size).toBe(3);
+  expect([q.take()?.file.hash, q.take()?.file.hash, q.take()?.file.hash, q.take()]).toEqual(['b', 'a', 'c', undefined]);
+});
+
+it('queueing tens of thousands of covers takes a moment, not seconds (P5)', async () => {
+  const { JobQueue } = await import('./covers');
+  const q = new JobQueue();
+  const started = performance.now();
+  for (let i = 0; i < 30_000; i++) {
+    q.put({ file: { id: `${i}`, path: '', pathLower: '', name: '', size: 1, hash: `h${i}`, modified: '', root: '/' }, priority: i % 3, seq: i, manual: true, attempts: 0 });
+  }
+  let n = 0;
+  while (q.take()) n++;
+  expect(n).toBe(30_000);
+  expect(performance.now() - started).toBeLessThan(1000);
+});

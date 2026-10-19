@@ -10,15 +10,17 @@ interface Doc {
   people: string;
 }
 
-let cached: { library: Library; index: MiniSearch<Doc> } | null = null;
-
-function build(library: Library): MiniSearch<Doc> {
-  const index = new MiniSearch<Doc>({
+function newIndex(): MiniSearch<Doc> {
+  return new MiniSearch<Doc>({
     fields: ['name', 'extra', 'people'],
     storeFields: ['kind'],
     searchOptions: { boost: { name: 3, people: 2 }, prefix: true, fuzzy: 0.15, combineWith: 'AND' },
     processTerm: (t) => t.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase(),
   });
+}
+
+/** What gets searched, one document per series, issue, creator, character and storyline. */
+function documents(library: Library): Doc[] {
   const docs: Doc[] = [];
   for (const s of library.series) {
     const people = new Set<string>();
@@ -47,8 +49,46 @@ function build(library: Library): MiniSearch<Doc> {
   for (const st of library.storylines) docs.push({ id: `a:${st.key}`, kind: 'storyline', name: st.name, extra: [st.publisher, st.years?.[0]].filter(Boolean).join(' '), people: '' });
   // The index refuses a repeated id (and would take the whole app down with it), so each goes in once.
   const seen = new Set<string>();
-  index.addAll(docs.filter((d) => (seen.has(d.id) ? false : (seen.add(d.id), true))));
+  return docs.filter((d) => (seen.has(d.id) ? false : (seen.add(d.id), true)));
+}
+
+const signature = (d: Doc) => `${d.kind}\u0001${d.name}\u0001${d.extra}\u0001${d.people}`;
+
+/**
+ * The index is kept between library changes and brought up to date one
+ * document at a time: a rating, a page read or a cover found changes nothing
+ * searched, so it costs no indexing at all; a new comic or tag costs one entry.
+ */
+let index: MiniSearch<Doc> | null = null;
+let indexedFor: Library | null = null;
+let indexed = new Map<string, string>();
+
+function indexFor(library: Library): MiniSearch<Doc> {
+  if (index && indexedFor === library) return index;
+  const docs = documents(library);
+  const next = new Map<string, string>();
+  if (!index) {
+    index = newIndex();
+    index.addAll(docs);
+    for (const d of docs) next.set(d.id, signature(d));
+  } else {
+    for (const d of docs) {
+      const sig = signature(d);
+      next.set(d.id, sig);
+      const before = indexed.get(d.id);
+      if (before === undefined) index.add(d);
+      else if (before !== sig) index.replace(d);
+    }
+    for (const id of indexed.keys()) if (!next.has(id)) index.discard(id);
+  }
+  indexed = next;
+  indexedFor = library;
   return index;
+}
+
+/** Build or update the index ahead of a search (when the search box gets focus). */
+export function warmSearch(library: Library): void {
+  indexFor(library);
 }
 
 export interface SearchHits {
@@ -60,11 +100,10 @@ export interface SearchHits {
 }
 
 export function searchLibrary(library: Library, query: string): SearchHits {
-  if (!cached || cached.library !== library) cached = { library, index: build(library) };
   const q = query.trim();
   const hits: SearchHits = { series: [], comics: [], creators: [], characters: [], storylines: [] };
   if (!q) return hits;
-  for (const r of cached.index.search(q)) {
+  for (const r of indexFor(library).search(q)) {
     const id = String(r.id);
     const rest = id.slice(2);
     if (id.startsWith('s:')) hits.series.push(rest);

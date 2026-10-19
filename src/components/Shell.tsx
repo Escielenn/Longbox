@@ -87,6 +87,15 @@ function SearchBox() {
         value={q}
         placeholder="Search series, issues, creators"
         aria-label="Search your collection"
+        // Get the search code and index ready while you start typing.
+        onFocus={() => {
+          void import('../lib/search')
+            .then((m) => {
+              const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 50));
+              idle(() => m.warmSearch(useStore.getState().library));
+            })
+            .catch(() => undefined);
+        }}
         onChange={(e) => {
           setQ(e.target.value);
           if (e.target.value.trim().length >= 2) navigate({ name: 'search', q: e.target.value.trim() }, loc.route.name === 'search');

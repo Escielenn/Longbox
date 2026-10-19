@@ -51,6 +51,19 @@ export class SyncedJsonFile<T extends { version: number }> {
     }
   }
 
+  /**
+   * Like fetch, but only downloads when the file changed since this page last
+   * saw it: coming back to the tab costs one small lookup per file instead of
+   * downloading all three (metadata.json runs to megabytes).
+   */
+  async fetchIfChanged(): Promise<T | null | 'unchanged'> {
+    if (this.rev) {
+      const m = await dropbox.getMetadata(this.path);
+      if (m && m['.tag'] === 'file' && m.rev === this.rev) return 'unchanged';
+    }
+    return this.fetch();
+  }
+
   /** Save, merging with whatever another device wrote meanwhile. Resolves with what was written. */
   async save(data: T, merge: (local: T, remote: T) => T): Promise<T> {
     if (this.newer) throw new NewerVersionError(this.path, this.newer);

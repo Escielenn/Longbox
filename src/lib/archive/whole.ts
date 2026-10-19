@@ -5,11 +5,12 @@
  * alone, and shares its format checks with the reader.
  */
 import { BufferSource } from './bytes';
-import { detectFormat, formatName, type ArchiveFormat } from './detect';
+import { detectFormat } from './detect';
 import { sniffImage } from './imageInfo';
 import { decodeXmlBytes, findComicInfo, sortPages } from './peek';
 import { extractRar, listRar } from './rar';
-import { ArchiveError, readZipDirectory, readZipEntry } from './zip';
+import { ArchiveError, formatError } from './errors';
+import { readZipDirectory, readZipEntry } from './zip';
 
 export interface WholeCover {
   name: string;
@@ -20,12 +21,7 @@ export interface WholeCover {
 }
 
 /** Why Longbox can't read a file of this format, or null when it can. */
-export function formatError(format: ArchiveFormat): ArchiveError | null {
-  if (format === 'zip' || format === 'rar4' || format === 'rar5') return null;
-  if (format === '7z') return new ArchiveError('unsupported-format', 'This is a CB7 (7-Zip) file. Longbox reads CBR and CBZ; converting it to CBZ will make it readable.');
-  if (format === 'pdf') return new ArchiveError('unsupported-format', 'This file is a PDF, not a comic archive.');
-  return new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}). It may be damaged or still uploading.`);
-}
+export { formatError };
 
 const noImages = () => new ArchiveError('empty', 'This archive has no images in it.');
 

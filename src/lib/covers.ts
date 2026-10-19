@@ -18,9 +18,8 @@
  */
 import { ArchiveClient, ArchiveWorkerError, backgroundArchive } from './archive/client';
 import { RangedSource } from './archive/bytes';
-import { peekComic, type PeekResult } from './archive/peek';
-import { formatError } from './archive/whole';
-import { ArchiveError } from './archive/zip';
+import { ArchiveError, formatError } from './archive/errors';
+import type { PeekResult } from './archive/peek';
 import { parseComicInfo, type ComicInfo } from './comicInfo';
 import { AuthError } from './dropbox/auth';
 import { dropbox, DropboxError } from './dropbox/api';
@@ -54,6 +53,90 @@ interface Job {
   attempts: number;
 }
 
+/**
+ * Jobs waiting their turn, by file. A heap hands out the most urgent first
+ * (highest priority, then the latest request: what's on screen now), so
+ * queueing 30,000 covers costs a moment rather than seconds of frozen screen.
+ * A bumped or cancelled job leaves a stale heap entry behind, skipped when it
+ * comes up.
+ */
+export class JobQueue {
+  private heap: Array<{ job: Job; seq: number }> = [];
+  private jobs = new Map<string, Job>();
+
+  get size(): number {
+    return this.jobs.size;
+  }
+
+  get(hash: string): Job | undefined {
+    return this.jobs.get(hash);
+  }
+
+  has(hash: string): boolean {
+    return this.jobs.has(hash);
+  }
+
+  values(): IterableIterator<Job> {
+    return this.jobs.values();
+  }
+
+  /** Add a job, or re-file one whose priority or seq changed. */
+  put(job: Job): void {
+    this.jobs.set(job.file.hash, job);
+    this.heap.push({ job, seq: job.seq });
+    this.up(this.heap.length - 1);
+  }
+
+  delete(hash: string): void {
+    this.jobs.delete(hash);
+    if (!this.jobs.size) this.heap = [];
+  }
+
+  take(): Job | undefined {
+    while (this.heap.length) {
+      const top = this.heap[0];
+      const last = this.heap.pop()!;
+      if (this.heap.length) {
+        this.heap[0] = last;
+        this.down(0);
+      }
+      const job = top.job;
+      if (this.jobs.get(job.file.hash) !== job || job.seq !== top.seq) continue; // stale
+      this.jobs.delete(job.file.hash);
+      return job;
+    }
+    return undefined;
+  }
+
+  private before(a: { job: Job; seq: number }, b: { job: Job; seq: number }): boolean {
+    return a.job.priority > b.job.priority || (a.job.priority === b.job.priority && a.seq > b.seq);
+  }
+
+  private up(i: number): void {
+    const h = this.heap;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (!this.before(h[i], h[parent])) break;
+      [h[i], h[parent]] = [h[parent], h[i]];
+      i = parent;
+    }
+  }
+
+  private down(i: number): void {
+    const h = this.heap;
+    for (;;) {
+      const l = 2 * i + 1;
+      const r = l + 1;
+      let best = i;
+      if (l < h.length && this.before(h[l], h[best])) best = l;
+      if (r < h.length && this.before(h[r], h[best])) best = r;
+      if (best === i) return;
+      [h[i], h[best]] = [h[best], h[i]];
+      i = best;
+    }
+  }
+}
+
 interface CoverConfig {
   coversDir: string;
   /** Called when Longbox learned something about a comic. */
@@ -72,8 +155,8 @@ const reasons = new Map<string, string>();
 const inflight = new Set<string>();
 /** Covers being made from a whole-file download, kept apart: the quick job that handed one over mustn't clear its mark. */
 const wholeInflight = new Set<string>();
-const queue: Job[] = [];
-const wholeQueue: Job[] = [];
+const queue = new JobQueue();
+const wholeQueue = new JobQueue();
 let active = 0;
 let wholeActive = 0;
 let seq = 0;
@@ -139,13 +222,15 @@ function busy(hash: string): boolean {
 function enqueue(file: FileEntry, priority: number, manual: boolean, attempts = 0): void {
   if (urls.has(file.hash) || busy(file.hash)) return;
   if (failed.has(file.hash) && !manual) return;
-  const existing = queue.find((j) => j.file.hash === file.hash) ?? wholeQueue.find((j) => j.file.hash === file.hash);
-  if (existing) {
+  const waiting = queue.has(file.hash) ? queue : wholeQueue.has(file.hash) ? wholeQueue : null;
+  const existing = waiting?.get(file.hash);
+  if (waiting && existing) {
     existing.priority = Math.max(existing.priority, priority);
     existing.seq = ++seq;
     existing.manual ||= manual;
+    waiting.put(existing);
   } else {
-    queue.push({ file, priority, seq: ++seq, manual, attempts });
+    queue.put({ file, priority, seq: ++seq, manual, attempts });
   }
   pump();
 }
@@ -153,25 +238,14 @@ function enqueue(file: FileEntry, priority: number, manual: boolean, attempts = 
 /** Drop queued work for covers that scrolled out of view (not ones asked for from Settings). */
 export function cancelCover(hash: string): void {
   for (const q of [queue, wholeQueue]) {
-    const i = q.findIndex((j) => j.file.hash === hash && !j.manual);
-    if (i >= 0) q.splice(i, 1);
+    const job = q.get(hash);
+    if (job && !job.manual) q.delete(hash);
   }
-}
-
-function take(q: Job[]): Job | undefined {
-  if (!q.length) return undefined;
-  let best = 0;
-  for (let i = 1; i < q.length; i++) {
-    const a = q[i];
-    const b = q[best];
-    if (a.priority > b.priority || (a.priority === b.priority && a.seq > b.seq)) best = i;
-  }
-  return q.splice(best, 1)[0];
 }
 
 function pump() {
   while (active < MAX_ACTIVE) {
-    const job = take(queue);
+    const job = queue.take();
     if (!job) return;
     active++;
     inflight.add(job.file.hash);
@@ -219,6 +293,8 @@ async function coverFromStart(file: FileEntry): Promise<'done' | 'whole'> {
   const src = new RangedSource(file.size, async (start, end) => (await dropbox.download(file.id, { range: [start, end] })).bytes, 256 * 1024);
   let peek: PeekResult;
   try {
+    // The unzip and RAR header code loads with the first cover it's needed for, not at startup.
+    const { peekComic } = await import('./archive/peek');
     peek = await peekComic(src, (prefix, want) => backgroundArchive.rarFirst(prefix, want));
   } catch (err) {
     const code = codeOf(err);
@@ -264,7 +340,7 @@ function queueWhole(job: Job) {
     return;
   }
   if (wholeInflight.has(file.hash)) return;
-  if (!wholeQueue.some((j) => j.file.hash === file.hash)) wholeQueue.push({ ...job, seq: ++seq });
+  if (!wholeQueue.has(file.hash)) wholeQueue.put({ ...job, seq: ++seq });
   pumpWhole();
 }
 
@@ -280,7 +356,7 @@ function wholeArchive(): ArchiveClient {
 
 function pumpWhole() {
   while (wholeActive < 1) {
-    const job = take(wholeQueue);
+    const job = wholeQueue.take();
     if (!job) {
       if (wholeWorker && !wholeIdle) {
         wholeIdle = setTimeout(() => {
@@ -694,7 +770,7 @@ export function stopFindingCovers(): void {
   if (!bulk) return;
   const pending = bulk.pending;
   for (const q of [queue, wholeQueue]) {
-    for (let i = q.length - 1; i >= 0; i--) if (q[i].manual && pending.has(q[i].file.hash)) q.splice(i, 1);
+    for (const job of [...q.values()]) if (job.manual && pending.has(job.file.hash)) q.delete(job.file.hash);
   }
   for (const h of [...pending.keys()]) if (!busy(h)) pending.delete(h);
   bulk.total = bulk.done + pending.size;

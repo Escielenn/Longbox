@@ -27,11 +27,19 @@ interface ZipSession {
   pages: string[];
 }
 
+/** An unpacked page, kept as a Blob: out of this worker's heap, which a big omnibus would otherwise fill. */
+interface StoredPage {
+  blob: Blob;
+  mime: string;
+  width: number;
+  height: number;
+}
+
 interface RarSession {
   kind: 'rar';
   pages: string[];
-  files: Map<string, Uint8Array>;
-  waiters: Map<string, Array<{ resolve: (b: Uint8Array) => void; reject: (e: Error) => void }>>;
+  files: Map<string, StoredPage>;
+  waiters: Map<string, Array<{ resolve: (p: StoredPage) => void; reject: (e: Error) => void }>>;
   done: boolean;
   error: Error | null;
   cancelled: boolean;
@@ -89,8 +97,10 @@ async function open(session: string, data: ArrayBuffer): Promise<OpenResult> {
           post({ type: 'event', session, event: 'comicinfo', xml: decodeXmlBytes(bytes) });
           return;
         }
-        s.files.set(name, bytes);
-        for (const w of s.waiters.get(name) ?? []) w.resolve(bytes);
+        const info = sniffImage(bytes, name);
+        const stored: StoredPage = { blob: new Blob([bytes as BlobPart], { type: info.mime }), mime: info.mime, width: info.width, height: info.height };
+        s.files.set(name, stored);
+        for (const w of s.waiters.get(name) ?? []) w.resolve(stored);
         s.waiters.delete(name);
         extracted++;
         post({ type: 'event', session, event: 'progress', extracted, total: pages.length });
@@ -115,29 +125,27 @@ async function open(session: string, data: ArrayBuffer): Promise<OpenResult> {
   throw formatError(format) ?? new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}).`);
 }
 
-async function getPageBytes(session: string, index: number): Promise<{ name: string; bytes: Uint8Array }> {
+async function page(session: string, index: number): Promise<PageResult> {
   const s = sessions.get(session);
   if (!s) throw new Error('That comic is no longer open.');
   const name = s.pages[index];
   if (name == null) throw new Error(`Page ${index + 1} doesn’t exist.`);
-  if (s.kind === 'zip') return { name, bytes: await readZipEntry(s.src, s.entries.get(name)!) };
-  const ready = s.files.get(name);
-  if (ready) return { name, bytes: ready };
-  if (s.error) throw s.error;
-  if (s.done) throw new Error(`“${name}” wasn’t found in the archive.`);
-  const bytes = await new Promise<Uint8Array>((resolve, reject) => {
-    const list = s.waiters.get(name) ?? [];
-    list.push({ resolve, reject });
-    s.waiters.set(name, list);
-  });
-  return { name, bytes };
-}
-
-async function page(session: string, index: number): Promise<PageResult> {
-  const { name, bytes } = await getPageBytes(session, index);
-  const info = sniffImage(bytes, name);
-  const blob = new Blob([bytes as BlobPart], { type: info.mime });
-  return { index, name, blob, mime: info.mime, width: info.width, height: info.height };
+  if (s.kind === 'zip') {
+    const bytes = await readZipEntry(s.src, s.entries.get(name)!);
+    const info = sniffImage(bytes, name);
+    return { index, name, blob: new Blob([bytes as BlobPart], { type: info.mime }), mime: info.mime, width: info.width, height: info.height };
+  }
+  let stored = s.files.get(name);
+  if (!stored) {
+    if (s.error) throw s.error;
+    if (s.done) throw new Error(`“${name}” wasn’t found in the archive.`);
+    stored = await new Promise<StoredPage>((resolve, reject) => {
+      const list = s.waiters.get(name) ?? [];
+      list.push({ resolve, reject });
+      s.waiters.set(name, list);
+    });
+  }
+  return { index, name, blob: stored.blob, mime: stored.mime, width: stored.width, height: stored.height };
 }
 
 function close(session: string) {

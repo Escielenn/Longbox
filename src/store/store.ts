@@ -195,6 +195,8 @@ interface StoreActions {
   flush(): Promise<void>;
   /** Write the local copy now and send pending changes to Dropbox (before the page goes away). */
   saveNow(): Promise<void>;
+  /** The reader closed: bring the library up to date with the pages just read. */
+  settleReading(): void;
 }
 
 export type Store = StoreData & StoreActions;
@@ -240,6 +242,16 @@ let scanGen = 0;
 let blockedByNewer = false;
 /** The cached library has been read in, so writing the local copy can't overwrite it with an empty one. */
 let cacheLoaded = false;
+type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection';
+const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection'];
+/**
+ * What the device's copy holds now, part by part. Every change makes a new
+ * object, so a save writes only the parts that differ: a page turn writes the
+ * reading state, not megabytes of metadata.
+ */
+let persisted: Partial<Record<PersistedPart, unknown>> = {};
+/** A rebuild waiting for page turns to stop (see recordPage). */
+let readingRebuildTimer: ReturnType<typeof setTimeout> | null = null;
 /**
  * Bumped when this device lets go of an account (Disconnect, or a different
  * account connecting). Work that started before then (a pull from Dropbox, a
@@ -261,6 +273,8 @@ export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
     if (rebuildTimer) clearTimeout(rebuildTimer);
     rebuildTimer = null;
+    if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
+    readingRebuildTimer = null;
     const { files, meta, state, collection } = get();
     set({
       library: buildLibrary({
@@ -324,17 +338,19 @@ export const useStore = create<Store>()((set, get) => {
     if (gen !== sessionGen) return;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = null;
-    const { files, cursors, state, meta, collection } = get();
-    const entries: Array<[string, unknown]> = [
-      ['files', files],
-      ['cursors', cursors],
-      ['state', state],
-      ['meta', meta],
-      ['collection', collection],
-    ];
+    const current = get();
+    const entries: Array<[string, unknown]> = [];
+    const written: Partial<Record<PersistedPart, unknown>> = {};
+    for (const part of PERSISTED_PARTS) {
+      if (current[part] === persisted[part]) continue;
+      entries.push([part, current[part]]);
+      written[part] = current[part];
+    }
+    if (!entries.length) return;
     // Every local copy says whose library it is, so it can never be handed to another account.
     if (dropbox.accountId) entries.push([OWNER_KEY, dropbox.accountId]);
-    return kvSetMany(entries);
+    await kvSetMany(entries);
+    if (gen === sessionGen) persisted = { ...persisted, ...written };
   }
 
   /** Has this device's library anything in it worth keeping apart from another account's? */
@@ -469,6 +485,9 @@ export const useStore = create<Store>()((set, get) => {
     collectionFile.reset();
     forgetCustomCovers();
     resetRemoteCoverIndex();
+    persisted = {};
+    if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
+    readingRebuildTimer = null;
     // Memory first, then the device's copy: nothing can save the old library back in between.
     set({
       files: [],
@@ -525,30 +544,53 @@ export const useStore = create<Store>()((set, get) => {
     }, delay);
   }
 
-  function updateState(mutate: (s: SyncedState) => SyncedState, rebuild: 'now' | 'later' = 'now') {
+  function updateState(mutate: (s: SyncedState) => SyncedState, rebuild: 'now' | 'later' | 'reading' = 'now') {
     set({ state: mutate(get().state) });
     if (rebuild === 'now') rebuildNow();
-    else rebuildSoon(1500);
+    else if (rebuild === 'later') rebuildSoon(1500);
+    else {
+      // Turning pages: the library behind the reader is out of sight, so it's rebuilt once the
+      // pages stop for a while, or when the reader closes (settleReading), not after every turn.
+      if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
+      readingRebuildTimer = setTimeout(() => {
+        readingRebuildTimer = null;
+        rebuildNow();
+      }, 20_000);
+    }
     persistLocal();
     scheduleStateSave(rebuild === 'now' ? 2500 : 6000);
   }
 
-  async function pullRemote() {
+  /**
+   * Fetch the three synced files and merge them in. `onlyChanged` (coming back to the tab) skips a
+   * file Dropbox still has at the revision this page last saw: nothing new in it, and anything
+   * this device changed since is already waiting to be saved.
+   */
+  async function pullRemote(onlyChanged = false) {
     const gen = sessionGen;
-    const [remoteState, remoteMeta, remoteCollection] = await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch()]);
+    const [rs, rm, rc] = onlyChanged
+      ? await Promise.all([stateFile.fetchIfChanged(), metaFile.fetchIfChanged(), collectionFile.fetchIfChanged()])
+      : await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch()]);
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
-    if (remoteState) set({ state: mergeState(get().state, remoteState) });
-    if (remoteMeta) set({ meta: mergeMeta(get().meta, remoteMeta) });
-    if (remoteCollection) set({ collection: mergeCollection(get().collection, remoteCollection) });
-    // Push anything this device changed while it was offline or away.
-    if (stateHasNews(get().state, remoteState)) stateDirty = true;
-    if (metaHasNews(get().meta, remoteMeta)) metaDirty = true;
-    if (collectionHasNews(get().collection, remoteCollection)) collectionDirty = true;
+    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged') return;
+    if (rs !== 'unchanged') {
+      if (rs) set({ state: mergeState(get().state, rs) });
+      // Push anything this device changed while it was offline or away.
+      if (stateHasNews(get().state, rs)) stateDirty = true;
+    }
+    if (rm !== 'unchanged') {
+      if (rm) set({ meta: mergeMeta(get().meta, rm) });
+      if (metaHasNews(get().meta, rm)) metaDirty = true;
+    }
+    if (rc !== 'unchanged') {
+      if (rc) set({ collection: mergeCollection(get().collection, rc) });
+      if (collectionHasNews(get().collection, rc)) collectionDirty = true;
+    }
     rebuildNow();
     persistLocal();
-    void refreshCustomCovers(get().files);
+    if (rm !== 'unchanged') void refreshCustomCovers(get().files);
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
     if (collectionDirty) scheduleCollectionSave(1500);
@@ -560,7 +602,7 @@ export const useStore = create<Store>()((set, get) => {
     if (Date.now() - lastPull < 15_000) return;
     refreshing = true;
     try {
-      await pullRemote();
+      await pullRemote(true);
       resetRemoteCoverIndex();
       await get().rescan();
     } catch {
@@ -692,6 +734,17 @@ export const useStore = create<Store>()((set, get) => {
         scan: { ...get().scan, lastScan: lastScan ?? null },
       });
       cacheLoaded = true;
+      {
+        const loaded = get();
+        // Only what came from the device counts as saved there; a fresh start writes everything once.
+        persisted = {
+          files: files ? loaded.files : undefined,
+          cursors: cursors ? loaded.cursors : undefined,
+          state: state && isSyncedState(state) ? loaded.state : undefined,
+          meta: meta && isSyncedMeta(meta) ? loaded.meta : undefined,
+          collection: collection && isSyncedCollection(collection) ? loaded.collection : undefined,
+        };
+      }
       rebuildNow();
 
       if (!getAppKey()) {
@@ -841,7 +894,7 @@ export const useStore = create<Store>()((set, get) => {
         p: file?.path ?? prev?.p,
       };
       // Page turns don't need the library rebuilt on the spot; finishing an issue does.
-      updateState((s) => ({ ...s, reading: { ...s.reading, [fileId]: rec } }), finished && !prev?.read ? 'now' : 'later');
+      updateState((s) => ({ ...s, reading: { ...s.reading, [fileId]: rec } }), finished && !prev?.read ? 'now' : 'reading');
     },
 
     markRead(fileIds, read) {
@@ -1153,6 +1206,10 @@ export const useStore = create<Store>()((set, get) => {
         collectionSaveTimer = null;
       }
       await Promise.all([saveState(), saveMeta(), saveCollection()]);
+    },
+
+    settleReading() {
+      if (readingRebuildTimer) rebuildNow();
     },
 
     async saveNow() {

@@ -6,7 +6,7 @@
 import { naturalCompare } from '../naturalSort';
 import type { ByteSource } from './bytes';
 import { detectFormat, isImageName, type ArchiveFormat } from './detect';
-import { rarFormatOf, stripRar5Locator, walkRarBlocks, type RarEntry } from './rar';
+import { rarFormatOf, stripRar5Locator, walkRarBlocks, type RarEntry } from './rarHeaders';
 import { readZipDirectory, readZipEntry, ArchiveError } from './zip';
 import { mimeFromName } from './imageInfo';
 

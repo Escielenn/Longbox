@@ -327,16 +327,24 @@ export function parseSeriesFolder(folder: string): ParsedFolder {
   return { name: cleanSeries(name.replace(/_/g, ' ')), volumeYear, volume };
 }
 
-/** Key used to decide whether two names refer to the same series. */
+const seriesKeys = new Map<string, string>();
+
+/** Key used to decide whether two names refer to the same series (remembered: every rebuild asks for thousands). */
 export function seriesKey(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/['’`]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(/^the\s+/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let key = seriesKeys.get(name);
+  if (key === undefined) {
+    key = name
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/&/g, ' and ')
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/^the\s+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (seriesKeys.size > 100_000) seriesKeys.clear();
+    seriesKeys.set(name, key);
+  }
+  return key;
 }

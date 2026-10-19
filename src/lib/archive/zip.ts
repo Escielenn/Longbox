@@ -5,6 +5,7 @@
  * requests instead of a full download).
  */
 import { inflateSync } from 'fflate';
+import { ArchiveError } from './errors';
 import type { ByteSource } from './bytes';
 
 export interface ZipEntry {
@@ -18,14 +19,7 @@ export interface ZipEntry {
   isDir: boolean;
 }
 
-export class ArchiveError extends Error {
-  constructor(
-    readonly code: 'not-archive' | 'encrypted' | 'unsupported-compression' | 'corrupt' | 'unsupported-format' | 'empty',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { ArchiveError };
 
 const EOCD_SIG = 0x06054b50;
 const EOCD64_LOCATOR_SIG = 0x07064b50;

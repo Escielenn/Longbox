@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelCover, coverFailed, coverProblem, coverUrl, requestCover, subscribeCover } from '../lib/covers';
+import { watchVisibility } from '../lib/sharedObserver';
 import type { FileEntry } from '../lib/types';
 
 /**
@@ -26,18 +27,13 @@ export function useCover(file: FileEntry | null | undefined, priority = 0) {
       requestCover(file, priority);
       return unsub;
     }
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) requestCover(file, priority);
-          else cancelCover(file.hash);
-        }
-      },
-      { rootMargin: '300px' },
-    );
-    io.observe(el);
+    // One observer shared by every cover on the page (a run can have a thousand issues).
+    const stop = watchVisibility(el, (visible) => {
+      if (visible) requestCover(file, priority);
+      else cancelCover(file.hash);
+    });
     return () => {
-      io.disconnect();
+      stop();
       unsub();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

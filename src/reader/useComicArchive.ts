@@ -15,10 +15,23 @@ export interface LoadedPage {
 }
 
 export type ArchiveStatus =
+  | { phase: 'confirm'; size: number }
   | { phase: 'downloading'; loaded: number; total: number }
   | { phase: 'opening' }
   | { phase: 'ready' }
   | { phase: 'error'; message: string };
+
+/** Over this, opening a comic on a phone asks first: unpacking it can take more memory than a phone tab gets. */
+export const PHONE_CONFIRM_BYTES = 200 * 1024 * 1024;
+
+/** A phone (or a small, low-memory tablet), where a huge comic can close the tab. */
+function phoneLike(): boolean {
+  if (typeof matchMedia !== 'function' || typeof window === 'undefined') return false;
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const small = Math.min(window.screen?.width ?? 0, window.screen?.height ?? 0) < 820;
+  const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+  return coarse && (small || lowMemory);
+}
 
 /**
  * Downloads a comic (or takes it from this device's cache), opens it in the
@@ -35,9 +48,14 @@ export function useComicArchive(file: FileEntry | null) {
   const [extract, setExtract] = useState<{ done: number; total: number } | null>(null);
   const recordMeta = useStore((s) => s.recordMeta);
   const budgetMB = useStore((s) => s.local.archiveCacheMB);
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
   useEffect(() => {
     if (!file) return;
+    if (file.size > PHONE_CONFIRM_BYTES && confirmedFor !== file.id && phoneLike()) {
+      setStatus({ phase: 'confirm', size: file.size });
+      return;
+    }
     const id = `${file.id}:${Date.now()}`;
     session.current = id;
     const abort = new AbortController();
@@ -99,7 +117,7 @@ export function useComicArchive(file: FileEntry | null) {
       if (session.current === id) session.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file?.id, file?.hash]);
+  }, [file?.id, file?.hash, confirmedFor]);
 
   const requestPage = useCallback(
     (index: number): Promise<LoadedPage> | null => {
@@ -135,5 +153,10 @@ export function useComicArchive(file: FileEntry | null) {
     [file],
   );
 
-  return { status, pageCount, pages, requestPage, extract };
+  /** Open a huge comic on a phone after all. */
+  const confirmOpen = useCallback(() => {
+    if (file) setConfirmedFor(file.id);
+  }, [file]);
+
+  return { status, pageCount, pages, requestPage, extract, confirmOpen };
 }

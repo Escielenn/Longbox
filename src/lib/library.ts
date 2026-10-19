@@ -365,6 +365,21 @@ interface Identity {
   override: ComicOverride | null;
 }
 
+const identities = new WeakMap<FileEntry, { meta: ComicMeta | undefined; override: ComicOverride | undefined; id: Identity }>();
+
+/**
+ * identify(), remembered per file between rebuilds: a page read or a rating
+ * changes nothing here, so the name parsing isn't redone for every file. A
+ * copy each time, since grouping settles volumes in place.
+ */
+function identifyOnce(file: FileEntry, meta: ComicMeta | undefined, override: ComicOverride | undefined): Identity {
+  const hit = identities.get(file);
+  if (hit && hit.meta === meta && hit.override === override) return { ...hit.id };
+  const id = identify(file, meta, override);
+  identities.set(file, { meta, override, id: { ...id } });
+  return id;
+}
+
 function identify(file: FileEntry, meta: ComicMeta | undefined, override: ComicOverride | undefined): Identity {
   const parsed = parseComicFilename(file.name);
   const segments = file.path.split('/').filter(Boolean);
@@ -514,7 +529,7 @@ export function compareComics(a: Comic, b: Comic): number {
 }
 
 export function buildLibrary(input: LibraryInput): Library {
-  const ids = input.files.map((f) => identify(f, input.meta[f.hash], input.comicOverrides[f.id]));
+  const ids = input.files.map((f) => identifyOnce(f, input.meta[f.hash], input.comicOverrides[f.id]));
 
   // Notes filed by series, and by the file they were made on (to follow renames).
   const notesBySeries = new Map<string, Map<string, IssueNote>>();
@@ -1133,8 +1148,17 @@ function buildCharacters(comics: Comic[], series: Series[]): CharacterEntry[] {
     .sort((a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)));
 }
 
+const creatorKeys = new Map<string, string>();
+
+/** The key a creator or character is filed under (remembered: every rebuild asks for tens of thousands). */
 export function creatorKey(name: string): string {
-  return name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  let key = creatorKeys.get(name);
+  if (key === undefined) {
+    key = name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (creatorKeys.size > 100_000) creatorKeys.clear();
+    creatorKeys.set(name, key);
+  }
+  return key;
 }
 
 /** Index creators by surname, the way a book index does. */

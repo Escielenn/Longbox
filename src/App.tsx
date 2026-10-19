@@ -5,21 +5,24 @@ import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
 import { useDocumentTitle } from './hooks/useDocumentTitle';
-import { Reader } from './reader/Reader';
 import { closeReader, useLocation } from './router';
 import { useStore } from './store/store';
-import { BookmarksView } from './views/BookmarksView';
-import { CreatorsView } from './views/CreatorsView';
-import { CreatorView } from './views/CreatorView';
-import { GapsView } from './views/GapsView';
 import { HomeView } from './views/HomeView';
 import { FoldersView, SetupView, WelcomeView } from './views/Onboarding';
-import { SearchView } from './views/SearchView';
-import { SeriesListView } from './views/SeriesListView';
-import { SeriesView } from './views/SeriesView';
-import { SettingsView } from './views/SettingsView';
 
-// Loaded when first opened, to keep the first load small.
+// Home comes with the first load; every other screen, the reader and search
+// load when first opened (from the offline copy, so it's quick), which keeps
+// the first load small.
+const loadReader = () => import('./reader/Reader');
+const Reader = lazy(() => loadReader().then((m) => ({ default: m.Reader })));
+const SeriesListView = lazy(() => import('./views/SeriesListView').then((m) => ({ default: m.SeriesListView })));
+const SeriesView = lazy(() => import('./views/SeriesView').then((m) => ({ default: m.SeriesView })));
+const CreatorsView = lazy(() => import('./views/CreatorsView').then((m) => ({ default: m.CreatorsView })));
+const CreatorView = lazy(() => import('./views/CreatorView').then((m) => ({ default: m.CreatorView })));
+const GapsView = lazy(() => import('./views/GapsView').then((m) => ({ default: m.GapsView })));
+const BookmarksView = lazy(() => import('./views/BookmarksView').then((m) => ({ default: m.BookmarksView })));
+const SearchView = lazy(() => import('./views/SearchView').then((m) => ({ default: m.SearchView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 const StorylinesView = lazy(() => import('./views/StorylinesView').then((m) => ({ default: m.StorylinesView })));
 const StorylineView = lazy(() => import('./views/StorylineView').then((m) => ({ default: m.StorylineView })));
 const CharactersView = lazy(() => import('./views/CharactersView').then((m) => ({ default: m.CharactersView })));
@@ -41,9 +44,16 @@ function Routes() {
     if (!loc.read) window.scrollTo({ top: 0 });
   }, [loc.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (r.name === 'home') return <HomeView />;
+  return (
+    <Suspense fallback={null}>
+      <Screen route={r} />
+    </Suspense>
+  );
+}
+
+function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['route'], { name: 'home' }> }) {
   switch (r.name) {
-    case 'home':
-      return <HomeView />;
     case 'series':
       return <SeriesListView />;
     case 'seriesDetail':
@@ -53,29 +63,13 @@ function Routes() {
     case 'creatorDetail':
       return <CreatorView creator={r.key} />;
     case 'storylines':
-      return (
-        <Suspense fallback={null}>
-          <StorylinesView />
-        </Suspense>
-      );
+      return <StorylinesView />;
     case 'storylineDetail':
-      return (
-        <Suspense fallback={null}>
-          <StorylineView storylineKey={r.key} />
-        </Suspense>
-      );
+      return <StorylineView storylineKey={r.key} />;
     case 'characters':
-      return (
-        <Suspense fallback={null}>
-          <CharactersView />
-        </Suspense>
-      );
+      return <CharactersView />;
     case 'characterDetail':
-      return (
-        <Suspense fallback={null}>
-          <CharacterView characterKey={r.key} />
-        </Suspense>
-      );
+      return <CharacterView characterKey={r.key} />;
     case 'gaps':
       return <GapsView />;
     case 'bookmarks':
@@ -92,6 +86,13 @@ export function App() {
   const loc = useLocation();
   useTheme();
   useDocumentTitle();
+
+  // Fetch the reader's code while idle once the library is showing, so the first comic opens at once.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 1500));
+    idle(() => void loadReader().catch(() => undefined));
+  }, [phase]);
 
   useEffect(() => {
     void useStore.getState().boot();
@@ -142,7 +143,17 @@ export function App() {
             </div>
           )}
         >
-          <Reader fileId={loc.read} startAt={loc.page} />
+          <Suspense
+            fallback={
+              <div className="reader reader-bg-ink" role="dialog" aria-modal="true" aria-label="Reader">
+                <div className="reader-message">
+                  <p>Opening</p>
+                </div>
+              </div>
+            }
+          >
+            <Reader fileId={loc.read} startAt={loc.page} />
+          </Suspense>
         </ErrorBoundary>
       ) : null}
       <ToastHost />

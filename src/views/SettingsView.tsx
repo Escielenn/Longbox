@@ -52,7 +52,30 @@ function CoversSection() {
   const [progress, setProgress] = useState<BulkProgress | null>(() => bulkProgress());
   const [cleared, setCleared] = useState(0);
 
-  useEffect(() => subscribeBulk(setProgress), []);
+  // Progress shows once a second at most (and at once when the run ends): a run over thousands of
+  // comics would otherwise redraw this section, and recount covers, for every cover made.
+  useEffect(() => {
+    let last = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let latest: BulkProgress | null = null;
+    const flush = () => {
+      timer = null;
+      last = Date.now();
+      setProgress(latest);
+    };
+    const unsubscribe = subscribeBulk((p) => {
+      latest = p;
+      if (!p?.running) {
+        if (timer) clearTimeout(timer);
+        flush();
+      } else if (Date.now() - last >= 1000) flush();
+      else if (!timer) timer = setTimeout(flush, 1000 - (Date.now() - last));
+    });
+    return () => {
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
   useEffect(() => {
     let live = true;
     void countCovers(files).then((c) => live && setCounts(c));

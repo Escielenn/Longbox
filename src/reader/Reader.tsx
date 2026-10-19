@@ -98,7 +98,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const toggleBookmark = useStore((s) => s.toggleBookmark);
   const removeBookmark = useStore((s) => s.removeBookmark);
   const setIssueNotes = useStore((s) => s.setIssueNotes);
-  const { status, pageCount, pages, requestPage, extract } = useComicArchive(comic.file);
+  const { status, pageCount, pages, requestPage, extract, confirmOpen } = useComicArchive(comic.file);
   const vp = useViewport();
 
   // A bookmark says where to open; otherwise pick up where you left off.
@@ -120,6 +120,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     const opener = readerOpenedFrom();
     rootRef.current?.focus({ preventScroll: true });
     return () => {
+      // The pages just read show on the library behind.
+      useStore.getState().settleReading();
       setTimeout(() => {
         if (document.querySelector('.reader')) return; // the next issue took its place
         if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
@@ -634,7 +636,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       onPointerLeave={(e) => e.pointerType !== 'touch' && leaveEdge()}
     >
       {!ready ? (
-        <ReaderLoading status={status} cover={cover} title={title} fileSize={comic.file.size} />
+        <ReaderLoading status={status} cover={cover} title={title} fileSize={comic.file.size} onConfirm={confirmOpen} />
       ) : continuous ? (
         <ContinuousPages
           pageCount={pageCount}
@@ -878,7 +880,19 @@ function PageImage({ page, index, pageCount, extract }: { page: LoadedPage | nul
   );
 }
 
-function ReaderLoading({ status, cover, title, fileSize }: { status: ReturnType<typeof useComicArchive>['status']; cover: string | undefined; title: string; fileSize: number }) {
+function ReaderLoading({
+  status,
+  cover,
+  title,
+  fileSize,
+  onConfirm,
+}: {
+  status: ReturnType<typeof useComicArchive>['status'];
+  cover: string | undefined;
+  title: string;
+  fileSize: number;
+  onConfirm: () => void;
+}) {
   return (
     <div className="reader-loading">
       {cover ? <img className="reader-loading-cover" src={cover} alt="" /> : null}
@@ -892,6 +906,21 @@ function ReaderLoading({ status, cover, title, fileSize }: { status: ReturnType<
             <p>
               Downloading {bytes(status.loaded)} of {bytes(status.total || fileSize)}
             </p>
+          </>
+        ) : status.phase === 'confirm' ? (
+          <>
+            <p>
+              This comic is {bytes(status.size)}. Opening a file this big can take more memory than a phone browser allows, which may close the tab. It’s
+              safer on a computer.
+            </p>
+            <div className="button-row">
+              <button type="button" className="button button-primary" onClick={onConfirm} autoFocus>
+                Open anyway
+              </button>
+              <button type="button" className="button" onClick={closeReader}>
+                Cancel
+              </button>
+            </div>
           </>
         ) : status.phase === 'error' ? (
           <>

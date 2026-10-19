@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const files = new Map<string, { body: string; rev: number }>();
 const uploads: string[] = [];
+const downloads: string[] = [];
 
 vi.mock('./api', () => {
   class DropboxError extends Error {
@@ -23,11 +24,15 @@ vi.mock('./api', () => {
     DropboxError,
     dropbox: {
       download: async (path: string) => {
+        downloads.push(path);
         const f = files.get(path);
         if (!f) throw new DropboxError('nf', 409, 'path/not_found/');
         return { bytes: new TextEncoder().encode(f.body), meta: { rev: String(f.rev) } };
       },
-      getMetadata: async () => null,
+      getMetadata: async (path: string) => {
+        const f = files.get(path);
+        return f ? { '.tag': 'file', rev: String(f.rev) } : null;
+      },
       upload: async (path: string, body: string, mode: 'add' | { rev: string }) => {
         const f = files.get(path);
         const want = mode === 'add' ? null : mode.rev;
@@ -83,5 +88,21 @@ describe('SyncedJsonFile and newer versions (D7)', () => {
     await file.fetch();
     await file.save(emptyState(), mergeState);
     expect(uploads).toEqual(['/s.json']);
+  });
+});
+
+describe('coming back to the tab (P4)', () => {
+  it('downloads a file again only when Dropbox has a newer revision', async () => {
+    const { SyncedJsonFile } = await import('./syncFile');
+    const path = '/Apps/Longbox/rev-check.json';
+    files.set(path, { body: JSON.stringify({ version: 1, n: 1 }), rev: 4 });
+    const f = new SyncedJsonFile<{ version: number; n: number }>(path, (x): x is { version: number; n: number } => typeof x === 'object' && x !== null);
+    downloads.length = 0;
+    expect(await f.fetch()).toEqual({ version: 1, n: 1 });
+    expect(await f.fetchIfChanged()).toBe('unchanged');
+    expect(downloads).toEqual([path]);
+    files.set(path, { body: JSON.stringify({ version: 1, n: 2 }), rev: 5 });
+    expect(await f.fetchIfChanged()).toEqual({ version: 1, n: 2 });
+    expect(downloads).toEqual([path, path]);
   });
 });

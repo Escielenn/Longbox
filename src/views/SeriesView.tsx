@@ -134,6 +134,41 @@ function CreditRows({ series }: { series: Series }) {
   );
 }
 
+/** How many tiles a long run draws at once; the rest follow while the browser is idle. */
+const GRID_STEP = 120;
+
+/**
+ * The run's tiles. A long run (Detective Comics has over 1,000 issues) draws a
+ * few screens' worth first and the rest in steps while idle, so the page opens
+ * at once instead of waiting for every tile.
+ */
+function RunGrid({ series, items }: { series: Series; items: GridItem[] }) {
+  const [shown, setShown] = useState(GRID_STEP);
+  useEffect(() => {
+    if (shown >= items.length) return;
+    const idle = window.requestIdleCallback ?? ((fn: () => void) => window.setTimeout(fn, 50));
+    const cancel = window.cancelIdleCallback ?? window.clearTimeout;
+    const id = idle(() => setShown((n) => n + GRID_STEP));
+    return () => cancel(id);
+  }, [shown, items.length]);
+  const drawn = items.length > shown ? items.slice(0, shown) : items;
+  return (
+    <div className="issue-grid">
+      {drawn.map((item) =>
+        item.kind === 'comic' ? (
+          <div key={item.comic.id} id={`issue-${item.comic.id}`} className="issue-cell">
+            <IssueTile comic={item.comic} />
+          </div>
+        ) : (
+          <div key={`gap-${item.cells[0].key}`} className={`issue-cell${item.cells.length > 1 ? ' issue-cell-wide' : ''}`}>
+            <GapTile series={series} cells={item.cells} />
+          </div>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const series = useStore((s) => s.library.seriesByKey.get(seriesKey));
   const markRead = useStore((s) => s.markRead);
@@ -451,19 +486,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
             {lookups.pausedUntil ? `. ${pausedText(lookups)}` : ''}
           </p>
         ) : null}
-        <div className="issue-grid">
-          {visible.map((item) =>
-            item.kind === 'comic' ? (
-              <div key={item.comic.id} id={`issue-${item.comic.id}`} className="issue-cell">
-                <IssueTile comic={item.comic} />
-              </div>
-            ) : (
-              <div key={`gap-${item.cells[0].key}`} className={`issue-cell${item.cells.length > 1 ? ' issue-cell-wide' : ''}`}>
-                <GapTile series={series} cells={item.cells} />
-              </div>
-            ),
-          )}
-        </div>
+        <RunGrid key={`${series.key}|${filter}`} series={series} items={visible} />
         {!visible.length ? <p className="muted">Nothing here with that filter.</p> : null}
         {series.cv && series.cvCovers && run.missing.some((c) => series.cvCovers![c.key]) ? (
           <p className="cv-credit">
