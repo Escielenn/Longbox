@@ -3,6 +3,17 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.5.0-beta.4 (2026-10-19)
+
+- Reading lists changed on two devices before they synced keep what both did: the issues added on each, one taken out on either, a new name, and the moves.
+- Undo after taking an issue out of a list puts it back where it was, and a list that names an issue twice shows it once, so Next in goes forward.
+- A storyline you put in your own order keeps it once Longbox fetches the whole storyline from ComicVine.
+- Offline reading: an issue two downloads share stays for both, two tabs downloading at once keep each other's copies, Remove all offline copies clears everything, and a dropped connection tries again by itself.
+- Turning to the next issue while it's still downloading ahead waits for that download instead of starting another, and closing the reader stops it. On a phone, a comic over 200 MB isn't downloaded ahead.
+- Matching from your files' tags waits for a connection instead of skipping series, leaves alone a series you matched by hand meanwhile, and won't match a series to one with a different name.
+- A CBR whose cover is stored last gets its quick cover from that page alone, without reading the archive up to it.
+- Moving issues with the keyboard keeps your place, and taking one out moves to the next. The download progress in Settings no longer reads out every percent.
+
 ## 1.5.0-beta.3 (2026-10-19)
 
 - Reading lists: import community reading orders as CBL files (the format ComicRack, Kavita and Komga use), make your own from any issue's or series' ⋯ menu, or save a storyline as a list. Drag issues into the order you want, read on with "Next in", and save a list back out as a CBL file. Lists sync to your other devices.
