@@ -896,6 +896,9 @@ mark {
 
 .page {
   display: grid;
+  /* minmax(0, 1fr), not the default auto: a sideways shelf would otherwise
+     stretch the column (and the whole page) to the width of all its tiles. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 32px;
 }
 
@@ -4921,4 +4924,153 @@ a.order-title:hover {
   .order-row.is-missing .order-actions:empty {
     display: none;
   }
+}
+
+/* When part of the app fails: what happened and a way out. */
+.crash {
+  display: grid;
+  gap: 12px;
+  max-width: 560px;
+  margin: 12vh auto;
+  padding: 24px var(--gutter);
+}
+
+.crash h1 {
+  font-family: var(--font-display);
+  font-size: 28px;
+}
+
+.crash-page {
+  margin: 24px 0;
+  padding: 24px;
+  background: var(--card);
+  border: 1.5px solid var(--line-strong);
+}
+
+.crash-detail code {
+  font-size: 13px;
+  word-break: break-word;
+  color: var(--ink-3);
+}
+
+.reader-crash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: auto;
+  background: var(--desk);
+  color: var(--ink);
+}
+
+/* A new version is installed and waiting for a reload. */
+.update-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1.5px solid var(--ballpoint);
+  font-size: 15px;
+}
+
+.update-banner > span {
+  flex: 1 1 240px;
+}
+
+/* ComicVine self-test (Settings). */
+.self-test {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.self-test-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+
+.self-test-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 14px;
+}
+
+.self-test-item p {
+  margin: 2px 0 0;
+}
+
+.self-test-item details {
+  margin-top: 4px;
+}
+
+.self-test-item summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
+.self-test-item ul {
+  margin: 6px 0 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.self-test-item code {
+  font-size: 12.5px;
+  word-break: break-word;
+}
+
+.self-test-mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border: 1.5px solid var(--line-strong);
+  color: var(--ink-3);
+}
+
+.self-test-item.is-ok .self-test-mark {
+  border-color: var(--ballpoint);
+  color: var(--ballpoint);
+}
+
+.self-test-item.is-problem .self-test-mark {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.self-test-item.is-running .self-test-mark .icon {
+  animation: spin 1.2s linear infinite;
+}
+
+/* What's new. */
+.whats-new-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 15px;
+}
+
+.whats-new-earlier {
+  margin-top: 16px;
+}
+
+.whats-new-earlier summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.whats-new-earlier h3 {
+  margin: 14px 0 8px;
+  font-size: 15px;
 }

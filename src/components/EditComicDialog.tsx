@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { CREATOR_ROLES, ROLE_LABELS, splitList, type CreatorRole, type Creators } from '../lib/comicInfo';
+import { CREATOR_ROLES, ROLE_LABELS } from '../lib/comicInfo';
+import { EDIT_ROLES, editPatch, type EditForm } from '../lib/editComic';
 import type { Comic } from '../lib/library';
 import { parseComicFilename, parseSeriesFolder } from '../lib/parseFilename';
 import { useStore } from '../store/store';
@@ -7,39 +8,37 @@ import { Icon } from './Icon';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 
-const EDIT_ROLES: CreatorRole[] = ['writer', 'penciller', 'inker', 'colorist', 'letterer', 'coverArtist', 'editor'];
-
 /** Correct what Longbox guessed about one comic. Corrections sync to every device. */
 export function EditComicDialog({ comic, onClose }: { comic: Comic; onClose: () => void }) {
   const setComicOverride = useStore((s) => s.setComicOverride);
+  const patchComicOverrides = useStore((s) => s.patchComicOverrides);
   const existing = useStore((s) => s.state.comicOverrides[comic.id]);
-  const [series, setSeries] = useState(existing?.series ?? comic.seriesName);
-  const [number, setNumber] = useState(existing?.number ?? comic.number ?? '');
-  const [volumeYear, setVolumeYear] = useState(String(existing?.volumeYear ?? ''));
-  const [title, setTitle] = useState(existing?.title ?? comic.title ?? '');
-  const [publisher, setPublisher] = useState(existing?.publisher ?? comic.publisher ?? '');
-  const [creators, setCreators] = useState<Record<string, string>>(() => {
-    const out: Record<string, string> = {};
-    for (const r of CREATOR_ROLES) out[r] = (comic.creators[r] ?? []).join(', ');
-    return out;
+  // The form as it opened: only what you change from this is saved.
+  const [initial] = useState<EditForm>(() => {
+    const creators: Record<string, string> = {};
+    for (const r of CREATOR_ROLES) creators[r] = (comic.creators[r] ?? []).join(', ');
+    return {
+      series: existing?.series ?? comic.seriesName,
+      number: existing?.number ?? comic.number ?? '',
+      volumeYear: String(existing?.volumeYear ?? ''),
+      title: existing?.title ?? comic.title ?? '',
+      publisher: existing?.publisher ?? comic.publisher ?? '',
+      creators,
+    };
   });
+  const [series, setSeries] = useState(initial.series);
+  const [number, setNumber] = useState(initial.number);
+  const [volumeYear, setVolumeYear] = useState(initial.volumeYear);
+  const [title, setTitle] = useState(initial.title);
+  const [publisher, setPublisher] = useState(initial.publisher);
+  const [creators, setCreators] = useState<Record<string, string>>(initial.creators);
 
   const save = () => {
-    const c: Creators = {};
-    for (const r of EDIT_ROLES) {
-      const list = splitList(creators[r] ?? '');
-      if (list.length) c[r] = list;
+    const patch = editPatch(initial, { series, number, volumeYear, title, publisher, creators });
+    if (Object.keys(patch).length) {
+      patchComicOverrides([comic.id], patch);
+      toast('Saved');
     }
-    const year = parseInt(volumeYear, 10);
-    setComicOverride(comic.id, {
-      series: series.trim() && series.trim() !== comic.seriesName ? series.trim() : existing?.series,
-      number: number.trim() || undefined,
-      volumeYear: Number.isFinite(year) && year > 1800 ? year : undefined,
-      title: title.trim() || undefined,
-      publisher: publisher.trim() || undefined,
-      creators: c,
-    });
-    toast('Saved');
     onClose();
   };
 

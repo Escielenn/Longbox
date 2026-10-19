@@ -54,6 +54,11 @@ async function call<T>(key: string, params: Record<string, string>): Promise<T> 
   return (await callFull<{ results?: unknown }>(key, params)).results as T;
 }
 
+/** The whole ComicVine answer as it came, for the self-test in Settings. */
+export function cvLookup(key: string, params: Record<string, string>): Promise<{ results?: unknown; number_of_total_results?: number }> {
+  return callFull(key, params);
+}
+
 /** The whole ComicVine answer, for lookups that page (number_of_total_results). */
 async function callFull<T>(key: string, params: Record<string, string>): Promise<T> {
   const qs = new URLSearchParams(params);

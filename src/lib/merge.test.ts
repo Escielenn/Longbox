@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { mergeMeta, mergeState, mergeVolume, metaHasNews, stateHasNews } from './merge';
-import type { CvVolume } from './types';
+import {
+  isNewerVersion,
+  isSyncedCollection,
+  isSyncedMeta,
+  isSyncedState,
+  mergeComicMeta,
+  mergeMeta,
+  mergeSettings,
+  mergeState,
+  mergeVolume,
+  metaHasNews,
+  stateHasNews,
+  SYNC_VERSION,
+} from './merge';
+import type { ComicMeta, CvVolume, SyncedMeta, SyncedSettings } from './types';
 import { emptyMeta, emptyState } from './types';
 
 describe('mergeState', () => {
@@ -118,5 +131,135 @@ describe('storylines and issue details', () => {
   it('keeps parts of metadata.json this version doesn’t know about', () => {
     const remote = { ...emptyMeta(), future: { x: 1 } } as unknown as ReturnType<typeof emptyMeta>;
     expect((mergeMeta(emptyMeta(), remote) as unknown as { future: unknown }).future).toEqual({ x: 1 });
+  });
+});
+
+describe('your cover choice (D1)', () => {
+  const info = { series: 'Saga', number: '1', creators: {} };
+  const chosen: ComicMeta = { v: 1, info, pages: 24, scannedAt: 1000, customCover: 1000, customCoverAt: 1000 };
+
+  it('survives the reader recording what it found inside the file', () => {
+    const fromReader: ComicMeta = { v: 1, info, pages: 24, scannedAt: 2000 };
+    const merged = mergeComicMeta(chosen, fromReader);
+    expect(merged.customCover).toBe(1000);
+    expect(merged.scannedAt).toBe(2000);
+    // The other way round too (that record arriving from another device).
+    expect(mergeComicMeta(fromReader, chosen).customCover).toBe(1000);
+  });
+
+  it('keeps a page count a later look didn’t count', () => {
+    const fromEvent: ComicMeta = { v: 1, info, scannedAt: 3000 };
+    const merged = mergeMeta({ version: 1, comics: { h1: chosen }, cv: {} }, { version: 1, comics: { h1: fromEvent }, cv: {} });
+    expect(merged.comics.h1.pages).toBe(24);
+    expect(merged.comics.h1.customCover).toBe(1000);
+  });
+
+  it('works for covers chosen before customCoverAt existed', () => {
+    const old: ComicMeta = { v: 1, info, pages: 24, scannedAt: 1000, customCover: 1000 };
+    expect(mergeComicMeta(old, { v: 1, info, pages: 24, scannedAt: 5000 }).customCover).toBe(1000);
+  });
+
+  it('lets going back to the comic’s own cover win over an older choice', () => {
+    const cleared: ComicMeta = { v: 1, info, pages: 24, scannedAt: 1000, customCoverAt: 4000 };
+    const merged = mergeComicMeta(chosen, cleared);
+    expect(merged.customCover).toBeUndefined();
+    expect(merged.customCoverAt).toBe(4000);
+    expect(mergeComicMeta(cleared, chosen).customCover).toBeUndefined();
+  });
+
+  it('counts a cover choice as news for Dropbox, and a fresh look at the file as none', () => {
+    const remote: SyncedMeta = { version: 1, comics: { h1: { v: 1, info, pages: 24, scannedAt: 1000 } }, cv: {} };
+    expect(metaHasNews({ version: 1, comics: { h1: chosen }, cv: {} }, remote)).toBe(true);
+    const synced: SyncedMeta = { version: 1, comics: { h1: chosen }, cv: {} };
+    expect(metaHasNews({ version: 1, comics: { h1: chosen }, cv: {} }, synced)).toBe(false);
+  });
+});
+
+describe('settings merge one by one (D6)', () => {
+  const base = (patch: Partial<SyncedSettings>): SyncedSettings => ({ roots: ['/Comics'], gapStart: 'one', updatedAt: 0, ...patch });
+
+  it('keeps a publisher merge from one device and a folder change from the other', () => {
+    const laptop = base({ publisherNames: { atlas: 'Marvel' }, updatedAt: 100, changedAt: { publishers: { atlas: 100 } } });
+    const phone = base({ roots: ['/Comics', '/Manga'], updatedAt: 200, changedAt: { roots: 200 } });
+    for (const merged of [mergeSettings(laptop, phone), mergeSettings(phone, laptop)]) {
+      expect(merged.roots).toEqual(['/Comics', '/Manga']);
+      expect(merged.publisherNames).toEqual({ atlas: 'Marvel' });
+      expect(merged.updatedAt).toBe(200);
+    }
+  });
+
+  it('merges publisher names key by key, including ones taken back out', () => {
+    const a = base({ publisherNames: { atlas: 'Marvel' }, updatedAt: 100, changedAt: { publishers: { atlas: 100 } } });
+    const b = base({ publisherNames: { boom: 'BOOM! Studios' }, updatedAt: 150, changedAt: { publishers: { boom: 150 } } });
+    expect(mergeSettings(a, b).publisherNames).toEqual({ atlas: 'Marvel', boom: 'BOOM! Studios' });
+    // Separated on b after a merged it: b's later removal wins.
+    const separated = base({ publisherNames: {}, updatedAt: 300, changedAt: { publishers: { atlas: 300 } } });
+    expect(mergeSettings(a, separated).publisherNames).toEqual({});
+    expect(mergeSettings(separated, a).publisherNames).toEqual({});
+  });
+
+  it('takes a removed ComicVine key from the device that removed it last', () => {
+    const withKey = base({ comicvineKey: 'k'.repeat(40), updatedAt: 100, changedAt: { comicvineKey: 100 } });
+    const removed = base({ updatedAt: 200, changedAt: { comicvineKey: 200 } });
+    expect(mergeSettings(withKey, removed).comicvineKey).toBeUndefined();
+    expect(mergeSettings(removed, withKey).comicvineKey).toBeUndefined();
+  });
+
+  it('treats settings saved before they had stamps as changed at updatedAt', () => {
+    const old = base({ roots: ['/Old'], updatedAt: 50 });
+    const stamped = base({ roots: ['/New'], updatedAt: 80, changedAt: { roots: 80 } });
+    expect(mergeSettings(old, stamped).roots).toEqual(['/New']);
+    expect(stateHasNews({ ...emptyState(), settings: stamped }, { ...emptyState(), settings: old })).toBe(true);
+    expect(stateHasNews({ ...emptyState(), settings: old }, { ...emptyState(), settings: stamped })).toBe(false);
+  });
+
+  it('keeps settings a newer Longbox added', () => {
+    const newer = { ...base({ updatedAt: 10 }), shelfOrder: ['a'] } as SyncedSettings;
+    expect((mergeSettings(base({ updatedAt: 20 }), newer) as SyncedSettings & { shelfOrder?: string[] }).shelfOrder).toEqual(['a']);
+  });
+});
+
+describe('files from a newer Longbox (D7)', () => {
+  it('reads files with a higher version instead of treating them as missing', () => {
+    expect(isSyncedState({ ...emptyState(), version: 2 })).toBe(true);
+    expect(isSyncedMeta({ version: 3, comics: {}, cv: {} })).toBe(true);
+    expect(isSyncedCollection({ version: 2, notes: {}, bookmarks: {} })).toBe(true);
+    expect(isNewerVersion({ version: SYNC_VERSION + 1 })).toBe(true);
+    expect(isNewerVersion({ version: SYNC_VERSION })).toBe(false);
+  });
+
+  it('still refuses things that aren’t Longbox files', () => {
+    expect(isSyncedState({ version: 0, reading: {}, settings: {} })).toBe(false);
+    expect(isSyncedState({ version: 1, reading: [] })).toBe(false);
+    expect(isSyncedState(null)).toBe(false);
+  });
+
+  it('keeps top-level parts a newer version wrote', () => {
+    const remote = { ...emptyState(), lists: { a: 1 } };
+    expect((mergeState(emptyState(), remote) as unknown as { lists: unknown }).lists).toEqual({ a: 1 });
+  });
+});
+
+describe('records that moved to a re-uploaded file (D9)', () => {
+  it('drops pruned records from either side, but keeps one written after the pruning', () => {
+    const here = emptyState();
+    here.pruned = { 'id:old': 500 };
+    here.reading['id:new'] = { read: true, page: 9, pages: 10, updatedAt: 400 };
+    const there = emptyState();
+    there.reading['id:old'] = { read: true, page: 9, pages: 10, updatedAt: 400 };
+    there.comicOverrides['id:old'] = { number: '3', updatedAt: 300 };
+    const merged = mergeState(here, there);
+    expect(merged.reading['id:old']).toBeUndefined();
+    expect(merged.comicOverrides['id:old']).toBeUndefined();
+    expect(merged.reading['id:new']).toBeDefined();
+    expect(merged.pruned).toEqual({ 'id:old': 500 });
+    there.reading['id:old'] = { read: false, page: 2, pages: 10, updatedAt: 900 };
+    expect(mergeState(here, there).reading['id:old']).toBeDefined();
+  });
+
+  it('counts a new pruning as news for Dropbox', () => {
+    const here = { ...emptyState(), pruned: { 'id:old': 500 } };
+    expect(stateHasNews(here, emptyState())).toBe(true);
+    expect(stateHasNews(here, { ...emptyState(), pruned: { 'id:old': 500 } })).toBe(false);
   });
 });

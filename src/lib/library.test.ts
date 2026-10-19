@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLibrary, relinkReading, surnameSort, type LibraryInput } from './library';
+import { buildLibrary, relinkMovedFiles, relinkReading, surnameSort, type LibraryInput } from './library';
 import type { ComicMeta, FileEntry, ReadingRecord } from './types';
 
 function file(path: string, root = '/Comics'): FileEntry {
@@ -387,5 +387,58 @@ describe('dated file names, moving issues and publishers', () => {
     expect(m.seriesCount).toBe(4);
     expect(m.mergedKeys).toEqual(['atlas']);
     expect(merged.series.find((s) => s.name === 'Sgt Fury')!.publisher).toBe('Marvel');
+  });
+});
+
+describe('relinkMovedFiles (D9)', () => {
+  const file = (id: string, path: string, hash = `h-${id}`): FileEntry => ({ id, path, pathLower: path.toLowerCase(), name: path.split('/').pop()!, size: 1, hash, modified: '', root: '/C' });
+
+  it('moves reading and corrections to the file re-uploaded at the same path', () => {
+    const before = [file('id:old', '/C/Saga 001.cbz', 'h1')];
+    const after = [file('id:new', '/C/Saga 001.cbz', 'h2')];
+    const out = relinkMovedFiles(before, after, { 'id:old': { read: true, page: 5, pages: 6, updatedAt: 9 } }, { 'id:old': { number: '1', title: 'Chapter One', updatedAt: 8 } });
+    expect(out?.reading['id:new']).toMatchObject({ read: true, h: 'h2', p: '/C/Saga 001.cbz' });
+    expect(out?.overrides['id:new']).toMatchObject({ title: 'Chapter One', h: 'h2' });
+    expect(out?.moved).toEqual(['id:old']);
+  });
+
+  it('follows the same content to a new place, but only when it’s unambiguous', () => {
+    const before = [file('id:old', '/C/In/Saga 001.cbz', 'h1')];
+    const one = relinkMovedFiles(before, [file('id:new', '/C/Saga/Saga 001.cbz', 'h1')], {}, { 'id:old': { number: '1', updatedAt: 1 } });
+    expect(Object.keys(one?.overrides ?? {})).toEqual(['id:new']);
+    const two = relinkMovedFiles(before, [file('id:a', '/C/A/Saga 001.cbz', 'h1'), file('id:b', '/C/B/Saga 001.cbz', 'h1')], {}, { 'id:old': { number: '1', updatedAt: 1 } });
+    expect(two).toBeNull();
+  });
+
+  it('uses the path a record carries when the old file list doesn’t have it', () => {
+    const out = relinkMovedFiles([], [file('id:new', '/C/Saga 001.cbz')], {}, { 'id:old': { number: '1', updatedAt: 1, p: '/C/Saga 001.cbz' } });
+    expect(out?.overrides['id:new']?.number).toBe('1');
+  });
+
+  it('leaves alone a file that already has records of its own', () => {
+    const before = [file('id:old', '/C/Saga 001.cbz')];
+    const after = [file('id:new', '/C/Saga 001.cbz')];
+    const out = relinkMovedFiles(before, after, { 'id:old': { read: true, page: 1, pages: 2, updatedAt: 1 }, 'id:new': { read: false, page: 0, pages: 2, updatedAt: 2 } }, {});
+    expect(out).toBeNull();
+  });
+
+  it('leaves the records of a folder you stopped including alone', () => {
+    const before = [file('id:a', '/Old/Saga 001.cbz', 'h1')];
+    const after = [file('id:b', '/C/Saga 001.cbz', 'h1')];
+    expect(relinkMovedFiles(before, after, { 'id:a': { read: true, page: 1, pages: 2, updatedAt: 1 } }, {}, ['/C'])).toBeNull();
+    expect(relinkMovedFiles(before, after, { 'id:a': { read: true, page: 1, pages: 2, updatedAt: 1 } }, {}, ['/'])).not.toBeNull();
+  });
+
+  it('only prunes an old id when everything under it moved', () => {
+    const before = [file('id:old', '/C/Saga 001.cbz')];
+    const after = [file('id:new', '/C/Saga 001.cbz')];
+    const out = relinkMovedFiles(
+      before,
+      after,
+      { 'id:old': { read: true, page: 1, pages: 2, updatedAt: 1 } },
+      { 'id:old': { number: '1', updatedAt: 1 }, 'id:new': { number: '2', updatedAt: 2 } },
+    );
+    expect(Object.keys(out?.reading ?? {})).toEqual(['id:new']);
+    expect(out?.moved).toEqual([]);
   });
 });

@@ -28,6 +28,13 @@ export interface ComicMeta {
   noCover?: { code: string; v: number };
   /** When you chose your own cover image (kept in Apps/Longbox/covers/custom). */
   customCover?: number;
+  /**
+   * When the cover choice last changed: set to customCover when you choose an
+   * image, and to the time you went back to the comic's own cover (with no
+   * customCover). The cover choice merges on this, apart from what was learned
+   * by looking inside the file, so opening a comic can't undo it.
+   */
+  customCoverAt?: number;
 }
 
 export interface ReadingRecord {
@@ -57,6 +64,9 @@ export interface ComicOverride {
   publisher?: string;
   creators?: Creators;
   updatedAt: number;
+  /** Content hash and path of the file when corrected, so the corrections can follow a re-uploaded file. */
+  h?: string;
+  p?: string;
 }
 
 export interface SeriesOverride {
@@ -160,20 +170,41 @@ export interface SyncedSettings {
    */
   publisherNames?: Record<string, string>;
   updatedAt: number;
+  /**
+   * When each setting last changed, so settings changed on two devices merge
+   * one by one instead of the newer device's settings replacing all of them.
+   * `publishers` stamps each publisher key, including ones taken back out of
+   * publisherNames. Settings without a stamp count as changed at updatedAt.
+   */
+  changedAt?: SettingsStamps;
+}
+
+export interface SettingsStamps {
+  roots?: number;
+  gapStart?: number;
+  comicvineKey?: number;
+  publishers?: Record<string, number>;
 }
 
 /** Everything that syncs through Dropbox as state.json. */
 export interface SyncedState {
-  version: 1;
+  /** File format version. Longbox reads any version and won't save over one newer than it knows (see SYNC_VERSION). */
+  version: number;
   settings: SyncedSettings;
   reading: Record<string, ReadingRecord>;
   comicOverrides: Record<string, ComicOverride>;
   seriesOverrides: Record<string, SeriesOverride>;
+  /**
+   * Dropbox file ids whose reading record and corrections moved to a
+   * re-uploaded copy of the file, with when. Older records under these ids
+   * are dropped when merging, so they don't come back from another device.
+   */
+  pruned?: Record<string, number>;
 }
 
 /** Cache of archive metadata and ComicVine lookups, synced as metadata.json. */
 export interface SyncedMeta {
-  version: 1;
+  version: number;
   comics: Record<string, ComicMeta>;
   cv: Record<string, CvVolume>;
   /** Storylines fetched from ComicVine, by story arc id. */
@@ -215,7 +246,7 @@ export interface Bookmark {
 
 /** Ratings, print copies and bookmarks, synced as collection.json. */
 export interface SyncedCollection {
-  version: 1;
+  version: number;
   notes: Record<string, IssueNote>;
   bookmarks: Record<string, Bookmark>;
 }

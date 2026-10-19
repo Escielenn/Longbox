@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect } from 'react';
+import { CrashNotice, ErrorBoundary } from './components/ErrorBoundary';
 import { Mark } from './components/Icon';
 import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
 import { Reader } from './reader/Reader';
-import { useLocation } from './router';
+import { closeReader, useLocation } from './router';
 import { useStore } from './store/store';
 import { BookmarksView } from './views/BookmarksView';
 import { CreatorsView } from './views/CreatorsView';
@@ -111,7 +112,9 @@ export function App() {
   else
     content = (
       <Shell>
-        <Routes />
+        <ErrorBoundary where="page" resetKey={loc.path} fallback={(error) => <CrashNotice error={error} page />}>
+          <Routes />
+        </ErrorBoundary>
         <DialogHost />
       </Shell>
     );
@@ -121,7 +124,23 @@ export function App() {
       <div className="app" aria-hidden={loc.read ? true : undefined}>
         {content}
       </div>
-      {loc.read && (phase === 'ready' || phase === 'boot') ? <Reader fileId={loc.read} startAt={loc.page} /> : null}
+      {loc.read && (phase === 'ready' || phase === 'boot') ? (
+        <ErrorBoundary
+          where="reader"
+          resetKey={loc.read}
+          fallback={(error) => (
+            <div className="reader-crash">
+              <CrashNotice error={error}>
+                <button type="button" className="button" onClick={closeReader}>
+                  Close the reader
+                </button>
+              </CrashNotice>
+            </div>
+          )}
+        >
+          <Reader fileId={loc.read} startAt={loc.page} />
+        </ErrorBoundary>
+      ) : null}
       <ToastHost />
     </>
   );

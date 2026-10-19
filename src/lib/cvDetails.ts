@@ -211,6 +211,11 @@ async function pump(): Promise<void> {
       saveStamps([...loadStamps(), lastAt]);
       try {
         const detail = await fetchIssueDetail(key, job.id);
+        // Looked up for a key that's no longer in use (another Dropbox account connected meanwhile).
+        if (config?.key() !== key) {
+          settle(job.id, null);
+          continue;
+        }
         config?.record(detail);
         settle(job.id, detail);
         if (!job.card && progress?.running) setProgress({ done: progress.done + 1 });

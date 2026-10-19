@@ -49,6 +49,60 @@ export async function scanRoot(root: string, cursor: string | null, onProgress?:
   return { root, cursor: next, files: entries.filter(isComicEntry).map((e) => toFileEntry(e, root)) };
 }
 
+/** Is `child` inside `parent` (Dropbox paths ignore case)? */
+function inside(parent: string, child: string): boolean {
+  if (parent === '/') return child !== '/';
+  return child.toLowerCase().startsWith(`${parent.toLowerCase()}/`);
+}
+
+/**
+ * The folders to scan: each once (Dropbox paths ignore case), and none inside
+ * another chosen folder, whose scan already covers it. Choosing the whole
+ * Dropbox and a folder in it would otherwise list every comic twice.
+ */
+export function normalizeRoots(roots: string[]): string[] {
+  const byLower = new Map<string, string>();
+  for (const raw of roots) {
+    const r = raw === '' ? '/' : raw.replace(/\/+$/, '') || '/';
+    if (!byLower.has(r.toLowerCase())) byLower.set(r.toLowerCase(), r);
+  }
+  const clean = [...byLower.values()];
+  return clean.filter((r) => !clean.some((p) => p !== r && inside(p, r)));
+}
+
+/**
+ * One entry per Dropbox file, and only files under the folders being scanned.
+ * A file listed under a folder that's no longer scanned on its own, because a
+ * chosen folder around it covers it, moves to that folder rather than going:
+ * the outer folder's next scan only reports changes, not files it has already
+ * listed (or that an older Longbox filed under the inner folder instead).
+ */
+export function tidyFiles(files: FileEntry[], roots: string[]): FileEntry[] {
+  const rootSet = new Set(roots);
+  const seen = new Set<string>();
+  const out: FileEntry[] = [];
+  let changed = false;
+  for (const f of files) {
+    let entry = f;
+    if (!rootSet.has(f.root)) {
+      const cover = roots.find((r) => r === '/' || f.pathLower.startsWith(`${r.toLowerCase()}/`));
+      if (!cover) {
+        changed = true;
+        continue;
+      }
+      entry = { ...f, root: cover };
+      changed = true;
+    }
+    if (seen.has(entry.id)) {
+      changed = true;
+      continue;
+    }
+    seen.add(entry.id);
+    out.push(entry);
+  }
+  return changed ? out : files;
+}
+
 /** Apply an incremental scan to the current file list. */
 export function applyScan(files: FileEntry[], result: ScanResult): FileEntry[] {
   if (result.files) {

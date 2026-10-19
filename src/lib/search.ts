@@ -45,7 +45,9 @@ function build(library: Library): MiniSearch<Doc> {
   for (const p of library.creators) docs.push({ id: `p:${p.key}`, kind: 'creator', name: p.name, extra: '', people: '' });
   for (const ch of library.characters) docs.push({ id: `h:${ch.key}`, kind: 'character', name: ch.name, extra: ch.team ? 'team' : '', people: '' });
   for (const st of library.storylines) docs.push({ id: `a:${st.key}`, kind: 'storyline', name: st.name, extra: [st.publisher, st.years?.[0]].filter(Boolean).join(' '), people: '' });
-  index.addAll(docs);
+  // The index refuses a repeated id (and would take the whole app down with it), so each goes in once.
+  const seen = new Set<string>();
+  index.addAll(docs.filter((d) => (seen.has(d.id) ? false : (seen.add(d.id), true))));
   return index;
 }
 

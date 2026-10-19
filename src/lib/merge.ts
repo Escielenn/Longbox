@@ -3,7 +3,15 @@
  * carries an updatedAt timestamp and the newer record wins, so two devices
  * that were both used offline end up with everything either of them did.
  */
-import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SyncedCollection, SyncedMeta, SyncedState } from './types';
+import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SettingsStamps, SyncedCollection, SyncedMeta, SyncedSettings, SyncedState } from './types';
+
+/**
+ * The newest file format this version of Longbox writes and understands. It
+ * reads files with a higher version (what it knows of them still applies) but
+ * won't save over them: a newer Longbox wrote those, and this one would drop
+ * whatever the newer one added.
+ */
+export const SYNC_VERSION = 1;
 
 type Stamped = { updatedAt: number };
 
@@ -16,29 +24,187 @@ export function mergeRecords<T extends Stamped>(a: Record<string, T>, b: Record<
   return out;
 }
 
+// --- Settings ----------------------------------------------------------------
+
+type SettingField = 'roots' | 'gapStart' | 'comicvineKey';
+const SETTING_FIELDS: SettingField[] = ['roots', 'gapStart', 'comicvineKey'];
+
+/**
+ * When a setting last changed on one side of a merge.
+ *
+ * - Settings saved before Longbox stamped them have only updatedAt, which
+ *   stands for every field.
+ * - Stamped settings say when each field changed; a field without a stamp
+ *   never changed on that device (a new device's defaults never win).
+ * - A device still running a Longbox that doesn't stamp settings keeps the
+ *   stamps it pulled and moves only updatedAt. Settings changed after their
+ *   newest stamp were edited that way, so each field that differs from the
+ *   other side's counts as changed then, as all of them did before.
+ */
+function stampOf(s: SyncedSettings, field: number | undefined, differs: boolean): number {
+  if (!s.changedAt) return s.updatedAt ?? 0;
+  const own = field ?? 0;
+  const edited = unstampedEdit(s);
+  return differs && edited > own ? edited : own;
+}
+
+/** When a device that doesn't stamp settings last changed these (0: none since the newest stamp). */
+function unstampedEdit(s: SyncedSettings): number {
+  const c = s.changedAt;
+  if (!c) return 0;
+  let newest = Math.max(c.roots ?? 0, c.gapStart ?? 0, c.comicvineKey ?? 0);
+  for (const t of Object.values(c.publishers ?? {})) newest = Math.max(newest, t);
+  return (s.updatedAt ?? 0) > newest ? (s.updatedAt ?? 0) : 0;
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function fieldStamps(local: SyncedSettings, remote: SyncedSettings, f: SettingField): [number, number] {
+  const differs = !same(local[f], remote[f]);
+  return [stampOf(local, local.changedAt?.[f], differs), stampOf(remote, remote.changedAt?.[f], differs)];
+}
+
+function publisherStamps(local: SyncedSettings, remote: SyncedSettings, key: string): [number, number] {
+  const differs = (local.publisherNames?.[key] ?? '') !== (remote.publisherNames?.[key] ?? '');
+  const side = (s: SyncedSettings) =>
+    s.changedAt ? stampOf(s, s.changedAt.publishers?.[key], differs) : s.publisherNames && key in s.publisherNames ? (s.updatedAt ?? 0) : differs ? (s.updatedAt ?? 0) : 0;
+  return [side(local), side(remote)];
+}
+
+function publisherKeys(s: SyncedSettings | undefined): string[] {
+  return [...Object.keys(s?.publisherNames ?? {}), ...Object.keys(s?.changedAt?.publishers ?? {})];
+}
+
+/**
+ * The stamps a device should start from the first time it changes settings
+ * that were saved before Longbox stamped them: every field as of updatedAt,
+ * so stamping one change doesn't make the rest look as if they never changed.
+ */
+export function seedStamps(s: SyncedSettings): SettingsStamps {
+  if (s.changedAt) return s.changedAt;
+  const at = s.updatedAt ?? 0;
+  const publishers: Record<string, number> = {};
+  for (const k of Object.keys(s.publisherNames ?? {})) publishers[k] = at;
+  return { roots: at, gapStart: at, comicvineKey: at, publishers };
+}
+
+/**
+ * Settings merge one by one: the folders you chose on your phone and a
+ * publisher merge you made on your laptop both survive. On a tie this device's
+ * setting stays.
+ */
+export function mergeSettings(local: SyncedSettings | undefined, remote: SyncedSettings | undefined): SyncedSettings {
+  if (!remote) return local!;
+  if (!local) return remote;
+  // Keep settings a newer version of Longbox added that this one doesn't know about.
+  const out: SyncedSettings = { ...remote, ...local };
+  const stamps: SettingsStamps = { ...remote.changedAt, ...local.changedAt };
+  for (const f of SETTING_FIELDS) {
+    const [l, r] = fieldStamps(local, remote, f);
+    const winner = r > l ? remote : local;
+    const loser = winner === remote ? local : remote;
+    if (f === 'comicvineKey') {
+      if (winner.comicvineKey) out.comicvineKey = winner.comicvineKey;
+      else delete out.comicvineKey;
+    } else if (f === 'roots') {
+      out.roots = Array.isArray(winner.roots) ? winner.roots : loser.roots;
+    } else {
+      out.gapStart = winner.gapStart ?? loser.gapStart;
+    }
+    stamps[f] = Math.max(l, r);
+  }
+  const keys = new Set([...publisherKeys(local), ...publisherKeys(remote)]);
+  if (keys.size) {
+    const names: Record<string, string> = {};
+    const when: Record<string, number> = {};
+    for (const k of keys) {
+      const [l, r] = publisherStamps(local, remote, k);
+      const name = (r > l ? remote : local).publisherNames?.[k];
+      if (name) names[k] = name;
+      const at = Math.max(l, r);
+      if (at) when[k] = at;
+    }
+    out.publisherNames = names;
+    stamps.publishers = when;
+  }
+  out.changedAt = stamps;
+  out.updatedAt = Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0);
+  return out;
+}
+
+/** A setting this device changed later than the Dropbox copy, to a different value. */
+function settingsHaveNews(local: SyncedSettings | undefined, remote: SyncedSettings | undefined): boolean {
+  if (!local) return false;
+  if (!remote) return true;
+  for (const f of SETTING_FIELDS) {
+    if (same(local[f], remote[f])) continue;
+    const [l, r] = fieldStamps(local, remote, f);
+    if (l > r) return true;
+  }
+  for (const k of publisherKeys(local)) {
+    if ((local.publisherNames?.[k] ?? '') === (remote.publisherNames?.[k] ?? '')) continue;
+    const [l, r] = publisherStamps(local, remote, k);
+    if (l > r) return true;
+  }
+  return false;
+}
+
+// --- Records that moved to a re-uploaded file -------------------------------
+
+function mergePruned(a: Record<string, number> = {}, b: Record<string, number> = {}): Record<string, number> {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) if (!(out[k] >= v)) out[k] = v;
+  return out;
+}
+
+/** Records under a pruned file id that are no newer than the pruning go. */
+function dropPruned<T extends Stamped>(records: Record<string, T>, pruned: Record<string, number>): Record<string, T> {
+  let out = records;
+  for (const [id, at] of Object.entries(pruned)) {
+    const r = out[id];
+    if (r && (r.updatedAt ?? 0) <= at) {
+      if (out === records) out = { ...records };
+      delete out[id];
+    }
+  }
+  return out;
+}
+
+// --- The three files -----------------------------------------------------------
+
 export function mergeState(local: SyncedState, remote: SyncedState): SyncedState {
-  return {
+  const merged: SyncedState = {
     // Keep anything a newer version of Longbox wrote that this one doesn't know about.
     ...remote,
     ...local,
-    version: 1,
-    settings: (remote.settings?.updatedAt ?? 0) > (local.settings?.updatedAt ?? 0) ? { ...local.settings, ...remote.settings } : local.settings,
+    version: SYNC_VERSION,
+    settings: mergeSettings(local.settings, remote.settings),
     reading: mergeRecords(local.reading ?? {}, remote.reading ?? {}),
     comicOverrides: mergeRecords(local.comicOverrides ?? {}, remote.comicOverrides ?? {}),
     seriesOverrides: mergeRecords(local.seriesOverrides ?? {}, remote.seriesOverrides ?? {}),
   };
+  const pruned = mergePruned(local.pruned, remote.pruned);
+  if (Object.keys(pruned).length) {
+    merged.pruned = pruned;
+    merged.reading = dropPruned(merged.reading, pruned);
+    merged.comicOverrides = dropPruned(merged.comicOverrides, pruned);
+  }
+  return merged;
 }
 
 export function mergeCollection(local: SyncedCollection, remote: SyncedCollection): SyncedCollection {
   return {
     ...remote,
     ...local,
-    version: 1,
+    version: SYNC_VERSION,
     notes: mergeRecords(local.notes ?? {}, remote.notes ?? {}),
     bookmarks: mergeRecords(local.bookmarks ?? {}, remote.bookmarks ?? {}),
   };
 }
 
+/** Which of two looks inside the same file to keep: a newer format, a successful read, then the more recent. */
 function betterMeta(a: ComicMeta | undefined, b: ComicMeta): boolean {
   if (!a) return true;
   if ((b.v ?? 0) !== (a.v ?? 0)) return (b.v ?? 0) > (a.v ?? 0);
@@ -46,6 +212,32 @@ function betterMeta(a: ComicMeta | undefined, b: ComicMeta): boolean {
   if (!a.info && b.info) return true;
   if (a.info && !b.info) return false;
   return (b.scannedAt ?? 0) > (a.scannedAt ?? 0);
+}
+
+/** When the cover choice on this record last changed (0: never). */
+function coverStamp(m: ComicMeta): number {
+  return m.customCoverAt ?? m.customCover ?? 0;
+}
+
+/**
+ * Two records for the same file. What was learned by looking inside it goes
+ * by betterMeta; your cover choice goes by when it last changed, so opening a
+ * comic (which records what's inside it afresh) never drops the cover you
+ * picked, and a known page count isn't lost to a look that didn't count pages.
+ */
+export function mergeComicMeta(a: ComicMeta | undefined, b: ComicMeta): ComicMeta {
+  if (!a) return b;
+  const base = betterMeta(a, b) ? b : a;
+  const other = base === b ? a : b;
+  const out: ComicMeta = { ...base };
+  if (out.pages == null && other.pages != null) out.pages = other.pages;
+  const cover = coverStamp(b) > coverStamp(a) ? b : a;
+  delete out.customCover;
+  delete out.customCoverAt;
+  if (cover.customCover) out.customCover = cover.customCover;
+  const at = coverStamp(cover);
+  if (at) out.customCoverAt = at;
+  return out;
 }
 
 /**
@@ -76,20 +268,22 @@ function mergeIssueDetails(a: Record<string, CvIssueDetail> = {}, b: Record<stri
 
 export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
   const comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
-  for (const [k, v] of Object.entries(remote.comics ?? {})) if (betterMeta(comics[k], v)) comics[k] = v;
+  for (const [k, v] of Object.entries(remote.comics ?? {})) comics[k] = mergeComicMeta(comics[k], v);
   const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
   for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
   return {
     // Keep anything a newer version of Longbox wrote that this one doesn't know about.
     ...remote,
     ...local,
-    version: 1,
+    version: SYNC_VERSION,
     comics,
     cv,
     arcs: mergeArcs(local.arcs, remote.arcs),
     cvIssues: mergeIssueDetails(local.cvIssues, remote.cvIssues),
   };
 }
+
+// --- What still needs saving ---------------------------------------------------
 
 function newerRecords<T extends Stamped>(local: Record<string, T>, remote: Record<string, T>): boolean {
   for (const [k, v] of Object.entries(local ?? {})) {
@@ -99,14 +293,20 @@ function newerRecords<T extends Stamped>(local: Record<string, T>, remote: Recor
   return false;
 }
 
+function newerPruned(local: Record<string, number> | undefined, remote: Record<string, number> | undefined): boolean {
+  for (const [k, v] of Object.entries(local ?? {})) if ((remote?.[k] ?? 0) < v) return true;
+  return false;
+}
+
 /** Does this device know something the Dropbox copy doesn't? */
 export function stateHasNews(local: SyncedState, remote: SyncedState | null): boolean {
   if (!remote) return true;
   return (
-    (local.settings?.updatedAt ?? 0) > (remote.settings?.updatedAt ?? 0) ||
+    settingsHaveNews(local.settings, remote.settings) ||
     newerRecords(local.reading, remote.reading) ||
     newerRecords(local.comicOverrides, remote.comicOverrides) ||
-    newerRecords(local.seriesOverrides, remote.seriesOverrides)
+    newerRecords(local.seriesOverrides, remote.seriesOverrides) ||
+    newerPruned(local.pruned, remote.pruned)
   );
 }
 
@@ -115,9 +315,16 @@ export function collectionHasNews(local: SyncedCollection, remote: SyncedCollect
   return newerRecords(local.notes, remote.notes) || newerRecords(local.bookmarks, remote.bookmarks);
 }
 
+function sameMeta(a: ComicMeta, b: ComicMeta): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
   if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0 || Object.keys(local.arcs ?? {}).length > 0;
-  for (const [k, v] of Object.entries(local.comics)) if (betterMeta(remote.comics?.[k], v) && JSON.stringify(remote.comics?.[k]) !== JSON.stringify(v)) return true;
+  for (const [k, v] of Object.entries(local.comics)) {
+    const r = remote.comics?.[k];
+    if (!r || !sameMeta(mergeComicMeta(r, v), r)) return true;
+  }
   for (const [k, v] of Object.entries(local.cv)) {
     const r = remote.cv?.[k];
     if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0) || (v.coversAt ?? 0) > (r.coversAt ?? 0)) return true;
@@ -133,15 +340,30 @@ export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boole
   return false;
 }
 
+// --- Reading the files ---------------------------------------------------------
+
+function hasVersion(x: unknown): boolean {
+  const v = (x as { version?: unknown }).version;
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1;
+}
+
+function isObject(x: unknown): x is Record<string, unknown> {
+  return !!x && typeof x === 'object' && !Array.isArray(x);
+}
+
 export function isSyncedState(x: unknown): x is SyncedState {
-  return !!x && typeof x === 'object' && (x as SyncedState).version === 1 && typeof (x as SyncedState).reading === 'object';
+  return isObject(x) && hasVersion(x) && isObject(x.reading) && isObject(x.settings);
 }
 
 export function isSyncedMeta(x: unknown): x is SyncedMeta {
-  return !!x && typeof x === 'object' && (x as SyncedMeta).version === 1 && typeof (x as SyncedMeta).comics === 'object';
+  return isObject(x) && hasVersion(x) && isObject(x.comics);
 }
 
 export function isSyncedCollection(x: unknown): x is SyncedCollection {
-  const c = x as SyncedCollection;
-  return !!x && typeof x === 'object' && c.version === 1 && typeof c.notes === 'object' && typeof c.bookmarks === 'object';
+  return isObject(x) && hasVersion(x) && isObject(x.notes) && isObject(x.bookmarks);
+}
+
+/** Written by a newer Longbox than this one. */
+export function isNewerVersion(x: { version?: unknown } | null | undefined): boolean {
+  return typeof x?.version === 'number' && x.version > SYNC_VERSION;
 }

@@ -1,0 +1,191 @@
+/**
+ * The store's sync against stand-ins for IndexedDB and Dropbox, for the cases
+ * the step 1 review reproduced: Disconnect while Dropbox is still answering,
+ * two tabs on one device, settings on a device with nothing stamped yet, and
+ * folders inside other folders saved by Longbox 1.0.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { account, gates, idb, net, remote, reset, tokens, uploads } from './testMocks';
+
+vi.mock('../lib/storage', async () => (await import('./testMocks')).storageMock());
+vi.mock('../lib/dropbox/api', async () => (await import('./testMocks')).apiMock());
+vi.mock('../lib/dropbox/auth', async (orig) => ({
+  ...(await orig<typeof import('../lib/dropbox/auth')>()),
+  getAppKey: () => 'appkey',
+  completeSignInFromUrl: async () => null,
+  revokeToken: async () => {},
+}));
+
+type StoreHook = typeof import('./store').useStore;
+
+/** A new page load: the store starts from what's on the device. */
+async function freshPage(): Promise<StoreHook> {
+  vi.resetModules();
+  return (await import('./store')).useStore;
+}
+
+const fe = (id: string, path: string, root: string) => ({
+  id,
+  path,
+  pathLower: path.toLowerCase(),
+  name: path.split('/').pop()!,
+  size: 1,
+  hash: `h-${id}`,
+  modified: '',
+  root,
+});
+
+beforeEach(() => reset());
+
+describe('Disconnect while Dropbox is still answering (D2)', () => {
+  it('never lets the last account’s library reach the next one', async () => {
+    // Account A, signed in, with its library cached on this device.
+    account.id = 'dbid:A';
+    account.email = 'a@example.com';
+    tokens.accountId = 'dbid:A';
+    idb.set('owner', 'dbid:A');
+    idb.set('account', { name: 'A', email: 'a@example.com' });
+    const stateA = {
+      version: 1,
+      settings: { roots: ['/Comics'], gapStart: 'one', comicvineKey: 'a'.repeat(40), updatedAt: 5 },
+      reading: { 'id:a1': { read: true, page: 20, pages: 21, updatedAt: 5 } },
+      comicOverrides: {},
+      seriesOverrides: {},
+    };
+    idb.set('state', stateA);
+    remote.set('/Apps/Longbox/state.json', { body: JSON.stringify(stateA), rev: 1 });
+    let release!: () => void;
+    gates.set('/Apps/Longbox/state.json', new Promise<void>((r) => (release = r))); // a slow network
+
+    let useStore = await freshPage();
+    const booting = useStore.getState().boot();
+    await vi.waitFor(() => expect(idb.get('owner')).toBe('dbid:A')); // the boot pull is on its way
+    expect(await useStore.getState().signOut()).toBe('done');
+    expect(idb.has('state')).toBe(false);
+    release();
+    await booting;
+    await useStore.getState().saveNow(); // the page is hidden or closed
+    expect(useStore.getState().phase).toBe('signed-out');
+    expect(Object.keys(useStore.getState().state.reading)).toEqual([]);
+
+    // Later, a different Dropbox account connects (a fresh page after the sign-in redirect).
+    account.id = 'dbid:B';
+    account.email = 'b@example.com';
+    tokens.accountId = 'dbid:B';
+    tokens.signedIn = true;
+    remote.clear();
+    uploads.length = 0;
+    gates.clear();
+    useStore = await freshPage();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    const leaked = uploads.filter((u) => u.body.includes('id:a1') || u.body.includes('a'.repeat(40)));
+    expect(leaked).toEqual([]);
+  });
+
+  it('treats a cached library with no owner and no account on record as someone else’s', async () => {
+    idb.set('state', {
+      version: 1,
+      settings: { roots: ['/Comics'], gapStart: 'one', comicvineKey: 'z'.repeat(40), updatedAt: 5 },
+      reading: { 'id:z1': { read: true, page: 3, pages: 3, updatedAt: 5 } },
+      comicOverrides: {},
+      seriesOverrides: {},
+    });
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    expect(useStore.getState().state.reading['id:z1']).toBeUndefined();
+    expect(uploads.filter((u) => u.body.includes('id:z1'))).toEqual([]);
+  });
+
+  it('asks before Disconnect drops a cover choice or storyline not yet in Dropbox', async () => {
+    idb.set('owner', 'dbid:B');
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    net.offline = true;
+    useStore.setState({ files: [fe('id:c1', '/C/Saga 001.cbz', '/C')] as never });
+    useStore.getState().recordMeta('h-id:c1', { v: 1, info: null, customCover: 10, customCoverAt: 10, scannedAt: 10 });
+    expect(await useStore.getState().signOut()).toBe('unsaved');
+  });
+});
+
+describe('two tabs on one device (D8)', () => {
+  it('a stale tab hiding or closing keeps progress another tab saved offline', async () => {
+    idb.set('owner', 'dbid:B');
+    idb.set('state', { version: 1, settings: { roots: [], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+    remote.set('/Apps/Longbox/state.json', { body: JSON.stringify(idb.get('state')), rev: 1 });
+
+    const tab1 = await freshPage();
+    await tab1.getState().boot();
+    const tab2 = await freshPage();
+    await tab2.getState().boot();
+
+    net.offline = true; // on the train
+    tab1.getState().recordPage('id:x', 7, 20);
+    await tab1.getState().saveNow(); // tab 1 closes: its progress is only on the device
+    await tab2.getState().saveNow(); // then the other, untouched tab is hidden or closed
+
+    net.offline = false;
+    const later = await freshPage();
+    await later.getState().boot();
+    expect(later.getState().state.reading['id:x']?.page).toBe(7);
+  });
+});
+
+describe('settings on a device with nothing stamped yet (D6)', () => {
+  it('picking folders before the first pull keeps the ComicVine key and gap setting', async () => {
+    // What the other devices saved: every setting stamped.
+    const key = 'k'.repeat(40);
+    remote.set('/Apps/Longbox/state.json', {
+      body: JSON.stringify({
+        version: 1,
+        settings: { roots: ['/Comics'], gapStart: 'first-owned', comicvineKey: key, updatedAt: 1000, changedAt: { roots: 1000, gapStart: 900, comicvineKey: 800 } },
+        reading: {},
+        comicOverrides: {},
+        seriesOverrides: {},
+      }),
+      rev: 3,
+    });
+    net.offline = true; // a flaky connection while connecting the new phone
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(useStore.getState().phase).toBe('folders');
+    await useStore.getState().setRoots(['/Comics']);
+    net.offline = false;
+    await useStore.getState().flush();
+    const saved = JSON.parse(remote.get('/Apps/Longbox/state.json')!.body).settings;
+    expect(saved.comicvineKey).toBe(key);
+    expect(saved.gapStart).toBe('first-owned');
+  });
+});
+
+describe('folders inside other folders, saved by 1.0 (D5)', () => {
+  it('keeps comics listed only under the inner folder when the overlap is tidied away', async () => {
+    idb.set('owner', 'dbid:B');
+    // What 1.0 left after scanning ['/', '/Comics']: X under both, Y (added later) only under /Comics.
+    idb.set('files', [fe('id:x', '/Comics/X 001.cbz', '/'), fe('id:x', '/Comics/X 001.cbz', '/Comics'), fe('id:y', '/Comics/Y 001.cbz', '/Comics')]);
+    idb.set('cursors', { '/': 'cursor-root', '/Comics': 'cursor-comics' });
+    idb.set('state', {
+      version: 1,
+      settings: { roots: ['/', '/Comics'], gapStart: 'one', updatedAt: 1 },
+      reading: { 'id:y': { read: false, page: 3, pages: 20, updatedAt: 1 } },
+      comicOverrides: {},
+      seriesOverrides: {},
+    });
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(useStore.getState().scan.running).toBe(false));
+    expect(useStore.getState().files.map((f) => f.id).sort()).toEqual(['id:x', 'id:y']);
+  });
+
+  it('precondition: 1.0 leaves a newly added comic listed only under the inner folder', async () => {
+    const { applyScan } = await import('../lib/dropbox/scan');
+    const X = (root: string) => fe('id:x', '/Comics/X 001.cbz', root);
+    const Y = (root: string) => fe('id:y', '/Comics/Y 001.cbz', root);
+    let files = applyScan([], { root: '/', cursor: 'c1', files: [X('/')] });
+    files = applyScan(files, { root: '/Comics', cursor: 'c2', files: [X('/Comics')] });
+    files = applyScan(files, { root: '/', cursor: 'c3', added: [Y('/')], removedPaths: [] });
+    files = applyScan(files, { root: '/Comics', cursor: 'c4', added: [Y('/Comics')], removedPaths: [] });
+    expect(files.filter((f) => f.id === 'id:y').map((f) => f.root)).toEqual(['/Comics']);
+  });
+});

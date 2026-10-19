@@ -87,6 +87,11 @@ export class DropboxClient {
     return this.tokens != null;
   }
 
+  /** The connected Dropbox account's id, when sign-in reported it. */
+  get accountId(): string | null {
+    return this.tokens?.accountId ?? null;
+  }
+
   setTokens(tokens: DropboxTokens | null) {
     this.tokens = tokens;
     saveTokens(tokens);

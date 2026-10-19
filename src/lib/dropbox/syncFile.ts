@@ -1,12 +1,26 @@
+import { isNewerVersion } from '../merge';
 import { dropbox, DropboxError } from './api';
+
+/** The copy in Dropbox was written by a newer Longbox; this one won't save over it. */
+export class NewerVersionError extends Error {
+  constructor(
+    readonly path: string,
+    readonly version: number,
+  ) {
+    super('Longbox was updated on another device. Reload this page to update it too; your changes here are kept until then.');
+    this.name = 'NewerVersionError';
+  }
+}
 
 /**
  * A JSON file in Dropbox edited from several devices. Saves are conditional
  * on the revision we last saw; if another device saved in between, the
  * remote copy is fetched, merged and the save retried.
  */
-export class SyncedJsonFile<T> {
+export class SyncedJsonFile<T extends { version: number }> {
   rev: string | null = null;
+  /** The format version of a newer Longbox's copy seen in Dropbox, which this copy mustn't overwrite. */
+  newer: number | null = null;
 
   constructor(
     readonly path: string,
@@ -23,10 +37,13 @@ export class SyncedJsonFile<T> {
         this.rev = m && m['.tag'] === 'file' ? m.rev : null;
       }
       const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+      // Checked before the shape: a newer format may not look like this one at all.
+      this.newer = isNewerVersion(parsed as { version?: unknown }) ? (parsed as { version: number }).version : null;
       return this.validate(parsed) ? parsed : null;
     } catch (err) {
       if (err instanceof DropboxError && err.isNotFound) {
         this.rev = null;
+        this.newer = null;
         return null;
       }
       if (err instanceof SyntaxError) return null;
@@ -36,6 +53,7 @@ export class SyncedJsonFile<T> {
 
   /** Save, merging with whatever another device wrote meanwhile. Resolves with what was written. */
   async save(data: T, merge: (local: T, remote: T) => T): Promise<T> {
+    if (this.newer) throw new NewerVersionError(this.path, this.newer);
     let current = data;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -45,6 +63,7 @@ export class SyncedJsonFile<T> {
       } catch (err) {
         if (err instanceof DropboxError && err.isConflict) {
           const remote = await this.fetch();
+          if (this.newer) throw new NewerVersionError(this.path, this.newer);
           if (remote) current = merge(current, remote);
           continue;
         }
@@ -52,5 +71,11 @@ export class SyncedJsonFile<T> {
       }
     }
     throw new Error(`Couldn’t save ${this.path}: it kept changing on another device.`);
+  }
+
+  /** Forget what was seen of the Dropbox copy (another account connected). */
+  reset(): void {
+    this.rev = null;
+    this.newer = null;
   }
 }

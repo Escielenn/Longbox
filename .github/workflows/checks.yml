@@ -1,0 +1,59 @@
+# Runs on every push: type check, unit tests, the production build, and the
+# browser test (headless Chromium against stand-ins for Dropbox and ComicVine).
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: |
+          npm ci
+          pip install pillow playwright
+          sudo apt-get update
+          sudo apt-get install -y rar unrar
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Make test comics
+        run: python3 e2e/fixtures/make_fixtures.py
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Browser test
+        run: |
+          python3 -m playwright install --with-deps chromium
+          python3 e2e/run.py
+
+      - name: Keep screenshots of a failed browser test
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-screenshots
+          path: e2e/screenshots/
+          if-no-files-found: ignore

@@ -68,7 +68,10 @@ const listeners = new Map<string, Set<Listener>>();
 const failed = new Set<string>();
 /** Why a cover couldn't be made, for Settings. */
 const reasons = new Map<string, string>();
+/** Covers being found or made from the start of the file. */
 const inflight = new Set<string>();
+/** Covers being made from a whole-file download, kept apart: the quick job that handed one over mustn't clear its mark. */
+const wholeInflight = new Set<string>();
 const queue: Job[] = [];
 const wholeQueue: Job[] = [];
 let active = 0;
@@ -129,8 +132,12 @@ export function requestCover(file: FileEntry, priority = 0): void {
   enqueue(file, priority, false);
 }
 
+function busy(hash: string): boolean {
+  return inflight.has(hash) || wholeInflight.has(hash);
+}
+
 function enqueue(file: FileEntry, priority: number, manual: boolean, attempts = 0): void {
-  if (urls.has(file.hash) || inflight.has(file.hash)) return;
+  if (urls.has(file.hash) || busy(file.hash)) return;
   if (failed.has(file.hash) && !manual) return;
   const existing = queue.find((j) => j.file.hash === file.hash) ?? wholeQueue.find((j) => j.file.hash === file.hash);
   if (existing) {
@@ -256,6 +263,7 @@ function queueWhole(job: Job) {
     giveUp(file, 'Held back after a lot of downloading. “Find missing covers” in Settings fetches the rest.', false);
     return;
   }
+  if (wholeInflight.has(file.hash)) return;
   if (!wholeQueue.some((j) => j.file.hash === file.hash)) wholeQueue.push({ ...job, seq: ++seq });
   pumpWhole();
 }
@@ -284,12 +292,12 @@ function pumpWhole() {
       return;
     }
     wholeActive++;
-    inflight.add(job.file.hash);
+    wholeInflight.add(job.file.hash);
     coverFromWholeFile(job)
       .catch((err) => handleFailure(job, err, true))
       .finally(() => {
         wholeActive--;
-        inflight.delete(job.file.hash);
+        wholeInflight.delete(job.file.hash);
         pumpWhole();
       });
   }
@@ -381,9 +389,11 @@ export async function setCustomCover(file: FileEntry, image: Blob): Promise<void
   reasons.delete(file.hash);
   publish(file.hash, blob);
   // Noted in the synced metadata, then shared. A device that looks before the
-  // upload lands keeps its usual cover and looks again at the next sync.
+  // upload lands keeps its usual cover and looks again at the next sync. The
+  // choice merges on customCoverAt, apart from what's known about the file;
+  // scannedAt moves too, because Longbox 1.0 merges the whole record on it.
   const prev = config?.getMeta(file.hash);
-  config?.onMeta(file.hash, { ...(prev ?? { v: META_VERSION, info: null }), customCover: at, scannedAt: at });
+  config?.onMeta(file.hash, { ...(prev ?? { v: META_VERSION, info: null }), customCover: at, customCoverAt: at, scannedAt: at });
   await dropbox.upload(customPath(file.hash), blob, 'overwrite');
 }
 
@@ -392,13 +402,19 @@ export async function clearCustomCover(file: FileEntry): Promise<void> {
   const prev = config?.getMeta(file.hash);
   if (prev?.customCover) {
     const { customCover: _dropped, ...rest } = prev;
-    config?.onMeta(file.hash, { ...rest, scannedAt: Date.now() });
+    const now = Date.now();
+    config?.onMeta(file.hash, { ...rest, customCoverAt: now, scannedAt: now });
   }
   await setCustomStamp(file.hash, null);
   await removeCoverBlob(file.hash);
   urls.delete(file.hash);
   failed.delete(file.hash);
   enqueue(file, 20, false);
+}
+
+/** Forget which custom covers this device has (another Dropbox account connected). */
+export function forgetCustomCovers(): void {
+  customShown = null;
 }
 
 /** After syncing: pick up cover images chosen (or dropped) on another device for covers already on screen. */
@@ -680,7 +696,7 @@ export function stopFindingCovers(): void {
   for (const q of [queue, wholeQueue]) {
     for (let i = q.length - 1; i >= 0; i--) if (q[i].manual && pending.has(q[i].file.hash)) q.splice(i, 1);
   }
-  for (const h of [...pending.keys()]) if (!inflight.has(h)) pending.delete(h);
+  for (const h of [...pending.keys()]) if (!busy(h)) pending.delete(h);
   bulk.total = bulk.done + pending.size;
   bulk.running = pending.size > 0;
   emitBulk();

@@ -38,9 +38,10 @@ interface DialogState {
   publishers: boolean;
   duplicates: boolean;
   names: boolean;
+  whatsNew: boolean;
 }
 
-const useDialogs = create<DialogState>(() => ({ sheet: null, editing: null, print: null, move: null, publishers: false, duplicates: false, names: false }));
+const useDialogs = create<DialogState>(() => ({ sheet: null, editing: null, print: null, move: null, publishers: false, duplicates: false, names: false, whatsNew: false }));
 
 export const openIssueSheet = (sheet: SheetTarget) => useDialogs.setState({ sheet });
 export const openComicEditor = (id: string) => useDialogs.setState({ sheet: null, editing: id });
@@ -49,15 +50,17 @@ export const openMoveToSeries = (comicIds: string[]) => useDialogs.setState({ sh
 export const openPublishers = () => useDialogs.setState({ publishers: true });
 export const openDuplicates = () => useDialogs.setState({ duplicates: true });
 export const openNameCleanup = () => useDialogs.setState({ names: true });
+export const openWhatsNew = () => useDialogs.setState({ whatsNew: true });
 
 // Opened now and then, so loaded when first needed rather than with the app.
 const MoveToSeriesDialog = lazy(() => import('./MoveToSeriesDialog').then((m) => ({ default: m.MoveToSeriesDialog })));
 const PublishersDialog = lazy(() => import('./PublishersDialog').then((m) => ({ default: m.PublishersDialog })));
 const DuplicatesDialog = lazy(() => import('./DuplicatesDialog').then((m) => ({ default: m.DuplicatesDialog })));
 const NamesDialog = lazy(() => import('./NamesDialog').then((m) => ({ default: m.NamesDialog })));
+const WhatsNewDialog = lazy(() => import('./WhatsNewDialog').then((m) => ({ default: m.WhatsNewDialog })));
 
 export function DialogHost() {
-  const { sheet, editing, print, move, publishers, duplicates, names } = useDialogs();
+  const { sheet, editing, print, move, publishers, duplicates, names, whatsNew } = useDialogs();
   const library = useStore((s) => s.library);
   const editComic = editing ? library.byId.get(editing) : undefined;
   const printSeries = print ? library.seriesByKey.get(print.seriesKey) : undefined;
@@ -71,6 +74,7 @@ export function DialogHost() {
         {publishers ? <PublishersDialog onClose={() => useDialogs.setState({ publishers: false })} /> : null}
         {duplicates ? <DuplicatesDialog onClose={() => useDialogs.setState({ duplicates: false })} /> : null}
         {names ? <NamesDialog onClose={() => useDialogs.setState({ names: false })} /> : null}
+        {whatsNew ? <WhatsNewDialog onClose={() => useDialogs.setState({ whatsNew: false })} /> : null}
       </Suspense>
     </>
   );

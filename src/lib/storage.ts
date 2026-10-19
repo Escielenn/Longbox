@@ -3,7 +3,7 @@
  * instantly and works offline), cover thumbnails and recently read archives.
  * Nothing here leaves the device; Dropbox is the shared copy.
  */
-import { createStore, del, entries, get, keys, set, setMany, clear, type UseStore } from 'idb-keyval';
+import { createStore, del, delMany, entries, get, keys, set, setMany, clear, type UseStore } from 'idb-keyval';
 
 let kvStore: UseStore | null = null;
 let coverDb: UseStore | null = null;
@@ -38,6 +38,14 @@ export async function kvSet(key: string, value: unknown): Promise<void> {
 export async function kvSetMany(items: Array<[string, unknown]>): Promise<void> {
   try {
     await setMany(items, kv());
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function kvDelMany(keys: string[]): Promise<void> {
+  try {
+    await delMany(keys, kv());
   } catch {
     /* ignore */
   }

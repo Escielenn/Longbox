@@ -795,6 +795,32 @@ def main():
 
         _()
 
+        @step("settings: version, what's new and the ComicVine self-test")
+        def _():
+            page.goto(BASE + "#/settings")
+            about = page.locator(".settings-section", has=page.get_by_role("heading", name="About"))
+            expect(about).to_contain_text(re.compile(r"Longbox 1\.5"))
+            about.get_by_role("button", name="What’s new").click()
+            news = page.get_by_role("dialog", name=re.compile(r"What’s new in Longbox"))
+            expect(news.locator(".whats-new-list li").first).to_be_visible()
+            news.get_by_role("button", name="Close").click()
+            expect(news).to_have_count(0)
+            section = page.locator(".settings-section", has=page.get_by_role("heading", name="ComicVine"))
+            before = len(r.cv.calls)
+            section.get_by_role("button", name="Test ComicVine").click()
+            items = section.locator(".self-test-item")
+            expect(items).to_have_count(4)
+            expect(section.locator(".self-test-item.is-running")).to_have_count(0, timeout=15000)
+            # Key, the cast and creators (under character_credits and person_credits), and issues by id all work.
+            expect(section.locator(".self-test-item.is-ok")).to_have_count(3)
+            expect(items.nth(1)).to_contain_text("5 characters and 2 creators came back")
+            expect(items.nth(3)).to_contain_text(re.compile(r"Longbox (keeps ComicVine’s order|sorts by cover date)"))
+            # Every lookup went past the relay's cache.
+            assert all("t" in q for _, q in r.cv.calls[before:]), r.cv.calls[before:]
+            r.shot(page, "48-settings-self-test")
+
+        _()
+
         @step("a second device picks up reading state and shared covers")
         def _():
             deadline = time.time() + 20
@@ -821,6 +847,16 @@ def main():
                 page.wait_for_timeout(300)
             else:
                 raise AssertionError("the storyline never reached the synced metadata")
+            # Uncanny X-Men 141 (read early on) and 142 (read to its end from the storyline).
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                st = fake.json_file("/Apps/Longbox/state.json") or {}
+                done = [v.get("p", "") for v in st.get("reading", {}).values() if v.get("read")]
+                if sum(1 for p in done if "Uncanny X-Men 14" in p) >= 2:
+                    break
+                page.wait_for_timeout(300)
+            else:
+                raise AssertionError("reading Uncanny X-Men 142 never reached Dropbox")
             ctx2 = r.context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, device_scale_factor=2)
             ctx2.add_init_script(
                 """
@@ -837,7 +873,7 @@ def main():
             p2.wait_for_timeout(1000)
             r.shot(p2, "19-mobile-series")
             p2.locator(".series-card", has_text="Uncanny X-Men").click()
-            expect(p2.locator(".issue.status-read")).to_have_count(1)
+            expect(p2.locator(".issue.status-read")).to_have_count(2)
             expect(p2.locator(".run-summary")).to_contain_text("3 of 5")
             r.shot(p2, "20-mobile-series-xmen", full=True)
             p2.get_by_role("button", name="Read Uncanny X-Men #144").click()

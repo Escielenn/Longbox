@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { reloadSafely, subscribeUpdate, updatePending } from '../lib/appUpdate';
 import { ago } from '../lib/format';
+import { versionLabel } from '../lib/version';
+import { justUpdated } from '../lib/whatsNew';
 import { navigate, routeHref, useLocation, type Route } from '../router';
 import { useStore } from '../store/store';
 import { Icon, Mark, type IconName } from './Icon';
+import { openWhatsNew } from './IssueSheet';
+import { toast } from './Toast';
 
 const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['name'][] }> = [
   { route: { name: 'home' }, label: 'Reading', icon: 'book', match: ['home'] },
@@ -92,9 +97,30 @@ function SearchBox() {
   );
 }
 
+/** A new version is installed and waiting for a reload. */
+function UpdateBanner() {
+  const [pending, setPending] = useState(updatePending);
+  useEffect(() => subscribeUpdate(setPending), []);
+  if (!pending) return null;
+  return (
+    <div className="update-banner" role="status">
+      <Icon name="sparkle" size={18} />
+      <span>A new version of Longbox is ready. It loads when you leave, or now if you reload.</span>
+      <button type="button" className="button button-small" onClick={() => void reloadSafely()}>
+        Reload
+      </button>
+    </div>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const loc = useLocation();
   const name = loc.route.name;
+  useEffect(() => {
+    if (justUpdated(useStore.getState().files.length > 0)) {
+      toast(`Longbox updated to ${versionLabel()}.`, 'info', { label: 'What’s new', run: openWhatsNew });
+    }
+  }, []);
   return (
     <div className="shell">
       <a className="skip-link" href="#main">
@@ -121,6 +147,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
+        <UpdateBanner />
         {children}
       </main>
       <nav className="tabbar" aria-label="Sections">

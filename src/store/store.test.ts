@@ -1,0 +1,258 @@
+/**
+ * The store against stand-ins for IndexedDB and Dropbox: switching accounts,
+ * changing folders mid-scan, overlapping folders, saving before the page goes,
+ * and a re-uploaded comic keeping its corrections.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { FileEntry, SyncedCollection, SyncedState } from '../lib/types';
+
+const idb = new Map<string, unknown>();
+const remote = new Map<string, { body: string; rev: number }>();
+const uploads: Array<{ path: string; body: string }> = [];
+const account = { id: 'dbid:B', email: 'b@example.com', name: 'Account B' };
+const tokens = { accountId: 'dbid:B' as string | null };
+const listings = new Map<string, Array<{ id: string; name: string; path: string; hash?: string }>>();
+const gates = new Map<string, Promise<void>>();
+
+vi.mock('../lib/storage', () => ({
+  kvGet: async (k: string) => structuredClone(idb.get(k)),
+  kvSet: async (k: string, v: unknown) => void idb.set(k, structuredClone(v)),
+  kvSetMany: async (items: Array<[string, unknown]>) => items.forEach(([k, v]) => idb.set(k, structuredClone(v))),
+  kvDelMany: async (keys: string[]) => keys.forEach((k) => idb.delete(k)),
+  kvClear: async () => idb.clear(),
+  getCoverBlob: async () => undefined,
+  putCoverBlob: async () => {},
+  removeCoverBlob: async () => {},
+  listCoverHashes: async () => new Set(),
+  getCachedArchive: async () => null,
+}));
+
+vi.mock('../lib/dropbox/auth', async (orig) => ({
+  ...(await orig<typeof import('../lib/dropbox/auth')>()),
+  getAppKey: () => 'appkey',
+  completeSignInFromUrl: async () => null,
+  revokeToken: async () => {},
+}));
+
+vi.mock('../lib/dropbox/api', () => {
+  class DropboxError extends Error {
+    constructor(
+      message: string,
+      readonly status: number,
+      readonly summary = '',
+    ) {
+      super(message);
+    }
+    get isNotFound() {
+      return this.status === 409 && this.summary.includes('not_found');
+    }
+    get isConflict() {
+      return this.status === 409 && this.summary.includes('conflict');
+    }
+    get isReset() {
+      return false;
+    }
+  }
+  const entry = (root: string, e: { id: string; name: string; path: string; hash?: string }) => ({
+    '.tag': 'file',
+    id: e.id,
+    name: e.name,
+    path_display: e.path,
+    path_lower: e.path.toLowerCase(),
+    size: 10,
+    content_hash: e.hash ?? `hash-${e.id}`,
+    server_modified: '2026-01-01T00:00:00Z',
+    rev: '1',
+    root,
+  });
+  const dropbox = {
+    signedIn: true,
+    onSignedOut: null,
+    get accountId() {
+      return tokens.accountId;
+    },
+    setTokens: () => {},
+    accessToken: async () => 'token',
+    account: async () => ({ account_id: account.id, name: { display_name: account.name }, email: account.email }),
+    download: async (path: string) => {
+      const f = remote.get(path);
+      if (!f) throw new DropboxError('nf', 409, 'path/not_found/');
+      return { bytes: new TextEncoder().encode(f.body), meta: { rev: String(f.rev) } };
+    },
+    getMetadata: async () => null,
+    upload: async (path: string, body: string, mode: 'add' | { rev: string }) => {
+      const f = remote.get(path);
+      if ((f ? String(f.rev) : null) !== (mode === 'add' ? null : mode.rev)) throw new DropboxError('conflict', 409, 'path/conflict/');
+      const rev = (f?.rev ?? 0) + 1;
+      remote.set(path, { body, rev });
+      uploads.push({ path, body });
+      return { rev: String(rev) };
+    },
+    listFolder: async (root: string) => {
+      await gates.get(root);
+      return { entries: (listings.get(root) ?? []).map((e) => entry(root, e)), cursor: `cursor-${root}` };
+    },
+    listFolderContinue: async () => ({ entries: [], cursor: 'c' }),
+  };
+  return { DropboxError, dropbox };
+});
+
+async function freshStore() {
+  vi.resetModules();
+  return (await import('./store')).useStore;
+}
+
+function cachedLibrary(owner: string | null, email: string) {
+  if (owner) idb.set('owner', owner);
+  idb.set('account', { name: 'Someone', email });
+  idb.set('files', [{ id: 'id:a1', path: '/Comics/Saga 001.cbz', pathLower: '/comics/saga 001.cbz', name: 'Saga 001.cbz', size: 1, hash: 'hA', modified: '', root: '/Comics' }] satisfies FileEntry[]);
+  idb.set('state', {
+    version: 1,
+    settings: { roots: ['/Comics'], gapStart: 'one', comicvineKey: 'a'.repeat(40), updatedAt: 5 },
+    reading: { 'id:a1': { read: true, page: 20, pages: 21, updatedAt: 5 } },
+    comicOverrides: {},
+    seriesOverrides: {},
+  } satisfies SyncedState);
+  idb.set('collection', { version: 1, notes: { 'saga||#1': { rating: 5, updatedAt: 5 } }, bookmarks: {} } satisfies SyncedCollection);
+}
+
+function uploaded(path: string) {
+  const last = [...uploads].reverse().find((u) => u.path === path);
+  return last ? JSON.parse(last.body) : null;
+}
+
+beforeEach(() => {
+  idb.clear();
+  remote.clear();
+  uploads.length = 0;
+  listings.clear();
+  gates.clear();
+  account.id = 'dbid:B';
+  account.email = 'b@example.com';
+  tokens.accountId = 'dbid:B';
+});
+
+describe('switching Dropbox accounts (D2)', () => {
+  it('never writes the last account’s library into a different one', async () => {
+    cachedLibrary(null, 'a@example.com'); // cached by 1.0, which didn't note the account id
+    tokens.accountId = null;
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    expect(useStore.getState().account?.email).toBe('b@example.com');
+    expect(useStore.getState().state.reading['id:a1']).toBeUndefined();
+    expect(useStore.getState().state.settings.comicvineKey).toBeUndefined();
+    for (const u of uploads) {
+      expect(u.body).not.toContain('id:a1');
+      expect(u.body).not.toContain('a'.repeat(40));
+      expect(u.body).not.toContain('saga||#1');
+    }
+    expect(idb.get('owner')).toBe('dbid:B');
+  });
+
+  it('clears the cached library before showing it when the signed-in account differs', async () => {
+    cachedLibrary('dbid:A', 'a@example.com');
+    const useStore = await freshStore();
+    const seen: number[] = [];
+    const unsub = useStore.subscribe((s) => seen.push(s.files.length));
+    await useStore.getState().boot();
+    unsub();
+    expect(seen.every((n) => n === 0)).toBe(true);
+    expect(idb.get('files') ?? []).toEqual([]);
+  });
+
+  it('keeps the library, and sends what Dropbox lacks, for the same account', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    expect(useStore.getState().state.reading['id:a1']?.read).toBe(true);
+    expect(uploaded('/Apps/Longbox/state.json')?.reading['id:a1']?.read).toBe(true);
+  });
+
+  it('clears this account’s library from the device on Disconnect', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    expect(await useStore.getState().signOut()).toBe('done');
+    expect(useStore.getState().phase).toBe('signed-out');
+    expect(useStore.getState().files).toEqual([]);
+    expect(idb.has('state')).toBe(false);
+    expect(idb.has('owner')).toBe(false);
+  });
+});
+
+describe('scanning (D4, D5)', () => {
+  it('scans the new folders when they change during a scan, and drops the old one', async () => {
+    listings.set('/A', [{ id: 'id:a', name: 'A 001.cbz', path: '/A/A 001.cbz' }]);
+    listings.set('/B', [{ id: 'id:b', name: 'B 001.cbz', path: '/B/B 001.cbz' }]);
+    let release!: () => void;
+    gates.set('/A', new Promise<void>((r) => (release = r)));
+    idb.set('owner', 'dbid:B');
+    idb.set('state', { version: 1, settings: { roots: ['/A'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+    const useStore = await freshStore();
+    const booting = useStore.getState().boot(); // starts scanning /A, which waits
+    await vi.waitFor(() => expect(useStore.getState().scan.running).toBe(true));
+    const changing = useStore.getState().setRoots(['/B']);
+    release();
+    await Promise.all([booting, changing]);
+    await vi.waitFor(() => expect(useStore.getState().scan.running).toBe(false));
+    expect(useStore.getState().files.map((f) => f.id)).toEqual(['id:b']);
+    expect(useStore.getState().state.settings.roots).toEqual(['/B']);
+  });
+
+  it('lists each comic once when the whole Dropbox and a folder in it are both chosen', async () => {
+    listings.set('/', [{ id: 'id:a', name: 'A 001.cbz', path: '/Comics/A 001.cbz' }]);
+    listings.set('/Comics', [{ id: 'id:a', name: 'A 001.cbz', path: '/Comics/A 001.cbz' }]);
+    idb.set('owner', 'dbid:B');
+    idb.set('state', { version: 1, settings: { roots: ['/', '/Comics'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(useStore.getState().scan.running).toBe(false));
+    expect(useStore.getState().files.map((f) => f.id)).toEqual(['id:a']);
+    expect(useStore.getState().state.settings.roots).toEqual(['/']);
+    expect(useStore.getState().library.comics).toHaveLength(1);
+  });
+});
+
+describe('saving before the page goes (D8)', () => {
+  it('writes the local copy at once', async () => {
+    idb.set('owner', 'dbid:B');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    useStore.getState().setSettings({ comicvineKey: 'c'.repeat(40) });
+    await useStore.getState().saveNow();
+    expect((idb.get('state') as SyncedState).settings.comicvineKey).toBe('c'.repeat(40));
+  });
+
+  it('never writes an empty copy over the cache before it has been read', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().saveNow(); // the page hid before boot finished reading the cache
+    expect((idb.get('state') as SyncedState).reading['id:a1']).toBeDefined();
+  });
+});
+
+describe('a re-uploaded comic (D9)', () => {
+  it('keeps its corrections and reading, and prunes the old id', async () => {
+    idb.set('owner', 'dbid:B');
+    idb.set('files', [{ id: 'id:old', path: '/C/Saga 001.cbz', pathLower: '/c/saga 001.cbz', name: 'Saga 001.cbz', size: 1, hash: 'h1', modified: '', root: '/C' }]);
+    idb.set('state', {
+      version: 1,
+      settings: { roots: ['/C'], gapStart: 'one', updatedAt: 1 },
+      reading: { 'id:old': { read: true, page: 5, pages: 6, updatedAt: 3 } },
+      comicOverrides: { 'id:old': { title: 'Chapter One', updatedAt: 2 } },
+      seriesOverrides: {},
+    });
+    listings.set('/C', [{ id: 'id:new', name: 'Saga 001.cbz', path: '/C/Saga 001.cbz', hash: 'h2' }]);
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(useStore.getState().scan.running).toBe(false));
+    const s = useStore.getState().state;
+    expect(s.comicOverrides['id:new']?.title).toBe('Chapter One');
+    expect(s.reading['id:new']?.read).toBe(true);
+    expect(s.comicOverrides['id:old']).toBeUndefined();
+    expect(s.pruned?.['id:old']).toBeGreaterThan(0);
+    expect(useStore.getState().library.byId.get('id:new')?.title).toBe('Chapter One');
+  });
+});

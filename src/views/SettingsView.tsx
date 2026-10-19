@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { FolderPicker } from '../components/FolderPicker';
-import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
+import { openDuplicates, openNameCleanup, openPublishers, openWhatsNew } from '../components/IssueSheet';
 import { Icon } from '../components/Icon';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
+import { runComicVineSelfTest, selfTestReport, type CheckStatus, type SelfTestCheck } from '../lib/cvSelfTest';
 import { clearLookupProgress, lookUpIssues, stopLookups } from '../lib/cvDetails';
 import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { bulkProgress, countCovers, findMissingCovers, forgetCovers, stopFindingCovers, subscribeBulk, type BulkProgress } from '../lib/covers';
@@ -14,6 +15,7 @@ import { ago, bytes, plural } from '../lib/format';
 import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
 import { archiveCacheUsage, clearArchives, clearCovers } from '../lib/storage';
 import type { ThemeChoice } from '../lib/types';
+import { APP_VERSION, versionLabel } from '../lib/version';
 import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
 
 function Section({ title, children, description }: { title: string; description?: string; children: React.ReactNode }) {
@@ -164,13 +166,22 @@ export function SettingsView() {
             <strong>{s.account?.name ?? 'Connected'}</strong>
             {s.account?.email ? <div className="muted">{s.account.email}</div> : null}
           </div>
-          <button type="button" className="button" onClick={() => void s.signOut()}>
+          <button
+            type="button"
+            className="button"
+            onClick={async () => {
+              if ((await s.signOut()) !== 'unsaved') return;
+              if (window.confirm('Your latest changes haven’t reached Dropbox yet, perhaps because you’re offline. Disconnecting now loses them. Disconnect anyway?')) {
+                await s.signOut(true);
+              }
+            }}
+          >
             Disconnect
           </button>
         </div>
         <p className="muted">
           Reading progress, corrections and run settings are saved to <code>{STATE_DIR}</code> so every device you use shares them. Last saved{' '}
-          {ago(s.sync.lastSaved)}.
+          {ago(s.sync.lastSaved)}. Disconnecting clears this account’s library from this device; it stays in your Dropbox.
         </p>
         {s.sync.status === 'error' && s.sync.error ? (
           <p className="notice notice-error" role="alert">
@@ -306,6 +317,7 @@ export function SettingsView() {
             </>
           )}
         </p>
+        <ComicVineSelfTest />
       </Section>
 
       <Section title="Issue details" description="What each issue is about, who’s in it and the storylines it’s part of, from ComicVine, for series you’ve matched.">
@@ -408,6 +420,15 @@ export function SettingsView() {
       </Section>
 
       <Section title="About">
+        <div className="settings-row">
+          <div>
+            <strong>Longbox {versionLabel()}</strong>
+            <div className="muted">Version {APP_VERSION}</div>
+          </div>
+          <button type="button" className="button" onClick={openWhatsNew}>
+            What’s new
+          </button>
+        </div>
         <p className="muted">
           Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search. In the
           reader, arrow keys turn pages, <kbd>Esc</kbd> brings back the controls (press it again to leave full screen), <kbd>F</kbd> goes full screen,{' '}
@@ -508,6 +529,85 @@ function IssueDetails() {
         ComicVine allows about 200 issue lookups an hour, so a big library fills in over a few hours while Longbox is open. The issue cards you open
         are looked up first.
       </p>
+    </div>
+  );
+}
+
+const STATUS_WORDS: Record<CheckStatus, string> = { running: 'Checking', ok: 'Works', problem: 'Problem', info: 'Result', skipped: 'Skipped' };
+
+/** Runs the ComicVine checks with your key and shows what came back, ready to copy. */
+function ComicVineSelfTest() {
+  const key = useStore((s) => s.state.settings.comicvineKey);
+  const cv = useStore((s) => s.meta.cv);
+  const arcs = useStore((s) => s.meta.arcs);
+  const [checks, setChecks] = useState<SelfTestCheck[] | null>(null);
+  const [running, setRunning] = useState(false);
+  if (!key) return null;
+
+  const run = async () => {
+    setRunning(true);
+    // Your own biggest matched series and a storyline you've added, when there are any.
+    const volume = Object.values(cv).sort((a, b) => b.issues.length - a.issues.length)[0];
+    const arc = Object.values(arcs ?? {}).find((a) => !a.hidden);
+    try {
+      await runComicVineSelfTest(key, { volumeId: volume?.id, arcId: arc?.id }, setChecks);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const copy = async () => {
+    if (!checks) return;
+    try {
+      await navigator.clipboard.writeText(selfTestReport(checks, APP_VERSION));
+      toast('Results copied');
+    } catch {
+      toast('Couldn’t copy. Select the results and copy them instead.', 'error');
+    }
+  };
+
+  return (
+    <div className="self-test">
+      <div className="button-row">
+        <button type="button" className="button" disabled={running} onClick={() => void run()}>
+          <Icon name="sync" size={18} /> {running ? 'Testing ComicVine' : checks ? 'Test again' : 'Test ComicVine'}
+        </button>
+        {checks && !running ? (
+          <button type="button" className="button" onClick={() => void copy()}>
+            <Icon name="copy" size={18} /> Copy results
+          </button>
+        ) : null}
+      </div>
+      {checks ? (
+        <ol className="self-test-list" aria-live="polite">
+          {checks.map((c) => (
+            <li key={c.id} className={`self-test-item is-${c.status}`}>
+              <span className="self-test-mark" aria-hidden="true">
+                {c.status === 'ok' ? <Icon name="check" size={16} strokeWidth={2.4} /> : c.status === 'problem' ? <Icon name="alert" size={16} /> : c.status === 'running' ? <Icon name="sync" size={16} /> : <Icon name="more" size={16} />}
+              </span>
+              <div>
+                <strong>{c.label}</strong>
+                <span className="visually-hidden">: {STATUS_WORDS[c.status]}.</span>
+                <p>{c.summary}</p>
+                {c.details.length ? (
+                  <details>
+                    <summary>What came back</summary>
+                    <ul>
+                      {c.details.map((d) => (
+                        <li key={d}>
+                          <code>{d}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="muted">Checks the ComicVine lookups Longbox depends on, with your key. It uses about six of ComicVine’s hourly lookups.</p>
+      )}
     </div>
   );
 }

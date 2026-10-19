@@ -4,14 +4,15 @@
  * cached in IndexedDB, and saved to Dropbox shortly after.
  */
 import { create } from 'zustand';
+import { checkForUpdate, setSaver } from '../lib/appUpdate';
 import { CV_DETAIL_VERSION, fetchArc, fetchIssueCovers, fetchVolume } from '../lib/comicvine';
-import { configureDetails } from '../lib/cvDetails';
-import { configureCovers, refreshCustomCovers, resetRemoteCoverIndex, META_VERSION } from '../lib/covers';
+import { configureDetails, stopLookups } from '../lib/cvDetails';
+import { configureCovers, forgetCustomCovers, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers, META_VERSION } from '../lib/covers';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
-import { applyScan, scanRoot } from '../lib/dropbox/scan';
-import { SyncedJsonFile } from '../lib/dropbox/syncFile';
-import { bookmarkKey, buildLibrary, relinkBookmarks, relinkReading, type Library } from '../lib/library';
+import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
+import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
+import { bookmarkKey, buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
 import {
   collectionHasNews,
   isSyncedCollection,
@@ -21,9 +22,10 @@ import {
   mergeMeta,
   mergeState,
   metaHasNews,
+  seedStamps,
   stateHasNews,
 } from '../lib/merge';
-import { kvGet, kvSet, kvSetMany } from '../lib/storage';
+import { kvDelMany, kvGet, kvSet, kvSetMany } from '../lib/storage';
 import {
   emptyCollection,
   emptyMeta,
@@ -38,6 +40,7 @@ import {
   type IssueNote,
   type ReadingRecord,
   type SeriesOverride,
+  type SettingsStamps,
   type SyncedCollection,
   type SyncedSettings,
   type SyncedMeta,
@@ -46,6 +49,10 @@ import {
 } from '../lib/types';
 
 export const STATE_DIR = '/Apps/Longbox';
+/** IndexedDB key holding the Dropbox account id the cached library belongs to. */
+const OWNER_KEY = 'owner';
+/** Everything cached on this device that belongs to one Dropbox account. */
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'account', 'lastScan', 'customCovers', 'remoteCovers', OWNER_KEY];
 const stateFile = new SyncedJsonFile<SyncedState>(`${STATE_DIR}/state.json`, isSyncedState);
 const metaFile = new SyncedJsonFile<SyncedMeta>(`${STATE_DIR}/metadata.json`, isSyncedMeta);
 const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
@@ -142,7 +149,12 @@ interface StoreActions {
   boot(): Promise<void>;
   saveAppKey(key: string): void;
   connect(): Promise<void>;
-  signOut(): Promise<void>;
+  /**
+   * Disconnect Dropbox and clear this account's library from the device.
+   * Resolves 'unsaved' (and stays connected) when recent changes couldn't
+   * reach Dropbox, unless `force` says to go ahead anyway.
+   */
+  signOut(force?: boolean): Promise<'done' | 'unsaved'>;
   setRoots(roots: string[]): Promise<void>;
   rescan(full?: boolean): Promise<void>;
   recordPage(fileId: string, page: number, pages: number): void;
@@ -181,6 +193,8 @@ interface StoreActions {
   removeBookmark(fileId: string, page: number): void;
   setBookmarkNote(fileId: string, page: number, note: string): void;
   flush(): Promise<void>;
+  /** Write the local copy now and send pending changes to Dropbox (before the page goes away). */
+  saveNow(): Promise<void>;
 }
 
 export type Store = StoreData & StoreActions;
@@ -208,11 +222,33 @@ let metaSaveDue = 0;
 let collectionSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let stateDirty = false;
 let metaDirty = false;
+/**
+ * Most of metadata.json can be looked up again, but a cover you chose and the
+ * storylines you added or took off can't: counted here until a save carries them.
+ */
+let metaPreciousRev = 0;
+let metaPreciousSaved = 0;
 let collectionDirty = false;
 let savingState: Promise<void> | null = null;
 let savingMeta: Promise<void> | null = null;
 let savingCollection: Promise<void> | null = null;
-let scanning: Promise<void> | null = null;
+type ScanJob = Promise<void> & { gen?: number };
+let scanning: ScanJob | null = null;
+/** Bumped when the folders change (or the account does): a scan started before then is thrown away. */
+let scanGen = 0;
+/** A newer Longbox wrote the copy in Dropbox; nothing is saved over it until this page updates. */
+let blockedByNewer = false;
+/** The cached library has been read in, so writing the local copy can't overwrite it with an empty one. */
+let cacheLoaded = false;
+/**
+ * Bumped when this device lets go of an account (Disconnect, or a different
+ * account connecting). Work that started before then (a pull from Dropbox, a
+ * ComicVine lookup) is thrown away when it finishes instead of landing in the
+ * next account's library.
+ */
+let sessionGen = 0;
+/** Content hashes of the current files, for ignoring news about files that aren't in the library. */
+let hashIndex: { files: FileEntry[]; hashes: Set<string> } | null = null;
 let lastPull = 0;
 let refreshing = false;
 /** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
@@ -249,89 +285,203 @@ export const useStore = create<Store>()((set, get) => {
     rebuildTimer = setTimeout(rebuildNow, delay);
   }
 
+  /**
+   * Another tab may have written the device's copy since this one read it (reading
+   * offline in one tab while another sits open): fold its reading state and notes in,
+   * so writing this tab's copy can't throw them away.
+   */
+  async function foldInDiskCopy(): Promise<void> {
+    if (!cacheLoaded) return;
+    const gen = sessionGen;
+    const [disk, diskCollection, diskOwner] = await Promise.all([
+      kvGet<SyncedState>('state'),
+      kvGet<SyncedCollection>('collection'),
+      kvGet<string>(OWNER_KEY),
+    ]);
+    if (gen !== sessionGen) return;
+    if (diskOwner && dropbox.accountId && diskOwner !== dropbox.accountId) return;
+    let changed = false;
+    if (disk && isSyncedState(disk) && stateHasNews(disk, get().state)) {
+      set({ state: mergeState(get().state, disk) });
+      changed = true;
+      // That tab may have closed before reaching Dropbox: send its changes on.
+      scheduleStateSave(1500);
+    }
+    if (diskCollection && isSyncedCollection(diskCollection) && collectionHasNews(diskCollection, get().collection)) {
+      set({ collection: mergeCollection(get().collection, diskCollection) });
+      changed = true;
+      scheduleCollectionSave(1500);
+    }
+    if (changed) rebuildSoon();
+  }
+
+  async function persistNow(): Promise<void> {
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = null;
+    if (!cacheLoaded) return;
+    const gen = sessionGen;
+    await foldInDiskCopy();
+    if (gen !== sessionGen) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = null;
+    const { files, cursors, state, meta, collection } = get();
+    const entries: Array<[string, unknown]> = [
+      ['files', files],
+      ['cursors', cursors],
+      ['state', state],
+      ['meta', meta],
+      ['collection', collection],
+    ];
+    // Every local copy says whose library it is, so it can never be handed to another account.
+    if (dropbox.accountId) entries.push([OWNER_KEY, dropbox.accountId]);
+    return kvSetMany(entries);
+  }
+
+  /** Has this device's library anything in it worth keeping apart from another account's? */
+  function holdsLibrary(): boolean {
+    const { files, state, meta, collection } = get();
+    return (
+      files.length > 0 ||
+      Object.keys(state.reading).length > 0 ||
+      Object.keys(state.comicOverrides).length > 0 ||
+      Object.keys(meta.comics).length > 0 ||
+      Object.keys(collection.notes).length > 0
+    );
+  }
+
   function persistLocal() {
     if (persistTimer) clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => {
-      persistTimer = null;
-      const { files, cursors, state, meta, collection } = get();
-      void kvSetMany([
-        ['files', files],
-        ['cursors', cursors],
-        ['state', state],
-        ['meta', meta],
-        ['collection', collection],
-      ]);
-    }, 600);
+    persistTimer = setTimeout(() => void persistNow(), 600);
   }
 
   function setSync(patch: Partial<SyncStatus>) {
     set({ sync: { ...get().sync, ...patch } });
   }
 
+  /** A newer Longbox wrote the copy in Dropbox: stop saving, say why, and look for the update. */
+  function blockSaves(err: NewerVersionError) {
+    blockedByNewer = true;
+    setSync({ status: 'error', error: err.message });
+    void checkForUpdate();
+  }
+
   async function saveState(): Promise<void> {
     if (savingState) return savingState;
-    if (!stateDirty || !dropbox.signedIn) return;
+    if (!stateDirty || !dropbox.signedIn || blockedByNewer) return;
     stateDirty = false;
     setSync({ status: 'saving', error: null });
+    const gen = sessionGen;
     savingState = (async () => {
       try {
         const written = await stateFile.save(get().state, mergeState);
+        // Disconnected while saving: what came back belongs to the account that's gone.
+        if (gen !== sessionGen) return;
         set({ state: mergeState(get().state, written) });
         setSync({ status: stateDirty || metaDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
+        if (gen !== sessionGen) return;
         stateDirty = true;
-        setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
+        if (err instanceof NewerVersionError) blockSaves(err);
+        else setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
       } finally {
         savingState = null;
       }
-      if (stateDirty) scheduleStateSave(5000);
+      if (stateDirty && !blockedByNewer) scheduleStateSave(5000);
     })();
     return savingState;
   }
 
   async function saveMeta(): Promise<void> {
     if (savingMeta) return savingMeta;
-    if (!metaDirty || !dropbox.signedIn) return;
+    if (!metaDirty || !dropbox.signedIn || blockedByNewer) return;
     metaDirty = false;
+    const gen = sessionGen;
+    const precious = metaPreciousRev;
     savingMeta = (async () => {
       try {
         const written = await metaFile.save(get().meta, mergeMeta);
+        if (gen !== sessionGen) return;
+        metaPreciousSaved = precious;
         set({ meta: mergeMeta(get().meta, written) });
         if (get().sync.status !== 'saving') setSync({ status: stateDirty ? 'pending' : 'idle', lastSaved: Date.now() });
       } catch (err) {
+        if (gen !== sessionGen) return;
         metaDirty = true;
-        if (!networkish(err)) setSync({ status: 'error', error: messageOf(err) });
+        if (err instanceof NewerVersionError) blockSaves(err);
+        else if (!networkish(err)) setSync({ status: 'error', error: messageOf(err) });
       } finally {
         savingMeta = null;
       }
-      if (metaDirty) scheduleMetaSave(15000);
+      if (metaDirty && !blockedByNewer) scheduleMetaSave(15000);
     })();
     return savingMeta;
   }
 
   async function saveCollection(): Promise<void> {
     if (savingCollection) return savingCollection;
-    if (!collectionDirty || !dropbox.signedIn) return;
+    if (!collectionDirty || !dropbox.signedIn || blockedByNewer) return;
     collectionDirty = false;
     setSync({ status: 'saving', error: null });
+    const gen = sessionGen;
     savingCollection = (async () => {
       try {
         const written = await collectionFile.save(get().collection, mergeCollection);
+        if (gen !== sessionGen) return;
         set({ collection: mergeCollection(get().collection, written) });
         setSync({ status: stateDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
+        if (gen !== sessionGen) return;
         collectionDirty = true;
-        setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
+        if (err instanceof NewerVersionError) blockSaves(err);
+        else setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
       } finally {
         savingCollection = null;
       }
-      if (collectionDirty) scheduleCollectionSave(5000);
+      if (collectionDirty && !blockedByNewer) scheduleCollectionSave(5000);
     })();
     return savingCollection;
+  }
+
+  function knownHash(hash: string): boolean {
+    const files = get().files;
+    if (hashIndex?.files !== files) hashIndex = { files, hashes: new Set(files.map((f) => f.hash)) };
+    return hashIndex.hashes.has(hash);
+  }
+
+  /** Drop everything cached for the Dropbox account this device was using. */
+  async function forgetLocalLibrary() {
+    sessionGen++;
+    stopLookups();
+    stopFindingCovers();
+    for (const t of [rebuildTimer, persistTimer, stateSaveTimer, metaSaveTimer, collectionSaveTimer]) if (t) clearTimeout(t);
+    rebuildTimer = persistTimer = stateSaveTimer = metaSaveTimer = collectionSaveTimer = null;
+    stateDirty = metaDirty = collectionDirty = false;
+    metaPreciousSaved = metaPreciousRev;
+    blockedByNewer = false;
+    scanGen++;
+    lastPull = 0;
+    stateFile.reset();
+    metaFile.reset();
+    collectionFile.reset();
+    forgetCustomCovers();
+    resetRemoteCoverIndex();
+    // Memory first, then the device's copy: nothing can save the old library back in between.
+    set({
+      files: [],
+      cursors: {},
+      state: emptyState(),
+      meta: emptyMeta(),
+      collection: emptyCollection(),
+      library: emptyLibrary,
+      account: null,
+      scan: { running: false, seen: 0, error: null, lastScan: null },
+      sync: { status: 'idle', error: null, lastSaved: null },
+    });
+    await kvDelMany(ACCOUNT_CACHE_KEYS);
   }
 
   function scheduleCollectionSave(delay = 2000) {
@@ -384,7 +534,10 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   async function pullRemote() {
+    const gen = sessionGen;
     const [remoteState, remoteMeta, remoteCollection] = await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch()]);
+    // Disconnected (or another account connected) while this was on its way.
+    if (gen !== sessionGen) return;
     lastPull = Date.now();
     if (remoteState) set({ state: mergeState(get().state, remoteState) });
     if (remoteMeta) set({ meta: mergeMeta(get().meta, remoteMeta) });
@@ -418,16 +571,37 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   async function startSession() {
+    let gen = sessionGen;
     try {
       const acct = await dropbox.account();
+      if (gen !== sessionGen) return;
+      // The library cached here belongs to one account. Connecting a different one starts
+      // from that account's own Dropbox copy, never this device's leftovers.
+      const owner = await kvGet<string>(OWNER_KEY);
+      const cached = get().account ?? (await kvGet<Account>('account'));
+      // No owner and no account on record but a library cached anyway: nothing proves it's this
+      // account's, so it's treated as someone else's (the Dropbox copy is the one to trust).
+      const different = owner
+        ? owner !== acct.account_id
+        : cached?.email
+          ? cached.email.toLowerCase() !== acct.email.toLowerCase()
+          : holdsLibrary();
+      if (different) {
+        await forgetLocalLibrary();
+        set({ phase: 'boot' });
+      }
+      gen = sessionGen;
       const account = { name: acct.name.display_name, email: acct.email };
       set({ account });
       void kvSet('account', account);
+      void kvSet(OWNER_KEY, acct.account_id);
       await pullRemote();
+      if (gen !== sessionGen) return;
       const roots = get().state.settings.roots;
       set({ phase: roots.length ? 'ready' : 'folders' });
       if (roots.length) await get().rescan();
     } catch (err) {
+      if (gen !== sessionGen) return;
       if (err instanceof AuthError) {
         set({ phase: 'signed-out', authError: err.message });
         return;
@@ -452,13 +626,21 @@ export const useStore = create<Store>()((set, get) => {
 
   dropbox.onSignedOut = () => set({ phase: 'signed-out', authError: 'Your Dropbox connection expired. Connect again to keep syncing.' });
 
+  setSaver(() => get().saveNow());
+
   if (typeof window !== 'undefined') {
+    // Leaving the page: write the local copy at once (a save to Dropbox may not finish before
+    // the page goes), so a change made a moment before reloading or closing isn't lost.
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') void get().flush();
-      else void refreshFromDropbox();
+      if (document.visibilityState === 'hidden') void get().saveNow();
+      else {
+        // Another tab may have read on (offline, even) while this one sat in the background.
+        void foldInDiskCopy();
+        void refreshFromDropbox();
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', () => void get().flush());
+    window.addEventListener('pagehide', () => void get().saveNow());
     window.addEventListener('online', () => {
       if (stateDirty) void saveState();
       if (metaDirty) void saveMeta();
@@ -481,6 +663,16 @@ export const useStore = create<Store>()((set, get) => {
     local: loadLocal(),
 
     async boot() {
+      try {
+        const tokens = await completeSignInFromUrl();
+        if (tokens) dropbox.setTokens(tokens);
+      } catch (err) {
+        set({ authError: messageOf(err) });
+      }
+      // Signed in to a different account than the one this library was cached for: start clean.
+      const owner = await kvGet<string>(OWNER_KEY);
+      if (owner && dropbox.accountId && owner !== dropbox.accountId) await forgetLocalLibrary();
+
       const [files, cursors, state, meta, account, lastScan, collection] = await Promise.all([
         kvGet<FileEntry[]>('files'),
         kvGet<Record<string, string>>('cursors'),
@@ -499,14 +691,8 @@ export const useStore = create<Store>()((set, get) => {
         account: account ?? null,
         scan: { ...get().scan, lastScan: lastScan ?? null },
       });
+      cacheLoaded = true;
       rebuildNow();
-
-      try {
-        const tokens = await completeSignInFromUrl();
-        if (tokens) dropbox.setTokens(tokens);
-      } catch (err) {
-        set({ authError: messageOf(err) });
-      }
 
       if (!getAppKey()) {
         set({ phase: 'setup' });
@@ -536,60 +722,104 @@ export const useStore = create<Store>()((set, get) => {
       await beginSignIn(key);
     },
 
-    async signOut() {
+    async signOut(force = false) {
       await get().flush();
+      // Most metadata can be looked up again; reading state, corrections, ratings, bookmarks,
+      // chosen covers and storylines can't.
+      if (!force && (stateDirty || collectionDirty || metaPreciousRev !== metaPreciousSaved)) return 'unsaved';
       try {
         await revokeToken(await dropbox.accessToken());
       } catch {
         /* already invalid */
       }
       dropbox.setTokens(null);
-      set({ phase: 'signed-out', account: null });
+      await forgetLocalLibrary();
+      set({ phase: 'signed-out', account: null, authError: null });
+      return 'done';
     },
 
     async setRoots(roots) {
-      const clean = [...new Set(roots.map((r) => (r === '' ? '/' : r)))];
+      const clean = normalizeRoots(roots);
       const removed = get().state.settings.roots.filter((r) => !clean.includes(r));
       const cursors = { ...get().cursors };
       for (const r of removed) delete cursors[r];
-      set({ files: get().files.filter((f) => clean.includes(f.root)), cursors });
-      updateState((s) => ({ ...s, settings: { ...s.settings, roots: clean, updatedAt: Date.now() } }));
+      // A scan already running was for the old folders; its results are thrown away.
+      scanGen++;
+      set({ files: tidyFiles(get().files, clean), cursors });
+      const now = Date.now();
+      updateState((s) => ({ ...s, settings: { ...s.settings, roots: clean, updatedAt: now, changedAt: { ...seedStamps(s.settings), roots: now } } }));
       set({ phase: clean.length ? 'ready' : 'folders' });
       await get().rescan();
     },
 
     async rescan(full = false) {
-      if (scanning) return scanning;
-      const roots = get().state.settings.roots;
+      if (scanning) {
+        const running = scanning;
+        await running;
+        // The folders changed while that scan ran: scan again for the current ones.
+        if (running.gen !== scanGen) return get().rescan(full);
+        return;
+      }
+      let roots = get().state.settings.roots;
+      const tidy = normalizeRoots(roots);
+      if (tidy.join('\n') !== roots.join('\n')) {
+        // Folders chosen inside other chosen folders (saved by an older Longbox) would list comics
+        // twice. Tidied quietly: not stamped as a change, so it can't beat a newer folder choice
+        // made on another device.
+        roots = tidy;
+        updateState((s) => ({ ...s, settings: { ...s.settings, roots: tidy } }));
+      }
       if (!roots.length || !dropbox.signedIn) return;
+      const gen = scanGen;
       set({ scan: { ...get().scan, running: true, seen: 0, error: null } });
-      scanning = (async () => {
+      let job: ScanJob | null = null;
+      job = (async () => {
         try {
-          let files = get().files;
+          const before = get().files;
+          let files = before;
           const cursors = { ...get().cursors };
           for (const root of roots) {
-            const result = await scanRoot(root, full ? null : (cursors[root] ?? null), (seen) => set({ scan: { ...get().scan, seen } }));
+            const result = await scanRoot(root, full ? null : (cursors[root] ?? null), (seen) => gen === scanGen && set({ scan: { ...get().scan, seen } }));
+            if (gen !== scanGen) return;
             files = applyScan(files, result);
             cursors[root] = result.cursor;
           }
+          if (gen !== scanGen) return;
+          files = tidyFiles(files, roots);
           const lastScan = Date.now();
           set({ files, cursors, scan: { running: false, seen: files.length, error: null, lastScan } });
           void kvSet('lastScan', lastScan);
-          const relinked = relinkReading(files, get().state.reading);
-          if (relinked) updateState((s) => ({ ...s, reading: { ...s.reading, ...relinked } }));
+          const moved = relinkMovedFiles(before, files, get().state.reading, get().state.comicOverrides, roots);
+          if (moved) {
+            updateState((s) => {
+              const reading = { ...s.reading, ...moved.reading };
+              const comicOverrides = { ...s.comicOverrides, ...moved.overrides };
+              const pruned = { ...s.pruned };
+              for (const id of moved.moved) {
+                delete reading[id];
+                delete comicOverrides[id];
+                pruned[id] = lastScan;
+              }
+              return { ...s, reading, comicOverrides, pruned };
+            });
+          }
           const movedMarks = relinkBookmarks(files, get().collection.bookmarks);
           if (movedMarks) updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, ...movedMarks } }));
           rebuildNow();
           persistLocal();
           resetRemoteCoverIndex();
         } catch (err) {
+          if (gen !== scanGen) return;
           set({ scan: { ...get().scan, running: false, error: networkish(err) ? 'Offline. Showing your last scan.' : messageOf(err) } });
           if (err instanceof AuthError) set({ phase: 'signed-out', authError: err.message });
         } finally {
-          scanning = null;
+          if (scanning === job) scanning = null;
+          if (gen !== scanGen && !scanning) set({ scan: { ...get().scan, running: false } });
         }
-      })();
-      return scanning;
+      })() as ScanJob;
+      job.gen = gen;
+      scanning = job;
+      return job;
     },
 
     recordPage(fileId, page, pages) {
@@ -646,21 +876,24 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     setComicOverride(fileId, patch) {
-      updateState((s) => ({
-        ...s,
-        comicOverrides: { ...s.comicOverrides, [fileId]: { ...(patch ?? {}), updatedAt: Date.now() } },
-      }));
+      // A patch changes only the fields it names (an issue moved to another series stays there);
+      // null goes back to what the file says, an empty record that wins on every device.
+      if (patch) get().patchComicOverrides([fileId], patch);
+      else updateState((s) => ({ ...s, comicOverrides: { ...s.comicOverrides, [fileId]: { updatedAt: Date.now() } } }));
     },
 
     patchComicOverrides(fileIds, patch) {
       const snapshot: OverrideSnapshot = {};
       const now = Date.now();
+      const byId = get().library.byId;
       updateState((s) => {
         const comicOverrides = { ...s.comicOverrides };
         for (const id of fileIds) {
           const prev = comicOverrides[id];
           snapshot[id] = prev ? { ...prev } : null;
-          const next: ComicOverride = { ...(prev ?? {}), ...patch, updatedAt: now };
+          // Where the file is, so the corrections can follow it if it's uploaded again.
+          const file = byId.get(id)?.file;
+          const next: ComicOverride = { ...(prev ?? {}), ...patch, updatedAt: now, h: file?.hash ?? prev?.h, p: file?.path ?? prev?.p };
           for (const k of Object.keys(next) as Array<keyof ComicOverride>) if (next[k] === undefined) delete next[k];
           comicOverrides[id] = next;
         }
@@ -707,7 +940,24 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     setSettings(patch) {
-      updateState((s) => ({ ...s, settings: { ...s.settings, ...patch, updatedAt: Date.now() } }));
+      const now = Date.now();
+      updateState((s) => {
+        // Stamp what changed, so it merges on its own with settings changed on another device.
+        const changedAt: SettingsStamps = { ...seedStamps(s.settings) };
+        if ('roots' in patch) changedAt.roots = now;
+        if ('gapStart' in patch) changedAt.gapStart = now;
+        if ('comicvineKey' in patch) changedAt.comicvineKey = now;
+        if ('publisherNames' in patch) {
+          const before = s.settings.publisherNames ?? {};
+          const after = patch.publisherNames ?? {};
+          const publishers = { ...changedAt.publishers };
+          for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) if (before[k] !== after[k]) publishers[k] = now;
+          changedAt.publishers = publishers;
+        }
+        const settings: SyncedSettings = { ...s.settings, ...patch, changedAt, updatedAt: now };
+        if ('comicvineKey' in patch && !patch.comicvineKey) delete settings.comicvineKey;
+        return { ...s, settings };
+      });
     },
 
     setLocal(patch) {
@@ -725,6 +975,10 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     recordMeta(hash, meta) {
+      // News about a file that isn't in the library (any more): a late cover job, say.
+      if (!knownHash(hash)) return;
+      // A cover chosen or cleared just now (background cover jobs don't carry the choice at all).
+      if (meta.customCoverAt && meta.customCoverAt > (get().meta.comics[hash]?.customCoverAt ?? 0)) metaPreciousRev++;
       const merged = mergeMeta(get().meta, { version: 1, comics: { [hash]: { ...meta, v: meta.v ?? META_VERSION } }, cv: {} });
       set({ meta: merged });
       rebuildSoon(250);
@@ -745,12 +999,13 @@ export const useStore = create<Store>()((set, get) => {
     loadCvCovers(volumeId, fresh) {
       const running = coverFetches.get(volumeId);
       if (running) return running;
+      const gen = sessionGen;
       const job = (async () => {
         const key = get().state.settings.comicvineKey;
         if (!key || !get().meta.cv[String(volumeId)]) return 0;
         const covers = await fetchIssueCovers(key, volumeId, fresh);
         const vol = get().meta.cv[String(volumeId)];
-        if (!vol) return 0;
+        if (!vol || gen !== sessionGen) return 0;
         get().setCvVolume({ ...vol, covers, coversAt: Date.now() });
         return Object.keys(covers).length;
       })().finally(() => coverFetches.delete(volumeId));
@@ -763,10 +1018,12 @@ export const useStore = create<Store>()((set, get) => {
       if (!vol || (vol.detailV ?? 0) >= CV_DETAIL_VERSION) return Promise.resolve();
       const running = detailFetches.get(volumeId);
       if (running) return running;
+      const gen = sessionGen;
       const job = (async () => {
         const key = get().state.settings.comicvineKey;
         if (!key) return;
-        get().setCvVolume(await fetchVolume(key, volumeId));
+        const volume = await fetchVolume(key, volumeId);
+        if (gen === sessionGen) get().setCvVolume(volume);
       })().finally(() => detailFetches.delete(volumeId));
       detailFetches.set(volumeId, job);
       return job;
@@ -783,10 +1040,13 @@ export const useStore = create<Store>()((set, get) => {
     addStoryline(arcId, fresh) {
       const running = arcFetches.get(arcId);
       if (running) return running;
+      const gen = sessionGen;
       const job = (async () => {
         const key = get().state.settings.comicvineKey;
         if (!key) throw new Error('Add a ComicVine key in Settings first.');
         const arc = await fetchArc(key, arcId, fresh);
+        if (gen !== sessionGen) return arc;
+        metaPreciousRev++;
         const meta = get().meta;
         set({ meta: { ...meta, arcs: { ...(meta.arcs ?? {}), [String(arc.id)]: { ...arc, hidden: false } } } });
         rebuildNow();
@@ -802,6 +1062,7 @@ export const useStore = create<Store>()((set, get) => {
       const meta = get().meta;
       const arc = meta.arcs?.[String(arcId)];
       if (!arc) return;
+      metaPreciousRev++;
       set({ meta: { ...meta, arcs: { ...meta.arcs, [String(arcId)]: { ...arc, hidden, updatedAt: Date.now() } } } });
       rebuildNow();
       persistLocal();
@@ -811,7 +1072,10 @@ export const useStore = create<Store>()((set, get) => {
     async refreshCvVolume(volumeId) {
       const key = get().state.settings.comicvineKey;
       if (!key) throw new Error('Add a ComicVine key in Settings first.');
-      get().setCvVolume(await fetchVolume(key, volumeId, true));
+      const gen = sessionGen;
+      const volume = await fetchVolume(key, volumeId, true);
+      if (gen !== sessionGen) return { issues: 0, covers: 0 };
+      get().setCvVolume(volume);
       const covers = await get().loadCvCovers(volumeId, true);
       return { issues: get().meta.cv[String(volumeId)]?.issues.length ?? 0, covers };
     },
@@ -889,6 +1153,13 @@ export const useStore = create<Store>()((set, get) => {
         collectionSaveTimer = null;
       }
       await Promise.all([saveState(), saveMeta(), saveCollection()]);
+    },
+
+    async saveNow() {
+      // Only a change still waiting to be written goes to the device's copy: an idle tab being
+      // hidden or closed must not write its older copy over what another tab saved meanwhile.
+      if (persistTimer) await persistNow();
+      await get().flush();
     },
   };
 });
