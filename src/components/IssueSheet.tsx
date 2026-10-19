@@ -13,7 +13,8 @@ import { clearCustomCover, setCustomCover } from '../lib/covers';
 import { DropboxError } from '../lib/dropbox/api';
 import { coverDate, issueLabel, plural } from '../lib/format';
 import { lookUpIssue } from '../lib/cvDetails';
-import { noteKey, type Comic, type Series } from '../lib/library';
+import { listItemsForComics, noteKey, type Comic, type Series } from '../lib/library';
+import type { NewListItem } from '../lib/lists';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
 import { CastChips, Expandable, StorylineChips } from './About';
@@ -39,9 +40,21 @@ interface DialogState {
   duplicates: boolean;
   names: boolean;
   whatsNew: boolean;
+  /** Issues on their way to a reading list, and what to call them. */
+  addToList: { items: NewListItem[]; what: string } | null;
 }
 
-const useDialogs = create<DialogState>(() => ({ sheet: null, editing: null, print: null, move: null, publishers: false, duplicates: false, names: false, whatsNew: false }));
+const useDialogs = create<DialogState>(() => ({
+  sheet: null,
+  editing: null,
+  print: null,
+  move: null,
+  publishers: false,
+  duplicates: false,
+  names: false,
+  whatsNew: false,
+  addToList: null,
+}));
 
 export const openIssueSheet = (sheet: SheetTarget) => useDialogs.setState({ sheet });
 export const openComicEditor = (id: string) => useDialogs.setState({ sheet: null, editing: id });
@@ -51,6 +64,9 @@ export const openPublishers = () => useDialogs.setState({ publishers: true });
 export const openDuplicates = () => useDialogs.setState({ duplicates: true });
 export const openNameCleanup = () => useDialogs.setState({ names: true });
 export const openWhatsNew = () => useDialogs.setState({ whatsNew: true });
+/** Add some of your comics to a reading list; `what` names them ("Saga No. 4", "Saga"). */
+export const openAddToList = (comics: Comic[], what: string) =>
+  useDialogs.setState({ sheet: null, addToList: { items: listItemsForComics(comics, useStore.getState().library.seriesByKey), what } });
 
 // Opened now and then, so loaded when first needed rather than with the app.
 const MoveToSeriesDialog = lazy(() => import('./MoveToSeriesDialog').then((m) => ({ default: m.MoveToSeriesDialog })));
@@ -58,9 +74,10 @@ const PublishersDialog = lazy(() => import('./PublishersDialog').then((m) => ({ 
 const DuplicatesDialog = lazy(() => import('./DuplicatesDialog').then((m) => ({ default: m.DuplicatesDialog })));
 const NamesDialog = lazy(() => import('./NamesDialog').then((m) => ({ default: m.NamesDialog })));
 const WhatsNewDialog = lazy(() => import('./WhatsNewDialog').then((m) => ({ default: m.WhatsNewDialog })));
+const AddToListDialog = lazy(() => import('./AddToListDialog').then((m) => ({ default: m.AddToListDialog })));
 
 export function DialogHost() {
-  const { sheet, editing, print, move, publishers, duplicates, names, whatsNew } = useDialogs();
+  const { sheet, editing, print, move, publishers, duplicates, names, whatsNew, addToList } = useDialogs();
   const library = useStore((s) => s.library);
   const editComic = editing ? library.byId.get(editing) : undefined;
   const printSeries = print ? library.seriesByKey.get(print.seriesKey) : undefined;
@@ -75,6 +92,7 @@ export function DialogHost() {
         {duplicates ? <DuplicatesDialog onClose={() => useDialogs.setState({ duplicates: false })} /> : null}
         {names ? <NamesDialog onClose={() => useDialogs.setState({ names: false })} /> : null}
         {whatsNew ? <WhatsNewDialog onClose={() => useDialogs.setState({ whatsNew: false })} /> : null}
+        {addToList ? <AddToListDialog items={addToList.items} what={addToList.what} onClose={() => useDialogs.setState({ addToList: null })} /> : null}
       </Suspense>
     </>
   );

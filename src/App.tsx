@@ -25,6 +25,9 @@ const SearchView = lazy(() => import('./views/SearchView').then((m) => ({ defaul
 const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 const StorylinesView = lazy(() => import('./views/StorylinesView').then((m) => ({ default: m.StorylinesView })));
 const StorylineView = lazy(() => import('./views/StorylineView').then((m) => ({ default: m.StorylineView })));
+const ListsView = lazy(() => import('./views/ListsView').then((m) => ({ default: m.ListsView })));
+const ListView = lazy(() => import('./views/ListView').then((m) => ({ default: m.ListView })));
+const MatchSeriesView = lazy(() => import('./views/MatchSeriesView').then((m) => ({ default: m.MatchSeriesView })));
 const CharactersView = lazy(() => import('./views/CharactersView').then((m) => ({ default: m.CharactersView })));
 const CharacterView = lazy(() => import('./views/CharacterView').then((m) => ({ default: m.CharacterView })));
 
@@ -66,6 +69,10 @@ function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['r
       return <StorylinesView />;
     case 'storylineDetail':
       return <StorylineView storylineKey={r.key} />;
+    case 'lists':
+      return <ListsView />;
+    case 'listDetail':
+      return <ListView listId={r.id} />;
     case 'characters':
       return <CharactersView />;
     case 'characterDetail':
@@ -78,6 +85,8 @@ function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['r
       return <SearchView q={r.q} />;
     case 'settings':
       return <SettingsView />;
+    case 'match':
+      return <MatchSeriesView />;
   }
 }
 

@@ -34,6 +34,8 @@ const FILTERS: Record<FilterKey, { label: string; test: (s: Series) => boolean }
 };
 
 export function SeriesListView() {
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const unmatchedCount = useStore((s) => s.library.series.filter((x) => !x.cvId).length);
   const series = useStore((s) => s.library.series);
   const seriesByKey = useStore((s) => s.library.seriesByKey);
   const [merge, setMerge] = useState<{ from: Series; into: Series } | null>(null);
@@ -61,7 +63,14 @@ export function SeriesListView() {
             Series <span className="count-pill">{shown.length.toLocaleString()}</span>
           </>
         }
-      />
+      >
+        {cvKey && unmatchedCount ? (
+          <a className="button" href="#/match">
+            <Icon name="link" size={18} />
+            Match on ComicVine ({unmatchedCount.toLocaleString()})
+          </a>
+        ) : null}
+      </PageHeader>
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Show">
           {(Object.keys(FILTERS) as FilterKey[]).map((k) => (

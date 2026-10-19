@@ -4,9 +4,10 @@ import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
 import { Icon } from '../components/Icon';
-import { openMoveToSeries, openPrintCopies } from '../components/IssueSheet';
+import { openAddToList, openMoveToSeries, openPrintCopies } from '../components/IssueSheet';
 import { GapTile, IssueTile, dropboxWebUrl } from '../components/IssueTile';
 import { MatchDialog } from '../components/MatchDialog';
+import { useOffline } from '../components/OfflineControls';
 import { Menu } from '../components/Menu';
 import { RenameSeriesDialog } from '../components/RenameSeriesDialog';
 import { ChecklistLegend, RunChecklist } from '../components/RunChecklist';
@@ -184,6 +185,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const lookups = useLookupProgress();
   const cvVol = series?.cv ?? null;
   const storylines = useMemo(() => (series ? allStorylines.filter((st) => st.seriesKeys.includes(series.key)) : []), [allStorylines, series]);
+  const seriesFiles = useMemo(() => (series ? series.comics.map((c) => c.file) : []), [series]);
+  const offline = useOffline({ key: `series:${seriesKey}`, label: series?.name ?? 'Series' }, seriesFiles);
 
   // A series matched before Longbox kept descriptions and casts gets them the first time it's opened.
   useEffect(() => {
@@ -317,6 +320,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                 <dt>On hand</dt>
                 <dd>
                   {series.comics.length.toLocaleString()} digital · {series.printCount.toLocaleString()} in print
+                  {offline.line ? <span className="offline-line">{offline.line}</span> : null}
                   {series.cv ? (
                     <>
                       {' · '}
@@ -392,6 +396,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                     : []),
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
                   { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
+                  { label: 'Add the series to a reading list', icon: 'list', onSelect: () => openAddToList(series.comics, series.name) },
+                  ...(offline.item ? [offline.item] : []),
                   {
                     label: series.manga ? 'Read left to right' : 'Read right to left (manga)',
                     icon: 'direction',

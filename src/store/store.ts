@@ -6,16 +6,24 @@
 import { create } from 'zustand';
 import { checkForUpdate, setSaver } from '../lib/appUpdate';
 import { CV_DETAIL_VERSION, fetchArc, fetchIssueCovers, fetchVolume } from '../lib/comicvine';
-import { configureDetails, stopLookups } from '../lib/cvDetails';
+import { configureDetails, LookupLimitError, lookUpIssue, lookupBudget, stopLookups } from '../lib/cvDetails';
+import { matchTaggedSeries, taggedUnmatched, type TagMatchResult } from '../lib/autoMatch';
+import { taggedCvIssueId } from '../lib/comicInfo';
 import { configureCovers, forgetCustomCovers, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers, META_VERSION } from '../lib/covers';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
 import { bookmarkKey, buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
+import { newId, sameIssue, withIds, type NewListItem } from '../lib/lists';
+import { phoneLike } from '../lib/device';
+import { clearOffline, defaultOfflineMB } from '../lib/offline';
 import {
   collectionHasNews,
   isSyncedCollection,
+  isSyncedLists,
+  listsHaveNews,
+  mergeLists,
   isSyncedMeta,
   isSyncedState,
   mergeCollection,
@@ -28,6 +36,7 @@ import {
 import { kvDelMany, kvGet, kvSet, kvSetMany } from '../lib/storage';
 import {
   emptyCollection,
+  emptyLists,
   emptyMeta,
   emptyState,
   type Bookmark,
@@ -42,7 +51,10 @@ import {
   type SeriesOverride,
   type SettingsStamps,
   type SyncedCollection,
+  type SyncedLists,
   type SyncedSettings,
+  type ReadingList,
+  type ReadingListItem,
   type SyncedMeta,
   type SyncedState,
   type ThemeChoice,
@@ -52,10 +64,11 @@ export const STATE_DIR = '/Apps/Longbox';
 /** IndexedDB key holding the Dropbox account id the cached library belongs to. */
 const OWNER_KEY = 'owner';
 /** Everything cached on this device that belongs to one Dropbox account. */
-const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'account', 'lastScan', 'customCovers', 'remoteCovers', OWNER_KEY];
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', OWNER_KEY];
 const stateFile = new SyncedJsonFile<SyncedState>(`${STATE_DIR}/state.json`, isSyncedState);
 const metaFile = new SyncedJsonFile<SyncedMeta>(`${STATE_DIR}/metadata.json`, isSyncedMeta);
 const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
+const listsFile = new SyncedJsonFile<SyncedLists>(`${STATE_DIR}/lists.json`, isSyncedLists);
 
 export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
 
@@ -89,6 +102,8 @@ export interface ReaderPrefs {
 export interface LocalSettings {
   theme: ThemeChoice;
   archiveCacheMB: number;
+  /** Space for comics downloaded for offline reading. */
+  offlineMB: number;
   shareCovers: boolean;
   reader: ReaderPrefs;
 }
@@ -97,6 +112,7 @@ const LOCAL_KEY = 'longbox.local';
 const defaultLocal: LocalSettings = {
   theme: 'system',
   archiveCacheMB: 600,
+  offlineMB: defaultOfflineMB(phoneLike()),
   shareCovers: true,
   reader: { fit: 'page', layout: 'auto', direction: 'ltr', continuous: false, background: 'ink' },
 };
@@ -139,6 +155,8 @@ interface StoreData {
   state: SyncedState;
   meta: SyncedMeta;
   collection: SyncedCollection;
+  /** Reading lists and your storyline orders (lists.json). */
+  lists: SyncedLists;
   library: Library;
   scan: ScanStatus;
   sync: SyncStatus;
@@ -192,6 +210,22 @@ interface StoreActions {
   toggleBookmark(fileId: string, page: number): boolean;
   removeBookmark(fileId: string, page: number): void;
   setBookmarkNote(fileId: string, page: number, note: string): void;
+  /** A new reading list, empty or with these issues. Returns its id. */
+  createList(name: string, items?: NewListItem[], source?: string): string;
+  renameList(id: string, name: string): void;
+  /** Delete a list; it stays as a tombstone so the deletion syncs, and restoreList brings it back. */
+  deleteList(id: string): void;
+  restoreList(id: string): void;
+  /** Add issues to the end of a list, leaving out ones it has already. Returns how many went in. */
+  addToList(id: string, items: NewListItem[]): number;
+  /** Set a list's issues (a new order, or some taken out), for undo too. */
+  setListItems(id: string, items: ReadingListItem[]): void;
+  /** Your own order for a storyline, by entry key; null goes back to the usual order. */
+  setStorylineOrder(key: string, keys: string[] | null): void;
+  /** Link a series to a ComicVine volume (one of many, perhaps: the library catches up a moment later). */
+  matchSeries(seriesKey: string, volume: CvVolume): void;
+  /** Match every series whose files' tags name its ComicVine issue. */
+  matchTagged(opts?: { stop?: () => boolean; onStep?: (done: number, total: number) => void }): Promise<TagMatchResult>;
   flush(): Promise<void>;
   /** Write the local copy now and send pending changes to Dropbox (before the page goes away). */
   saveNow(): Promise<void>;
@@ -212,6 +246,8 @@ const emptyLibrary: Library = {
   charactersByKey: new Map(),
   storylines: [],
   storylinesByKey: new Map(),
+  lists: [],
+  listsById: new Map(),
   bookmarks: [],
   publishers: [],
 };
@@ -222,6 +258,7 @@ let stateSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let metaSaveDue = 0;
 let collectionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let listsSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let stateDirty = false;
 let metaDirty = false;
 /**
@@ -231,9 +268,11 @@ let metaDirty = false;
 let metaPreciousRev = 0;
 let metaPreciousSaved = 0;
 let collectionDirty = false;
+let listsDirty = false;
 let savingState: Promise<void> | null = null;
 let savingMeta: Promise<void> | null = null;
 let savingCollection: Promise<void> | null = null;
+let savingLists: Promise<void> | null = null;
 type ScanJob = Promise<void> & { gen?: number };
 let scanning: ScanJob | null = null;
 /** Bumped when the folders change (or the account does): a scan started before then is thrown away. */
@@ -242,8 +281,8 @@ let scanGen = 0;
 let blockedByNewer = false;
 /** The cached library has been read in, so writing the local copy can't overwrite it with an empty one. */
 let cacheLoaded = false;
-type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection';
-const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection'];
+type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection' | 'lists';
+const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection', 'lists'];
 /**
  * What the device's copy holds now, part by part. Every change makes a new
  * object, so a save writes only the parts that differ: a page turn writes the
@@ -263,6 +302,11 @@ let sessionGen = 0;
 let hashIndex: { files: FileEntry[]; hashes: Set<string> } | null = null;
 let lastPull = 0;
 let refreshing = false;
+/** Matching series from their files' tags: running now, and waiting to run (after a scan or new tags). */
+let tagMatching: Promise<TagMatchResult> | null = null;
+let tagMatchTimer: ReturnType<typeof setTimeout> | null = null;
+/** Told how many series matched on their own from their tags. */
+export const storeEvents = new EventTarget();
 /** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
 const coverFetches = new Map<number, Promise<number>>();
 /** Volume detail and storyline lookups in flight, the same way. */
@@ -275,7 +319,7 @@ export const useStore = create<Store>()((set, get) => {
     rebuildTimer = null;
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
     readingRebuildTimer = null;
-    const { files, meta, state, collection } = get();
+    const { files, meta, state, collection, lists } = get();
     set({
       library: buildLibrary({
         files,
@@ -290,6 +334,8 @@ export const useStore = create<Store>()((set, get) => {
         notes: collection.notes,
         bookmarks: collection.bookmarks,
         publisherNames: state.settings.publisherNames,
+        lists: lists.lists,
+        orders: lists.orders,
       }),
     });
   }
@@ -307,9 +353,10 @@ export const useStore = create<Store>()((set, get) => {
   async function foldInDiskCopy(): Promise<void> {
     if (!cacheLoaded) return;
     const gen = sessionGen;
-    const [disk, diskCollection, diskOwner] = await Promise.all([
+    const [disk, diskCollection, diskLists, diskOwner] = await Promise.all([
       kvGet<SyncedState>('state'),
       kvGet<SyncedCollection>('collection'),
+      kvGet<SyncedLists>('lists'),
       kvGet<string>(OWNER_KEY),
     ]);
     if (gen !== sessionGen) return;
@@ -325,6 +372,11 @@ export const useStore = create<Store>()((set, get) => {
       set({ collection: mergeCollection(get().collection, diskCollection) });
       changed = true;
       scheduleCollectionSave(1500);
+    }
+    if (diskLists && isSyncedLists(diskLists) && listsHaveNews(diskLists, get().lists)) {
+      set({ lists: mergeLists(get().lists, diskLists) });
+      changed = true;
+      scheduleListsSave(1500);
     }
     if (changed) rebuildSoon();
   }
@@ -355,8 +407,9 @@ export const useStore = create<Store>()((set, get) => {
 
   /** Has this device's library anything in it worth keeping apart from another account's? */
   function holdsLibrary(): boolean {
-    const { files, state, meta, collection } = get();
+    const { files, state, meta, collection, lists } = get();
     return (
+      Object.keys(lists.lists).length > 0 ||
       files.length > 0 ||
       Object.keys(state.reading).length > 0 ||
       Object.keys(state.comicOverrides).length > 0 ||
@@ -393,7 +446,7 @@ export const useStore = create<Store>()((set, get) => {
         // Disconnected while saving: what came back belongs to the account that's gone.
         if (gen !== sessionGen) return;
         set({ state: mergeState(get().state, written) });
-        setSync({ status: stateDirty || metaDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || metaDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -446,7 +499,7 @@ export const useStore = create<Store>()((set, get) => {
         const written = await collectionFile.save(get().collection, mergeCollection);
         if (gen !== sessionGen) return;
         set({ collection: mergeCollection(get().collection, written) });
-        setSync({ status: stateDirty || collectionDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -462,6 +515,33 @@ export const useStore = create<Store>()((set, get) => {
     return savingCollection;
   }
 
+  async function saveLists(): Promise<void> {
+    if (savingLists) return savingLists;
+    if (!listsDirty || !dropbox.signedIn || blockedByNewer) return;
+    listsDirty = false;
+    setSync({ status: 'saving', error: null });
+    const gen = sessionGen;
+    savingLists = (async () => {
+      try {
+        const written = await listsFile.save(get().lists, mergeLists);
+        if (gen !== sessionGen) return;
+        set({ lists: mergeLists(get().lists, written) });
+        setSync({ status: stateDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        rebuildSoon();
+        persistLocal();
+      } catch (err) {
+        if (gen !== sessionGen) return;
+        listsDirty = true;
+        if (err instanceof NewerVersionError) blockSaves(err);
+        else setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
+      } finally {
+        savingLists = null;
+      }
+      if (listsDirty && !blockedByNewer) scheduleListsSave(5000);
+    })();
+    return savingLists;
+  }
+
   function knownHash(hash: string): boolean {
     const files = get().files;
     if (hashIndex?.files !== files) hashIndex = { files, hashes: new Set(files.map((f) => f.hash)) };
@@ -473,9 +553,9 @@ export const useStore = create<Store>()((set, get) => {
     sessionGen++;
     stopLookups();
     stopFindingCovers();
-    for (const t of [rebuildTimer, persistTimer, stateSaveTimer, metaSaveTimer, collectionSaveTimer]) if (t) clearTimeout(t);
-    rebuildTimer = persistTimer = stateSaveTimer = metaSaveTimer = collectionSaveTimer = null;
-    stateDirty = metaDirty = collectionDirty = false;
+    for (const t of [rebuildTimer, persistTimer, stateSaveTimer, metaSaveTimer, collectionSaveTimer, listsSaveTimer]) if (t) clearTimeout(t);
+    rebuildTimer = persistTimer = stateSaveTimer = metaSaveTimer = collectionSaveTimer = listsSaveTimer = null;
+    stateDirty = metaDirty = collectionDirty = listsDirty = false;
     metaPreciousSaved = metaPreciousRev;
     blockedByNewer = false;
     scanGen++;
@@ -483,8 +563,11 @@ export const useStore = create<Store>()((set, get) => {
     stateFile.reset();
     metaFile.reset();
     collectionFile.reset();
+    listsFile.reset();
     forgetCustomCovers();
     resetRemoteCoverIndex();
+    // Comics kept for offline reading came from this account's Dropbox.
+    void clearOffline();
     persisted = {};
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
     readingRebuildTimer = null;
@@ -495,6 +578,7 @@ export const useStore = create<Store>()((set, get) => {
       state: emptyState(),
       meta: emptyMeta(),
       collection: emptyCollection(),
+      lists: emptyLists(),
       library: emptyLibrary,
       account: null,
       scan: { running: false, seen: 0, error: null, lastScan: null },
@@ -518,6 +602,61 @@ export const useStore = create<Store>()((set, get) => {
     rebuildNow();
     persistLocal();
     scheduleCollectionSave();
+  }
+
+  /** Link a series to a ComicVine volume without rebuilding at once: many may come in a row. */
+  function linkVolume(seriesKey: string, volume: CvVolume) {
+    const prev = get().meta.cv[String(volume.id)];
+    const next = volume.covers || !prev?.covers ? volume : { ...volume, covers: prev.covers, coversAt: prev.coversAt };
+    set({ meta: { ...get().meta, cv: { ...get().meta.cv, [String(volume.id)]: next } } });
+    scheduleMetaSave(4000);
+    updateState(
+      (s) => ({
+        ...s,
+        seriesOverrides: { ...s.seriesOverrides, [seriesKey]: { ...s.seriesOverrides[seriesKey], cvId: volume.id, noAutoMatch: undefined, updatedAt: Date.now() } },
+      }),
+      'later',
+    );
+  }
+
+  /** Match series from their files' tags a little after new tags arrive (they come in a trickle as covers load). */
+  function scheduleTagMatch(delay = 8000) {
+    if (tagMatchTimer) clearTimeout(tagMatchTimer);
+    tagMatchTimer = setTimeout(() => {
+      tagMatchTimer = null;
+      if (tagMatching || !get().state.settings.comicvineKey || get().phase !== 'ready') return;
+      if (!taggedUnmatched(get().library.series).length) return;
+      void get()
+        .matchTagged()
+        .then((r) => {
+          if (r.matched.length) storeEvents.dispatchEvent(new CustomEvent('automatched', { detail: r.matched.length }));
+        })
+        .catch(() => undefined);
+    }, delay);
+  }
+
+  function scheduleListsSave(delay = 2000) {
+    listsDirty = true;
+    if (get().sync.status === 'idle') setSync({ status: 'pending' });
+    if (listsSaveTimer) clearTimeout(listsSaveTimer);
+    listsSaveTimer = setTimeout(() => {
+      listsSaveTimer = null;
+      void saveLists();
+    }, delay);
+  }
+
+  function updateLists(mutate: (l: SyncedLists) => SyncedLists) {
+    set({ lists: mutate(get().lists) });
+    rebuildNow();
+    persistLocal();
+    scheduleListsSave();
+  }
+
+  /** Change one reading list, stamping it. */
+  function updateList(id: string, mutate: (list: ReadingList) => ReadingList) {
+    const list = get().lists.lists[id];
+    if (!list) return;
+    updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: { ...mutate(list), updatedAt: Date.now() } } }));
   }
 
   function scheduleStateSave(delay = 2500) {
@@ -562,19 +701,19 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   /**
-   * Fetch the three synced files and merge them in. `onlyChanged` (coming back to the tab) skips a
+   * Fetch the synced files and merge them in. `onlyChanged` (coming back to the tab) skips a
    * file Dropbox still has at the revision this page last saw: nothing new in it, and anything
    * this device changed since is already waiting to be saved.
    */
   async function pullRemote(onlyChanged = false) {
     const gen = sessionGen;
-    const [rs, rm, rc] = onlyChanged
-      ? await Promise.all([stateFile.fetchIfChanged(), metaFile.fetchIfChanged(), collectionFile.fetchIfChanged()])
-      : await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch()]);
+    const [rs, rm, rc, rl] = onlyChanged
+      ? await Promise.all([stateFile.fetchIfChanged(), metaFile.fetchIfChanged(), collectionFile.fetchIfChanged(), listsFile.fetchIfChanged()])
+      : await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch(), listsFile.fetch()]);
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
-    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged') return;
+    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged') return;
     if (rs !== 'unchanged') {
       if (rs) set({ state: mergeState(get().state, rs) });
       // Push anything this device changed while it was offline or away.
@@ -588,12 +727,17 @@ export const useStore = create<Store>()((set, get) => {
       if (rc) set({ collection: mergeCollection(get().collection, rc) });
       if (collectionHasNews(get().collection, rc)) collectionDirty = true;
     }
+    if (rl !== 'unchanged') {
+      if (rl) set({ lists: mergeLists(get().lists, rl) });
+      if (listsHaveNews(get().lists, rl)) listsDirty = true;
+    }
     rebuildNow();
     persistLocal();
     if (rm !== 'unchanged') void refreshCustomCovers(get().files);
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
     if (collectionDirty) scheduleCollectionSave(1500);
+    if (listsDirty) scheduleListsSave(1500);
   }
 
   /** Coming back to Longbox (another tab, another app): pick up what other devices did. */
@@ -687,6 +831,7 @@ export const useStore = create<Store>()((set, get) => {
       if (stateDirty) void saveState();
       if (metaDirty) void saveMeta();
       if (collectionDirty) void saveCollection();
+      if (listsDirty) void saveLists();
     });
   }
 
@@ -699,6 +844,7 @@ export const useStore = create<Store>()((set, get) => {
     state: emptyState(),
     meta: emptyMeta(),
     collection: emptyCollection(),
+    lists: emptyLists(),
     library: emptyLibrary,
     scan: { running: false, seen: 0, error: null, lastScan: null },
     sync: { status: 'idle', error: null, lastSaved: null },
@@ -715,7 +861,7 @@ export const useStore = create<Store>()((set, get) => {
       const owner = await kvGet<string>(OWNER_KEY);
       if (owner && dropbox.accountId && owner !== dropbox.accountId) await forgetLocalLibrary();
 
-      const [files, cursors, state, meta, account, lastScan, collection] = await Promise.all([
+      const [files, cursors, state, meta, account, lastScan, collection, lists] = await Promise.all([
         kvGet<FileEntry[]>('files'),
         kvGet<Record<string, string>>('cursors'),
         kvGet<SyncedState>('state'),
@@ -723,6 +869,7 @@ export const useStore = create<Store>()((set, get) => {
         kvGet<Account>('account'),
         kvGet<number>('lastScan'),
         kvGet<SyncedCollection>('collection'),
+        kvGet<SyncedLists>('lists'),
       ]);
       set({
         files: files ?? [],
@@ -730,6 +877,7 @@ export const useStore = create<Store>()((set, get) => {
         state: state && isSyncedState(state) ? state : emptyState(),
         meta: meta && isSyncedMeta(meta) ? meta : emptyMeta(),
         collection: collection && isSyncedCollection(collection) ? collection : emptyCollection(),
+        lists: lists && isSyncedLists(lists) ? lists : emptyLists(),
         account: account ?? null,
         scan: { ...get().scan, lastScan: lastScan ?? null },
       });
@@ -743,6 +891,7 @@ export const useStore = create<Store>()((set, get) => {
           state: state && isSyncedState(state) ? loaded.state : undefined,
           meta: meta && isSyncedMeta(meta) ? loaded.meta : undefined,
           collection: collection && isSyncedCollection(collection) ? loaded.collection : undefined,
+          lists: lists && isSyncedLists(lists) ? loaded.lists : undefined,
         };
       }
       rebuildNow();
@@ -779,7 +928,7 @@ export const useStore = create<Store>()((set, get) => {
       await get().flush();
       // Most metadata can be looked up again; reading state, corrections, ratings, bookmarks,
       // chosen covers and storylines can't.
-      if (!force && (stateDirty || collectionDirty || metaPreciousRev !== metaPreciousSaved)) return 'unsaved';
+      if (!force && (stateDirty || collectionDirty || listsDirty || metaPreciousRev !== metaPreciousSaved)) return 'unsaved';
       try {
         await revokeToken(await dropbox.accessToken());
       } catch {
@@ -861,6 +1010,7 @@ export const useStore = create<Store>()((set, get) => {
           rebuildNow();
           persistLocal();
           resetRemoteCoverIndex();
+          scheduleTagMatch(4000);
         } catch (err) {
           if (gen !== scanGen) return;
           set({ scan: { ...get().scan, running: false, error: networkish(err) ? 'Offline. Showing your last scan.' : messageOf(err) } });
@@ -1037,6 +1187,7 @@ export const useStore = create<Store>()((set, get) => {
       rebuildSoon(250);
       persistLocal();
       scheduleMetaSave();
+      if (taggedCvIssueId(meta.info)) scheduleTagMatch();
     },
 
     setCvVolume(volume) {
@@ -1205,11 +1356,89 @@ export const useStore = create<Store>()((set, get) => {
         clearTimeout(collectionSaveTimer);
         collectionSaveTimer = null;
       }
-      await Promise.all([saveState(), saveMeta(), saveCollection()]);
+      if (listsSaveTimer) {
+        clearTimeout(listsSaveTimer);
+        listsSaveTimer = null;
+      }
+      await Promise.all([saveState(), saveMeta(), saveCollection(), saveLists()]);
     },
 
     settleReading() {
       if (readingRebuildTimer) rebuildNow();
+    },
+
+    createList(name, items = [], source) {
+      const id = newId();
+      const now = Date.now();
+      const list: ReadingList = { name: name.trim() || 'Reading list', items: withIds(items), createdAt: now, updatedAt: now };
+      if (source) list.source = source;
+      updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: list } }));
+      return id;
+    },
+
+    renameList(id, name) {
+      if (!name.trim()) return;
+      updateList(id, (list) => ({ ...list, name: name.trim() }));
+    },
+
+    deleteList(id) {
+      updateList(id, (list) => ({ ...list, deleted: true }));
+    },
+
+    restoreList(id) {
+      updateList(id, (list) => {
+        const { deleted: _gone, ...rest } = list;
+        return rest;
+      });
+    },
+
+    addToList(id, items) {
+      const list = get().lists.lists[id];
+      if (!list) return 0;
+      const fresh = items.filter((item, i) => !list.items.some((x) => sameIssue(x, item)) && !items.slice(0, i).some((x) => sameIssue(x, item)));
+      if (fresh.length) updateList(id, (l) => ({ ...l, items: [...l.items, ...withIds(fresh, l.items.map((x) => x.id))] }));
+      return fresh.length;
+    },
+
+    setListItems(id, items) {
+      updateList(id, (list) => ({ ...list, items }));
+    },
+
+    matchSeries(seriesKey, volume) {
+      linkVolume(seriesKey, volume);
+    },
+
+    matchTagged(opts) {
+      if (tagMatching) return tagMatching;
+      const key = get().state.settings.comicvineKey;
+      if (!key) return Promise.resolve({ matched: [], failed: 0, limitedUntil: null });
+      const gen = sessionGen;
+      tagMatching = matchTaggedSeries(
+        {
+          library: () => get().library,
+          issueDetail: (id) => get().meta.cvIssues?.[String(id)],
+          lookUpIssue: (id) => {
+            // The rest of the hour's issue lookups stay for the issue cards you open.
+            const budget = lookupBudget();
+            if (budget.used >= 150 && budget.freesAt) return Promise.reject(new LookupLimitError(budget.freesAt));
+            return lookUpIssue(id);
+          },
+          volume: (id) => get().meta.cv[String(id)],
+          fetchVolume: (id) => fetchVolume(key, id),
+          match: (seriesKey, volume) => {
+            if (gen === sessionGen) linkVolume(seriesKey, volume);
+          },
+        },
+        { stop: () => gen !== sessionGen || opts?.stop?.() === true, onStep: opts?.onStep },
+      ).finally(() => {
+        tagMatching = null;
+        if (gen === sessionGen) rebuildNow();
+      });
+      return tagMatching;
+    },
+
+    setStorylineOrder(key, keys) {
+      updateLists((l) => ({ ...l, orders: { ...l.orders, [key]: { keys: keys ?? [], updatedAt: Date.now() } } }));
     },
 
     async saveNow() {

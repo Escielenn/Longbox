@@ -4,11 +4,25 @@ import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { issueLabel, plural } from '../lib/format';
-import type { Comic, Storyline } from '../lib/library';
+import type { ComicEntry, Storyline } from '../lib/library';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
 
 type Show = 'all' | 'missing' | 'unread';
+
+/** Switches between storylines and reading lists: two kinds of reading order across series. */
+export function ReadingOrderTabs({ current }: { current: 'storylines' | 'lists' }) {
+  return (
+    <nav className="page-tabs" aria-label="Reading orders">
+      <a href="#/storylines" aria-current={current === 'storylines' ? 'page' : undefined}>
+        Storylines
+      </a>
+      <a href="#/lists" aria-current={current === 'lists' ? 'page' : undefined}>
+        Reading lists
+      </a>
+    </nav>
+  );
+}
 
 export function storylineYears(st: Storyline): string | null {
   if (!st.years) return null;
@@ -24,7 +38,7 @@ export function storylineProgress(st: Storyline): string {
 
 function StorylineCard({ storyline: st }: { storyline: Storyline }) {
   const covers = st.entries
-    .filter((e): e is { kind: 'comic'; comic: Comic } => e.kind === 'comic')
+    .filter((e): e is ComicEntry => e.kind === 'comic')
     .slice(0, 3)
     .map((e) => e.comic);
   const share = st.total ? st.owned / st.total : st.owned ? 1 : 0;
@@ -96,6 +110,7 @@ export function StorylinesView() {
           Add a storyline
         </button>
       </PageHeader>
+      <ReadingOrderTabs current="storylines" />
       {!storylines.length ? (
         <EmptyState title="No storylines yet">
           <p>A storyline gathers a crossover or story arc from every series it runs through, in reading order, and shows the issues you don’t have.</p>

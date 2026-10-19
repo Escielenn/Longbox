@@ -6,6 +6,8 @@ import { dropbox } from '../lib/dropbox/api';
 import { cacheArchive, getCachedArchive } from '../lib/storage';
 import type { FileEntry } from '../lib/types';
 import { useStore } from '../store/store';
+import { phoneLike } from '../lib/device';
+import { getOfflineArchive } from '../lib/offline';
 import { asksFirst, openComic, openFailure } from './openComic';
 
 export interface LoadedPage {
@@ -21,15 +23,6 @@ export type ArchiveStatus =
   | { phase: 'opening' }
   | { phase: 'ready' }
   | { phase: 'error'; message: string };
-
-/** A phone (or a small, low-memory tablet), where a huge comic can close the tab. */
-function phoneLike(): boolean {
-  if (typeof matchMedia !== 'function' || typeof window === 'undefined') return false;
-  const coarse = matchMedia('(pointer: coarse)').matches;
-  const small = Math.min(window.screen?.width ?? 0, window.screen?.height ?? 0) < 820;
-  const lowMemory = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
-  return coarse && (small || lowMemory);
-}
 
 /**
  * Downloads a comic (or takes it from this device's cache), opens it in the
@@ -76,7 +69,8 @@ export function useComicArchive(file: FileEntry | null) {
         const result = await openComic(
           file,
           {
-            cached: getCachedArchive,
+            // A copy kept for offline reading first, then one kept from recent reading.
+            cached: async (hash) => (await getOfflineArchive(hash)) ?? getCachedArchive(hash),
             download: (fileId, o) => dropbox.download(fileId, o),
             keep: cacheArchive,
             open: (data) => readerArchive.open(id, data),

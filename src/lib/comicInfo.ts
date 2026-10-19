@@ -54,6 +54,8 @@ export interface ComicInfo {
   storyArc?: string[];
   /** Each story arc's part number, in the same order as storyArc (ComicInfo 2.1). */
   storyArcNumber?: string[];
+  /** ComicVine's id for the issue, from the notes ComicTagger and Mylar write ("[Issue ID 123]", "[CVDB123]"). */
+  cvIssueId?: number;
   creators: Creators;
 }
 
@@ -137,6 +139,12 @@ export function parseComicInfo(xml: string): ComicInfo | null {
   const re = /<([A-Za-z][\w.-]*)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(body))) {
+    if (m[1].toLowerCase() === 'notes') {
+      // Only the ComicVine id is kept from the notes.
+      const id = /\[(?:Issue ID|CVDB)\s*(\d+)\]/i.exec(decodeXmlEntities(m[2]));
+      if (id) info.cvIssueId = parseInt(id[1], 10);
+      continue;
+    }
     const key = FIELD_MAP[m[1].toLowerCase()];
     if (!key) continue;
     const value = decodeXmlEntities(m[2]).trim();
@@ -157,6 +165,14 @@ export function parseComicInfo(xml: string): ComicInfo | null {
     }
   }
   return info;
+}
+
+/** The ComicVine issue id that tagging tools leave in a comic's tags: in its notes, or in its ComicVine link. */
+export function taggedCvIssueId(info: ComicInfo | null | undefined): number | null {
+  if (!info) return null;
+  if (info.cvIssueId) return info.cvIssueId;
+  const m = info.web ? /comicvine\.gamespot\.com\/[^\s]*?\/4000-(\d+)/i.exec(info.web) : null;
+  return m ? parseInt(m[1], 10) : null;
 }
 
 export function isComicInfoName(name: string): boolean {

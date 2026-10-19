@@ -9,6 +9,7 @@ import { gapLabel, nextInStoryline, type Comic, type Series } from '../lib/libra
 import { clearReaderPage, closeReader, readerOpenedFrom, replaceReader, routeHref, useLocation } from '../router';
 import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
+import { prefetchComic } from './prefetch';
 import { useComicArchive, type LoadedPage } from './useComicArchive';
 
 const MAX_ZOOM = 5;
@@ -615,11 +616,30 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   }, [ready, continuous]);
 
   const { next, skipped } = nextInSeries(series, comic);
-  // Opened from a storyline: the next issue is the next one in its reading order.
+  // Read as part of a storyline or reading list: the next issue is the next one in its order.
   const loc = useLocation();
-  const storyline = useStore((s) => (loc.route.name === 'storylineDetail' ? s.library.storylinesByKey.get(loc.route.key) : undefined));
-  const inStoryline = storyline ? nextInStoryline(storyline, comic.id) : null;
+  const context =
+    loc.context ??
+    (loc.route.name === 'storylineDetail'
+      ? ({ kind: 'storyline', key: loc.route.key } as const)
+      : loc.route.name === 'listDetail'
+        ? ({ kind: 'list', id: loc.route.id } as const)
+        : null);
+  const inContext = useStore((s) =>
+    context?.kind === 'storyline' ? s.library.storylinesByKey.get(context.key) : context?.kind === 'list' ? s.library.listsById.get(context.id) : undefined,
+  );
+  const inStoryline = inContext ? nextInStoryline(inContext, comic.id) : null;
+  // Only when this issue is in it (the series' next issue may not be).
+  const storyline = inStoryline ? inContext : undefined;
   const storylineNext = inStoryline?.next ?? null;
+
+  // Near the end, the next issue downloads quietly so it opens at once.
+  const upNext = storylineNext ?? next;
+  const nearEnd = ready && pageCount > 0 && lastVisible >= pageCount - 4;
+  const cacheMB = useStore((s) => s.local.archiveCacheMB);
+  useEffect(() => {
+    if (nearEnd && upNext) void prefetchComic(upNext.file, cacheMB);
+  }, [nearEnd, upNext, cacheMB]);
   const cover = coverUrl(comic.file.hash);
   const title = `${comic.seriesName} ${issueLabel(comic)}`;
   const pageLabel = current.length > 1 ? `${current[0] + 1}–${current[current.length - 1] + 1}` : `${current[0] + 1}`;

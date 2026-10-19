@@ -53,7 +53,7 @@ export function MatchDialog({ series, onClose }: { series: Series; onClose: () =
     try {
       const vol = await fetchVolume(key, c.id);
       setCvVolume(vol);
-      setSeriesOverride(series.key, { cvId: vol.id });
+      setSeriesOverride(series.key, { cvId: vol.id, noAutoMatch: undefined });
       toast(`Matched to ${vol.name}${vol.startYear ? ` (${vol.startYear})` : ''}: ${vol.issues.length} issues`);
       onClose();
       fetchCoversAfterMatch(vol.id);
@@ -77,7 +77,8 @@ export function MatchDialog({ series, onClose }: { series: Series; onClose: () =
               type="button"
               className="button button-quiet"
               onClick={() => {
-                setSeriesOverride(series.key, { cvId: undefined });
+                // Taken off by hand: the files' tags won't match it again.
+                setSeriesOverride(series.key, { cvId: undefined, noAutoMatch: true });
                 toast('ComicVine match removed');
                 onClose();
               }}

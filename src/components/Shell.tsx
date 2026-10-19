@@ -4,15 +4,15 @@ import { ago } from '../lib/format';
 import { APP_VERSION, versionLabel } from '../lib/version';
 import { justUpdated } from '../lib/whatsNew';
 import { navigate, routeHref, useLocation, type Route } from '../router';
-import { useStore } from '../store/store';
+import { storeEvents, useStore } from '../store/store';
 import { Icon, Mark, type IconName } from './Icon';
 import { openWhatsNew } from './IssueSheet';
 import { toast } from './Toast';
 
 const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['name'][] }> = [
   { route: { name: 'home' }, label: 'Reading', icon: 'book', match: ['home'] },
-  { route: { name: 'series' }, label: 'Series', icon: 'grid', match: ['series', 'seriesDetail'] },
-  { route: { name: 'storylines' }, label: 'Storylines', icon: 'storyline', match: ['storylines', 'storylineDetail'] },
+  { route: { name: 'series' }, label: 'Series', icon: 'grid', match: ['series', 'seriesDetail', 'match'] },
+  { route: { name: 'storylines' }, label: 'Storylines', icon: 'storyline', match: ['storylines', 'storylineDetail', 'lists', 'listDetail'] },
   { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail', 'characters', 'characterDetail'] },
   { route: { name: 'gaps' }, label: 'Gaps', icon: 'gaps', match: ['gaps'] },
   { route: { name: 'bookmarks' }, label: 'Bookmarks', icon: 'bookmark', match: ['bookmarks'] },
@@ -129,6 +129,18 @@ export function Shell({ children }: { children: ReactNode }) {
     if (justUpdated(useStore.getState().files.length > 0)) {
       toast(`Longbox updated to ${versionLabel()}.`, 'info', { label: 'What’s new', run: openWhatsNew });
     }
+  }, []);
+  // Series matched on ComicVine on their own, from their files' tags.
+  useEffect(() => {
+    const onMatched = (e: Event) => {
+      const n = (e as CustomEvent<number>).detail;
+      toast(`Matched ${n === 1 ? 'a series' : `${n} series`} on ComicVine from ${n === 1 ? 'its' : 'their'} files’ tags`, 'info', {
+        label: 'Match the rest',
+        run: () => navigate({ name: 'match' }),
+      });
+    };
+    storeEvents.addEventListener('automatched', onMatched);
+    return () => storeEvents.removeEventListener('automatched', onMatched);
   }, []);
   return (
     <div className="shell">

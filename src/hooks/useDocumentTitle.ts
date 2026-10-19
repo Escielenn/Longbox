@@ -22,6 +22,10 @@ export function pageTitle(loc: Loc, library: Library): string | null {
       return 'Storylines';
     case 'storylineDetail':
       return library.storylinesByKey.get(r.key)?.name ?? 'Storyline';
+    case 'lists':
+      return 'Reading lists';
+    case 'listDetail':
+      return library.listsById.get(r.id)?.name ?? 'Reading list';
     case 'creators':
       return 'Creators';
     case 'creatorDetail':
@@ -38,6 +42,8 @@ export function pageTitle(loc: Loc, library: Library): string | null {
       return r.q ? `Search: ${r.q}` : 'Search';
     case 'settings':
       return 'Settings';
+    case 'match':
+      return 'Match series on ComicVine';
   }
 }
 

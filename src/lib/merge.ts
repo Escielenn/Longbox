@@ -3,7 +3,7 @@
  * carries an updatedAt timestamp and the newer record wins, so two devices
  * that were both used offline end up with everything either of them did.
  */
-import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SettingsStamps, SyncedCollection, SyncedMeta, SyncedSettings, SyncedState } from './types';
+import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SettingsStamps, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState } from './types';
 
 /**
  * The newest file format this version of Longbox writes and understands. It
@@ -204,6 +204,17 @@ export function mergeCollection(local: SyncedCollection, remote: SyncedCollectio
   };
 }
 
+/** Each list and each storyline order goes by its own last change. */
+export function mergeLists(local: SyncedLists, remote: SyncedLists): SyncedLists {
+  return {
+    ...remote,
+    ...local,
+    version: SYNC_VERSION,
+    lists: mergeRecords(local.lists ?? {}, remote.lists ?? {}),
+    orders: mergeRecords(local.orders ?? {}, remote.orders ?? {}),
+  };
+}
+
 /** Which of two looks inside the same file to keep: a newer format, a successful read, then the more recent. */
 function betterMeta(a: ComicMeta | undefined, b: ComicMeta): boolean {
   if (!a) return true;
@@ -310,6 +321,11 @@ export function stateHasNews(local: SyncedState, remote: SyncedState | null): bo
   );
 }
 
+export function listsHaveNews(local: SyncedLists, remote: SyncedLists | null): boolean {
+  if (!remote) return Object.keys(local.lists).length > 0 || Object.keys(local.orders).length > 0;
+  return newerRecords(local.lists, remote.lists) || newerRecords(local.orders, remote.orders);
+}
+
 export function collectionHasNews(local: SyncedCollection, remote: SyncedCollection | null): boolean {
   if (!remote) return Object.keys(local.notes).length > 0 || Object.keys(local.bookmarks).length > 0;
   return newerRecords(local.notes, remote.notes) || newerRecords(local.bookmarks, remote.bookmarks);
@@ -361,6 +377,10 @@ export function isSyncedMeta(x: unknown): x is SyncedMeta {
 
 export function isSyncedCollection(x: unknown): x is SyncedCollection {
   return isObject(x) && hasVersion(x) && isObject(x.notes) && isObject(x.bookmarks);
+}
+
+export function isSyncedLists(x: unknown): x is SyncedLists {
+  return isObject(x) && hasVersion(x) && isObject(x.lists) && isObject(x.orders);
 }
 
 /** Written by a newer Longbox than this one. */

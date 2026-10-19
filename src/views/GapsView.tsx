@@ -3,8 +3,9 @@ import { RunLegend, RunStrip } from '../components/RunStrip';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { Icon } from '../components/Icon';
 import { toast } from '../components/Toast';
-import { describeMissing, type RunCell } from '../lib/gaps';
-import { sortableName, type Series } from '../lib/library';
+import { describeMissing, issueKey, type RunCell } from '../lib/gaps';
+import { gapLabel, sortableName, type Library, type Series, type StorylineGap } from '../lib/library';
+import { normalizeIssueNumber } from '../lib/parseFilename';
 import { plural, seriesTitle } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
 import { routeHref } from '../router';
@@ -36,20 +37,99 @@ function ratio(s: Series, gaps: Gaps): number {
   return 1 - gaps(s).length / Math.max(1, s.run.expectedCount);
 }
 
-function wantList(series: Series[], gaps: Gaps): string {
-  return series.map((s) => `${seriesTitle(s)}${s.publisher ? `, ${s.publisher}` : ''}: ${describeMissing(gaps(s))}`).join('\n');
+/** A storyline or reading list with issues you don't have. */
+interface OrderGaps {
+  key: string;
+  kind: 'storyline' | 'list';
+  name: string;
+  href: string;
+  total: number;
+  owned: number;
+  missing: StorylineGap[];
 }
 
-function csv(series: Series[], gaps: Gaps): string {
-  const rows = [['Series', 'Volume', 'Publisher', 'Issue', 'Own in print', 'Run source']];
+/** Where a missing storyline or list issue sits among your series' gaps: series key and issue key. */
+function gapCell(g: StorylineGap): string | null {
+  if (!g.seriesKey || !g.number) return null;
+  const n = normalizeIssueNumber(g.number);
+  return `${g.seriesKey}|${n ? issueKey(n.number, n.value) : g.number.toUpperCase()}`;
+}
+
+/** The storylines from ComicVine and the reading lists with issues you lack, print copies left out if asked. */
+function orderGaps(library: Library, skipPrint: boolean): OrderGaps[] {
+  const inPrint = (g: StorylineGap) => {
+    if (!skipPrint || !g.seriesKey || !g.number) return false;
+    const n = normalizeIssueNumber(g.number);
+    return !!library.seriesByKey.get(g.seriesKey)?.notes.get(n ? issueKey(n.number, n.value) : g.number.toUpperCase())?.print;
+  };
+  const missingOf = (entries: Library['storylines'][number]['entries']) =>
+    entries.filter((e): e is StorylineGap => e.kind === 'missing' && !inPrint(e));
+  return [
+    ...library.storylines
+      .filter((st) => st.complete)
+      .map((st) => ({
+        key: `s:${st.key}`,
+        kind: 'storyline' as const,
+        name: st.name,
+        href: routeHref({ name: 'storylineDetail', key: st.key }),
+        total: st.entries.length,
+        owned: st.owned,
+        missing: missingOf(st.entries),
+      })),
+    ...library.lists.map((l) => ({
+      key: `l:${l.id}`,
+      kind: 'list' as const,
+      name: l.name,
+      href: routeHref({ name: 'listDetail', id: l.id }),
+      total: l.entries.length,
+      owned: l.owned,
+      missing: missingOf(l.entries),
+    })),
+  ]
+    .filter((o) => o.missing.length > 0)
+    .sort((a, b) => b.owned / Math.max(1, b.total) - a.owned / Math.max(1, a.total) || naturalCompare(a.name, b.name));
+}
+
+function wantList(series: Series[], gaps: Gaps, orders: OrderGaps[] = []): string {
+  return [
+    ...series.map((s) => `${seriesTitle(s)}${s.publisher ? `, ${s.publisher}` : ''}: ${describeMissing(gaps(s))}`),
+    ...orders.map((o) => `${o.name}: ${o.missing.map(gapLabel).join(', ')}`),
+  ].join('\n');
+}
+
+function csv(series: Series[], gaps: Gaps, orders: OrderGaps[], library: Library): string {
+  // Each missing issue once: a storyline or list it's in is named beside it.
+  const named = new Map<string, string[]>();
+  for (const o of orders) {
+    for (const g of o.missing) {
+      const cell = gapCell(g) ?? `name:${g.seriesName.toLowerCase()}|${(g.number ?? '').toUpperCase()}`;
+      named.set(cell, [...(named.get(cell) ?? []), o.name]);
+    }
+  }
+  const rows = [['Series', 'Volume', 'Publisher', 'Issue', 'Own in print', 'Run source', 'Storyline or list']];
+  const listed = new Set<string>();
   for (const s of series) {
-    for (const m of gaps(s)) rows.push([s.name, s.volumeLabel ?? '', s.publisher ?? '', m.label, m.status === 'print' ? 'yes' : '', s.run.source]);
+    for (const m of gaps(s)) {
+      const cell = `${s.key}|${m.key}`;
+      listed.add(cell);
+      rows.push([s.name, s.volumeLabel ?? '', s.publisher ?? '', m.label, m.status === 'print' ? 'yes' : '', s.run.source, (named.get(cell) ?? []).join('; ')]);
+    }
+  }
+  for (const o of orders) {
+    for (const g of o.missing) {
+      const cell = gapCell(g) ?? `name:${g.seriesName.toLowerCase()}|${(g.number ?? '').toUpperCase()}`;
+      if (listed.has(cell)) continue;
+      listed.add(cell);
+      const s = g.seriesKey ? library.seriesByKey.get(g.seriesKey) : undefined;
+      rows.push([g.seriesName, s?.volumeLabel ?? '', s?.publisher ?? '', g.number ?? '', '', o.kind === 'storyline' ? 'storyline' : 'reading list', (named.get(cell) ?? []).join('; ')]);
+    }
   }
   return rows.map((r) => r.map((v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(',')).join('\n');
 }
 
 export function GapsView() {
-  const all = useStore((s) => s.library.series);
+  const library = useStore((s) => s.library);
+  const all = library.series;
   const gapStart = useStore((s) => s.state.settings.gapStart);
   const setSettings = useStore((s) => s.setSettings);
   const [sort, setSort] = useState<SortKey>('complete');
@@ -64,12 +144,13 @@ export function GapsView() {
     () => withGaps.filter(FILTERS[filter].test).sort((a, b) => SORTS[sort].fn(a, b) || naturalCompare(a.name, b.name)),
     [withGaps, filter, sort, FILTERS, SORTS],
   );
+  const orders = useMemo(() => orderGaps(library, skipPrint), [library, skipPrint]);
   const complete = all.filter((s) => s.run.complete && s.run.expectedCount > 1).length;
   const missingTotal = shown.reduce((n, s) => n + gaps(s).length, 0);
   const printTotal = all.reduce((n, s) => n + s.run.printOnly.length, 0);
 
   const download = () => {
-    const blob = new Blob([csv(shown, gaps)], { type: 'text/csv' });
+    const blob = new Blob([csv(shown, gaps, orders, library)], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = 'longbox-missing-issues.csv';
@@ -80,14 +161,14 @@ export function GapsView() {
   return (
     <div className="page">
       <PageHeader title="Gaps">
-        {shown.length ? (
+        {shown.length || orders.length ? (
           <>
             <button
               type="button"
               className="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(wantList(shown, gaps));
-                toast(`Want list copied: ${plural(missingTotal, 'issue')}`);
+                void navigator.clipboard?.writeText(wantList(shown, gaps, orders));
+                toast(`Want list copied: ${plural(missingTotal + orders.reduce((n, o) => n + o.missing.length, 0), 'issue')}`);
               }}
             >
               <Icon name="copy" size={18} />
@@ -194,6 +275,51 @@ export function GapsView() {
           </p>
         </EmptyState>
       )}
+
+      {orders.length ? (
+        <section className="gap-orders" aria-labelledby="gap-orders-title">
+          <div className="section-head">
+            <h2 id="gap-orders-title">Storylines and reading lists</h2>
+            <span className="muted">{plural(orders.reduce((n, o) => n + o.missing.length, 0), 'issue')} to find</span>
+          </div>
+          <ol className="gap-list">
+            {orders.map((o) => (
+              <li key={o.key} className="gap-row">
+                <div className="gap-title">
+                  <a href={o.href}>{o.name}</a>
+                  <span className="muted">{o.kind === 'storyline' ? 'Storyline' : 'Reading list'}</span>
+                </div>
+                <div className="gap-strip">
+                  <span className="storyline-bar" aria-hidden="true">
+                    <span style={{ width: `${Math.round((o.owned / Math.max(1, o.total)) * 100)}%` }} />
+                  </span>
+                </div>
+                <div className="gap-count">
+                  <strong>{o.owned.toLocaleString()}</strong>
+                  <span className="muted"> of {o.total.toLocaleString()}</span>
+                </div>
+                <p className="gap-missing">
+                  <span className="is-wanted">
+                    Wanted {o.missing.slice(0, 8).map(gapLabel).join(', ')}
+                    {o.missing.length > 8 ? ` and ${o.missing.length - 8} more` : ''}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  className="icon-button gap-copy"
+                  aria-label={`Copy missing issues of ${o.name}`}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(wantList([], gaps, [o]));
+                    toast('Copied');
+                  }}
+                >
+                  <Icon name="copy" size={18} />
+                </button>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
     </div>
   );
 }

@@ -67,6 +67,49 @@ describe('storylines and characters', () => {
     expect(l.byId.get(xmen[0].id)!.storylines).toEqual([{ key: 'cv-55691', name: 'Days of Future Past' }]);
   });
 
+  it('keeps a storyline in the order you set, with issues you never placed after their neighbours (C3)', () => {
+    const l = lib([...xmen, ...saga], { arcs: { '55691': arc }, orders: { 'cv-55691': { keys: ['cv3', 'cv1'], updatedAt: 5 } } });
+    const st = l.storylinesByKey.get('cv-55691')!;
+    expect(st.ordered).toBe(true);
+    expect(st.entries.map((e) => (e.kind === 'comic' ? e.key : e.id))).toEqual(['cv3', 'cv1', 'cv2']);
+    // No keys: back to ComicVine's order.
+    const back = lib([...xmen, ...saga], { arcs: { '55691': arc }, orders: { 'cv-55691': { keys: [], updatedAt: 6 } } }).storylinesByKey.get('cv-55691')!;
+    expect(back.ordered).toBe(false);
+    expect(back.entries.map((e) => (e.kind === 'comic' ? e.key : e.id))).toEqual(['cv1', 'cv2', 'cv3']);
+  });
+
+  it('finds a reading list’s issues by file, by ComicVine id, or by series, start year and number (F2)', () => {
+    const later = [file('/Comics/Marvel/Uncanny X-Men (2013)/Uncanny X-Men 001 (2013).cbz')];
+    const early = file('/Comics/Marvel/Uncanny X-Men (1963)/Uncanny X-Men 001 (1963).cbr');
+    const l = lib([...xmen, ...saga, ...later, early], {
+      lists: {
+        abc: {
+          name: 'Mixed',
+          createdAt: 1,
+          updatedAt: 2,
+          items: [
+            { id: 'i1', series: 'Saga', number: '2', f: saga[1].id },
+            { id: 'i2', series: 'Uncanny X-Men', number: '1', volume: 2013 },
+            { id: 'i3', series: 'Uncanny X-Men', number: '1', volume: 1963 },
+            { id: 'i4', series: 'Uncanny X-Men', number: '143', volume: 1963 },
+            { id: 'i5', series: 'Excalibur', number: '52', volume: 1988 },
+          ],
+        },
+        gone: { name: 'Deleted', createdAt: 1, updatedAt: 3, items: [], deleted: true },
+      },
+    });
+    expect(l.lists.map((x) => x.name)).toEqual(['Mixed']);
+    const list = l.listsById.get('abc')!;
+    expect(list.entries.map((e) => (e.kind === 'comic' ? e.comic.id : `missing ${e.seriesName} ${e.number}${e.seriesKey ? ' (yours)' : ''}`))).toEqual([
+      saga[1].id,
+      later[0].id,
+      early.id,
+      'missing Uncanny X-Men 143 (yours)',
+      'missing Excalibur 52',
+    ]);
+    expect(list.owned).toBe(3);
+  });
+
   it("doesn't put a storyline's issue in a same-named series from another era", () => {
     const later = [file('/Comics/Marvel/Uncanny X-Men (2013)/Uncanny X-Men 141 (2016).cbz')];
     const l = lib([...xmen, ...later], { arcs: { '55691': arc } });

@@ -6,7 +6,7 @@ import { useStore } from '../store/store';
 import { PrintStamp, Ribbon, StarInput, ratingText } from './Collection';
 import { Cover, CvImage } from './Cover';
 import { Icon } from './Icon';
-import { openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
+import { openAddToList, openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
 import { Menu } from './Menu';
 import { toast } from './Toast';
 
@@ -100,6 +100,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
               },
             },
             !!series && series.comics.length > 1 && { label: 'Mark read up to here', icon: 'check', onSelect: upToHere },
+            { label: 'Add to a reading list', icon: 'list', onSelect: () => openAddToList([comic], comic.label) },
             { label: 'Edit details', icon: 'edit', onSelect: () => openComicEditor(comic.id) },
             { label: 'Move to another series', icon: 'move', onSelect: () => openMoveToSeries([comic.id]) },
             {

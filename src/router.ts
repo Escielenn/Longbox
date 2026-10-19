@@ -6,6 +6,8 @@ export type Route =
   | { name: 'seriesDetail'; key: string }
   | { name: 'storylines' }
   | { name: 'storylineDetail'; key: string }
+  | { name: 'lists' }
+  | { name: 'listDetail'; id: string }
   | { name: 'creators' }
   | { name: 'creatorDetail'; key: string }
   | { name: 'characters' }
@@ -13,7 +15,8 @@ export type Route =
   | { name: 'gaps' }
   | { name: 'bookmarks' }
   | { name: 'search'; q: string }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'match' };
 
 export interface Loc {
   route: Route;
@@ -21,7 +24,25 @@ export interface Loc {
   read: string | null;
   /** Zero-based page to open the reader at (from a bookmark), if any. */
   page: number | null;
+  /**
+   * What the open comic is being read as part of, for "Next in": a storyline
+   * (s:<key>) or a reading list (l:<id>). Otherwise the page under the reader says.
+   */
+  context: ReaderContext | null;
   path: string;
+}
+
+export type ReaderContext = { kind: 'storyline'; key: string } | { kind: 'list'; id: string };
+
+function parseContext(raw: string | null): ReaderContext | null {
+  if (!raw) return null;
+  if (raw.startsWith('s:') && raw.length > 2) return { kind: 'storyline', key: raw.slice(2) };
+  if (raw.startsWith('l:') && raw.length > 2) return { kind: 'list', id: raw.slice(2) };
+  return null;
+}
+
+function contextParam(ctx: ReaderContext): string {
+  return ctx.kind === 'storyline' ? `s:${ctx.key}` : `l:${ctx.id}`;
 }
 
 export function parseHash(hash: string): Loc {
@@ -47,6 +68,9 @@ export function parseHash(hash: string): Loc {
     case 'storylines':
       route = parts[1] ? { name: 'storylineDetail', key: parts[1] } : { name: 'storylines' };
       break;
+    case 'lists':
+      route = parts[1] ? { name: 'listDetail', id: parts[1] } : { name: 'lists' };
+      break;
     case 'characters':
       route = parts[1] ? { name: 'characterDetail', key: parts[1] } : { name: 'characters' };
       break;
@@ -62,11 +86,20 @@ export function parseHash(hash: string): Loc {
     case 'settings':
       route = { name: 'settings' };
       break;
+    case 'match':
+      route = { name: 'match' };
+      break;
     default:
       route = { name: 'home' };
   }
   const at = parseInt(params.get('page') ?? '', 10);
-  return { route, read: params.get('read'), page: Number.isFinite(at) && at >= 1 ? at - 1 : null, path: path || '/' };
+  return {
+    route,
+    read: params.get('read'),
+    page: Number.isFinite(at) && at >= 1 ? at - 1 : null,
+    context: parseContext(params.get('in')),
+    path: path || '/',
+  };
 }
 
 export function routeHref(route: Route): string {
@@ -85,6 +118,10 @@ export function routeHref(route: Route): string {
       return '#/storylines';
     case 'storylineDetail':
       return `#/storylines/${encodeURIComponent(route.key)}`;
+    case 'lists':
+      return '#/lists';
+    case 'listDetail':
+      return `#/lists/${encodeURIComponent(route.id)}`;
     case 'characters':
       return '#/characters';
     case 'characterDetail':
@@ -97,6 +134,8 @@ export function routeHref(route: Route): string {
       return `#/search?q=${encodeURIComponent(route.q)}`;
     case 'settings':
       return '#/settings';
+    case 'match':
+      return '#/match';
   }
 }
 
@@ -131,14 +170,13 @@ function stripParam(hash: string, name: string): string {
 }
 
 function stripRead(hash: string): string {
-  return stripParam(stripParam(hash, 'read'), 'page');
+  return stripParam(stripParam(stripParam(hash, 'read'), 'page'), 'in');
 }
 
 function emit() {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-/** Open the reader on top of the current view; Back closes it. `page` (zero-based) jumps to a bookmark. */
 /** The control that opened the reader, for focus to go back to when it closes. */
 let readerOpener: HTMLElement | null = null;
 
@@ -147,13 +185,18 @@ export function readerOpenedFrom(): HTMLElement | null {
   return readerOpener;
 }
 
-export function openReader(fileId: string, page?: number) {
+/**
+ * Open the reader on top of the current view; Back closes it. `page` (zero-based)
+ * jumps to a bookmark; `context` says which storyline or reading list it's read in.
+ */
+export function openReader(fileId: string, page?: number, context?: ReaderContext) {
   // Noted now: the page goes inert behind the reader a moment later, and focus with it.
   const active = typeof document !== 'undefined' ? document.activeElement : null;
   readerOpener = active instanceof HTMLElement && active !== document.body ? active : null;
   const base = stripRead(window.location.hash || '#/');
   const at = page != null && page >= 0 ? `&page=${page + 1}` : '';
-  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}${at}`;
+  const ctx = context ? `&in=${encodeURIComponent(contextParam(context))}` : '';
+  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}${at}${ctx}`;
   window.history.pushState({ longboxReader: true }, '', next);
   emit();
 }
@@ -167,8 +210,11 @@ export function clearReaderPage() {
 
 /** Swap the open comic without adding history (moving to the next issue). */
 export function replaceReader(fileId: string) {
+  // The next issue is read in the same storyline or list.
+  const context = parseHash(window.location.hash).context;
   const base = stripRead(window.location.hash || '#/');
-  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}`;
+  const ctx = context ? `&in=${encodeURIComponent(contextParam(context))}` : '';
+  const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}${ctx}`;
   window.history.replaceState(window.history.state, '', next);
   emit();
 }

@@ -3,9 +3,9 @@ import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { IssueTile } from '../components/IssueTile';
 import { EmptyState } from '../components/Shell';
-import type { Comic } from '../lib/library';
+import type { Comic, ComicEntry, StorylineEntry } from '../lib/library';
 import { issueLabel, plural } from '../lib/format';
-import { openReader, routeHref } from '../router';
+import { openReader, routeHref, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { BookmarkCard } from './BookmarksView';
 
@@ -27,6 +27,64 @@ function Shelf({ title, comics, more }: { title: string; comics: Comic[]; more?:
         ))}
       </div>
     </section>
+  );
+}
+
+/** A storyline or reading list you're partway through, and the issue of yours that comes next in it. */
+interface NextIn {
+  key: string;
+  name: string;
+  href: string;
+  context: ReaderContext;
+  next: Comic;
+  last: number;
+}
+
+function ordersInProgress(orders: Array<Omit<NextIn, 'next' | 'last'> & { entries: StorylineEntry[] }>): NextIn[] {
+  const out: NextIn[] = [];
+  for (const o of orders) {
+    const yours = o.entries.filter((e): e is ComicEntry => e.kind === 'comic').map((e) => e.comic);
+    if (!yours.some((c) => c.status !== 'unread')) continue;
+    const next = yours.find((c) => c.status === 'reading') ?? yours.find((c) => c.status === 'unread');
+    if (!next) continue;
+    const last = Math.max(...yours.map((c) => c.reading?.openedAt ?? c.reading?.updatedAt ?? c.note?.updatedAt ?? 0));
+    out.push({ key: o.key, name: o.name, href: o.href, context: o.context, next, last });
+  }
+  return out.sort((a, b) => b.last - a.last).slice(0, 12);
+}
+
+function NextInTile({ item }: { item: NextIn }) {
+  const { next: comic, name } = item;
+  const label = issueLabel(comic);
+  const pct = Math.round(comic.progress * 100);
+  return (
+    <article className={`issue status-${comic.status}`}>
+      <button
+        type="button"
+        className="issue-open"
+        onClick={() => openReader(comic.id, undefined, item.context)}
+        aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.seriesName} ${label}, next in ${name}`}
+      >
+        <span className="issue-mat">
+          <Cover file={comic.file} title={comic.seriesName} number={label} fallback={comic.cvCover} />
+          {comic.status === 'reading' ? (
+            <span className="issue-progress" title={`${pct}% read`}>
+              <span style={{ width: `${pct}%` }} />
+            </span>
+          ) : null}
+        </span>
+      </button>
+      <div className="issue-caption">
+        <div className="issue-text">
+          <a className="issue-series" href={item.href}>
+            Next in {name}
+          </a>
+          <span className="issue-next">
+            {comic.seriesName} {label}
+          </span>
+        </div>
+      </div>
+    </article>
   );
 }
 
@@ -95,7 +153,23 @@ export function HomeView() {
       .filter((c) => (c.rating ?? 0) >= 4)
       .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || (b.note?.updatedAt ?? 0) - (a.note?.updatedAt ?? 0))
       .slice(0, 18);
-    return { inProgress, upNext, added, finished, unreadStart, gapsSeries, missing, read, favorites };
+    const nextIn = ordersInProgress([
+      ...library.storylines.map((st) => ({
+        key: `s:${st.key}`,
+        name: st.name,
+        href: routeHref({ name: 'storylineDetail', key: st.key }),
+        context: { kind: 'storyline' as const, key: st.key },
+        entries: st.entries,
+      })),
+      ...library.lists.map((l) => ({
+        key: `l:${l.id}`,
+        name: l.name,
+        href: routeHref({ name: 'listDetail', id: l.id }),
+        context: { kind: 'list' as const, id: l.id },
+        entries: l.entries,
+      })),
+    ]);
+    return { inProgress, upNext, added, finished, unreadStart, gapsSeries, missing, read, favorites, nextIn };
   }, [library]);
 
   if (!library.comics.length) {
@@ -147,6 +221,18 @@ export function HomeView() {
       ) : null}
       <Shelf title="Also in progress" comics={data.inProgress.slice(1)} />
       <Shelf title="Up next in your runs" comics={feature?.kind === 'next' ? data.upNext.slice(1) : data.upNext} />
+      {data.nextIn.length ? (
+        <section className="shelf" aria-label="Next in your storylines and lists">
+          <div className="section-head">
+            <h2>Next in your storylines and lists</h2>
+          </div>
+          <div className="shelf-row">
+            {data.nextIn.map((item) => (
+              <NextInTile key={item.key} item={item} />
+            ))}
+          </div>
+        </section>
+      ) : null}
       <Shelf title="Your favorites" comics={data.favorites} />
       <Shelf title="Recently added" comics={data.added} more={{ href: '#/series', label: 'All series' }} />
       <Shelf title="Recently finished" comics={data.finished} />

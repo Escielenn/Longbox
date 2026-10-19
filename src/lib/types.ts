@@ -73,6 +73,8 @@ export interface SeriesOverride {
   name?: string;
   ranges?: string;
   cvId?: number;
+  /** You took a ComicVine match off: don't match it again from the files' tags. */
+  noAutoMatch?: boolean;
   publisher?: string;
   manga?: boolean;
   updatedAt: number;
@@ -249,6 +251,55 @@ export interface SyncedCollection {
   version: number;
   notes: Record<string, IssueNote>;
   bookmarks: Record<string, Bookmark>;
+}
+
+/** One issue in a reading list: enough to find it in your library, or to show it as missing. */
+export interface ReadingListItem {
+  /** Stable within the list. */
+  id: string;
+  series: string;
+  number: string | null;
+  /** The year the series started (ComicRack calls it Volume), when known. */
+  volume?: number | null;
+  /** The issue's own year, when known. */
+  year?: number | null;
+  cvIssueId?: number | null;
+  cvSeriesId?: number | null;
+  /** Dropbox file id of the comic it was added from, when there was one. */
+  f?: string;
+}
+
+/** A reading list: issues from any series, in the order you want to read them. */
+export interface ReadingList {
+  name: string;
+  items: ReadingListItem[];
+  /** The name of the CBL file it was imported from. */
+  source?: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Deleted lists stay as tombstones so the deletion syncs. */
+  deleted?: boolean;
+}
+
+/** Your own order for a storyline: its entries' keys, first to last. No keys: back to the usual order. */
+export interface StorylineOrder {
+  keys: string[];
+  updatedAt: number;
+}
+
+/**
+ * Reading lists and your storyline orders, synced as lists.json: a file of
+ * their own, which versions of Longbox from before them never touch.
+ */
+export interface SyncedLists {
+  version: number;
+  lists: Record<string, ReadingList>;
+  /** By storyline key. */
+  orders: Record<string, StorylineOrder>;
+}
+
+export function emptyLists(): SyncedLists {
+  return { version: 1, lists: {}, orders: {} };
 }
 
 export function emptyCollection(): SyncedCollection {

@@ -1,103 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Expandable } from '../components/About';
-import { Cover, CvImage } from '../components/Cover';
 import { Icon } from '../components/Icon';
-import { openIssueSheet } from '../components/IssueSheet';
-import { statusText } from '../components/IssueTile';
 import { Menu, type MenuItem } from '../components/Menu';
+import { useOffline } from '../components/OfflineControls';
+import { OrderList } from '../components/OrderList';
 import { EmptyState } from '../components/Shell';
 import { toast } from '../components/Toast';
-import { coverDate, issueLabel, plural } from '../lib/format';
-import { issueKey } from '../lib/gaps';
-import { gapLabel, type Comic, type StorylineGap } from '../lib/library';
-import { normalizeIssueNumber } from '../lib/parseFilename';
-import { openReader, routeHref } from '../router';
+import { issueLabel, plural } from '../lib/format';
+import { entryKey, gapLabel, listItemsFrom, type ComicEntry, type StorylineGap } from '../lib/library';
+import { moveKey } from '../lib/lists';
+import { navigate, openReader, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { storylineProgress, storylineYears } from './StorylinesView';
 
 /** ComicVine storylines this session already went to fetch, so a failure isn't retried in a loop. */
 const fetchedOnce = new Set<number>();
-
-function gapDate(g: StorylineGap): string | null {
-  if (!g.coverDate) return null;
-  const [y, m] = g.coverDate.split('-').map((x) => parseInt(x, 10));
-  return coverDate({ year: Number.isFinite(y) ? y : null, month: Number.isFinite(m) ? m : null });
-}
-
-function ComicRow({ n, comic }: { n: number; comic: Comic }) {
-  const verb = comic.status === 'reading' ? 'Continue' : comic.status === 'read' ? 'Read again' : 'Read';
-  return (
-    <li className={`order-row status-${comic.status}`}>
-      <span className="order-num" aria-hidden="true">
-        {n}
-      </span>
-      <button type="button" className="order-cover" onClick={() => openReader(comic.id)} aria-label={`${verb} ${comic.label}`}>
-        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} fallback={comic.cvCover} />
-      </button>
-      <span className="order-body">
-        <a className="order-title" href={routeHref({ name: 'seriesDetail', key: comic.seriesKey })}>
-          {comic.seriesName} <span className="order-num-label">{issueLabel(comic)}</span>
-        </a>
-        {comic.title ? <span className="order-story">{comic.title}</span> : null}
-        <span className="order-meta">{[coverDate(comic), statusText(comic)].filter(Boolean).join(' · ')}</span>
-      </span>
-      <span className="order-actions">
-        <button type="button" className="button button-small" onClick={() => openReader(comic.id)}>
-          {verb}
-        </button>
-        <button type="button" className="icon-button" aria-label={`Details for ${comic.label}`} onClick={() => openIssueSheet({ kind: 'comic', id: comic.id })}>
-          <Icon name="more" size={20} strokeWidth={3} />
-        </button>
-      </span>
-    </li>
-  );
-}
-
-function GapRow({ n, gap }: { n: number; gap: StorylineGap }) {
-  const series = useStore((s) => (gap.seriesKey ? s.library.seriesByKey.get(gap.seriesKey) : undefined));
-  const num = gap.number ? normalizeIssueNumber(gap.number) : null;
-  const cellKey = gap.number ? (num ? issueKey(num.number, num.value) : gap.number.toUpperCase()) : null;
-  const note = series && cellKey ? series.notes.get(cellKey) : undefined;
-  const label = gapLabel(gap);
-  return (
-    <li className={`order-row is-missing${note?.print ? ' is-print' : ''}`}>
-      <span className="order-num" aria-hidden="true">
-        {n}
-      </span>
-      <span className={`order-cover order-cover-missing${gap.image ? ' has-cover' : ''}`} aria-hidden="true">
-        {gap.image ? <CvImage src={gap.image} className="order-cv-cover" /> : null}
-        <span>{gap.number ?? '?'}</span>
-      </span>
-      <span className="order-body">
-        {series ? (
-          <a className="order-title" href={routeHref({ name: 'seriesDetail', key: series.key })}>
-            {label}
-          </a>
-        ) : (
-          <span className="order-title">{label}</span>
-        )}
-        {gap.title ? <span className="order-story">{gap.title}</span> : null}
-        <span className="order-meta">
-          {gapDate(gap) ? `${gapDate(gap)} · ` : ''}
-          <span className={note?.print ? '' : 'is-wanted'}>{note?.print ? 'Print copy only' : 'Not in your Dropbox'}</span>
-          {note?.read ? ' · Read' : ''}
-        </span>
-      </span>
-      <span className="order-actions">
-        {series && cellKey ? (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`Options for ${label}`}
-            onClick={() => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey, label: num?.number ?? gap.number ?? '' })}
-          >
-            <Icon name="more" size={20} strokeWidth={3} />
-          </button>
-        ) : null}
-      </span>
-    </li>
-  );
-}
 
 export function StorylineView({ storylineKey }: { storylineKey: string }) {
   const st = useStore((s) => s.library.storylinesByKey.get(storylineKey));
@@ -106,7 +23,12 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
   const arc = useStore((s) => (cvId ? s.meta.arcs?.[String(cvId)] : undefined));
   const addStoryline = useStore((s) => s.addStoryline);
   const setStorylineHidden = useStore((s) => s.setStorylineHidden);
+  const setStorylineOrder = useStore((s) => s.setStorylineOrder);
+  const createList = useStore((s) => s.createList);
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({ loading: false, error: null });
+  const [editing, setEditing] = useState(false);
+  const files = useMemo(() => (st ? st.entries.flatMap((e) => (e.kind === 'comic' ? [e.comic.file] : [])) : []), [st]);
+  const offline = useOffline({ key: `storyline:${storylineKey}`, label: st?.name ?? 'Storyline' }, files);
 
   const fetchWhole = (fresh = false) => {
     if (!cvId) return;
@@ -169,7 +91,8 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
     );
   }
 
-  const yours = st.entries.filter((e): e is { kind: 'comic'; comic: Comic } => e.kind === 'comic').map((e) => e.comic);
+  const context: ReaderContext = { kind: 'storyline', key: st.key };
+  const yours = st.entries.filter((e): e is ComicEntry => e.kind === 'comic').map((e) => e.comic);
   const missing = st.entries.filter((e): e is StorylineGap => e.kind === 'missing');
   const current = yours.find((c) => c.status === 'reading') ?? yours.find((c) => c.status !== 'read') ?? null;
   const menu: MenuItem[] = [];
@@ -190,6 +113,16 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
       },
     });
   }
+  if (offline.item) menu.push(offline.item);
+  menu.push({
+    label: 'Save as a reading list',
+    icon: 'list',
+    onSelect: () => {
+      const id = createList(st.name, listItemsFrom(st.entries, useStore.getState().library.seriesByKey));
+      toast(`Saved ${st.name} as a reading list`);
+      navigate({ name: 'listDetail', id });
+    },
+  });
   if (st.url) menu.push({ label: 'Open on ComicVine', icon: 'external', onSelect: () => window.open(st.url!, '_blank', 'noopener') });
 
   return (
@@ -205,6 +138,7 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
             {[st.publisher, storylineYears(st), st.seriesCount ? plural(st.seriesCount, 'series', 'series') : null].filter(Boolean).join(' · ')}
           </p>
           <p className="storyline-progress">{storylineProgress(st)}</p>
+          {offline.line ? <p className="offline-line">{offline.line}</p> : null}
           {st.total ? (
             <span className="storyline-bar is-large" aria-hidden="true">
               <span style={{ width: `${Math.round((st.owned / st.total) * 100)}%` }} />
@@ -219,12 +153,12 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
           {status.error ? <p className="field-error">{status.error}</p> : null}
           <div className="series-actions">
             {current ? (
-              <button type="button" className="button button-primary" onClick={() => openReader(current.id)}>
+              <button type="button" className="button button-primary" onClick={() => openReader(current.id, undefined, context)}>
                 <Icon name="play" size={18} />
                 {current.status === 'reading' ? 'Continue' : yours.some((c) => c.status === 'read') ? 'Read next' : 'Start reading'}: {current.seriesName} {issueLabel(current)}
               </button>
             ) : yours.length ? (
-              <button type="button" className="button button-primary" onClick={() => openReader(yours[0].id)}>
+              <button type="button" className="button button-primary" onClick={() => openReader(yours[0].id, undefined, context)}>
                 <Icon name="play" size={18} />
                 Read again
               </button>
@@ -253,10 +187,39 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
           <span className="muted">
             {missing.length ? `${plural(missing.length, 'issue')} not in your Dropbox` : st.complete ? 'You have every issue' : ''}
           </span>
+          {st.entries.length > 1 ? (
+            <span className="section-tools">
+              {editing && st.ordered ? (
+                <button
+                  type="button"
+                  className="button button-small button-quiet"
+                  onClick={() => {
+                    setStorylineOrder(st.key, null);
+                    toast(st.complete ? 'Back to ComicVine’s order' : 'Back to the usual order');
+                  }}
+                >
+                  {st.complete ? 'Use ComicVine’s order' : 'Use the usual order'}
+                </button>
+              ) : null}
+              <button type="button" className={`button button-small${editing ? ' button-primary' : ''}`} onClick={() => setEditing(!editing)} aria-pressed={editing}>
+                {editing ? 'Done' : 'Change order'}
+              </button>
+            </span>
+          ) : null}
         </div>
-        <ol className="storyline-order">
-          {st.entries.map((e, i) => (e.kind === 'comic' ? <ComicRow key={e.comic.id} n={i + 1} comic={e.comic} /> : <GapRow key={e.id} n={i + 1} gap={e} />))}
-        </ol>
+        {editing ? <p className="order-hint">Drag an issue by its handle, or use its arrows. The order is saved as you go and reaches your other devices.</p> : null}
+        <OrderList
+          entries={st.entries}
+          context={context}
+          editing={editing}
+          onMove={(key, to) =>
+            setStorylineOrder(
+              st.key,
+              moveKey(st.entries.map(entryKey), key, to),
+            )
+          }
+        />
+        {st.ordered && !editing ? <p className="muted">In the order you set.</p> : null}
         {st.complete ? (
           <p className="cv-credit">
             Reading order and covers of issues you don’t have come from{' '}

@@ -259,3 +259,52 @@ describe('saving, pulling and conflicts (H4)', () => {
     await phone.getState().saveNow();
   });
 });
+
+describe('reading lists and storyline orders (F2, C3)', () => {
+  const LISTS = '/Apps/Longbox/lists.json';
+  const item = (series: string, number: string) => ({ series, number, volume: 2015, year: 2015 });
+
+  it('saves lists to lists.json, apart from the files older versions rewrite', async () => {
+    idb.set('owner', 'dbid:B');
+    const phone = await freshPage();
+    await phone.getState().boot();
+    const id = phone.getState().createList('Secret Wars', [item('Secret Wars', '1'), item('Battleworld', '1')]);
+    expect(phone.getState().addToList(id, [item('Secret Wars', '1'), item('Secret Wars', '2')])).toBe(1);
+    phone.getState().setStorylineOrder('cv-123', ['cv2', 'cv1']);
+    await phone.getState().flush();
+    const saved = JSON.parse(remote.get(LISTS)!.body);
+    expect(saved.lists[id].items.map((i: { series: string; number: string }) => `${i.series} ${i.number}`)).toEqual(['Secret Wars 1', 'Battleworld 1', 'Secret Wars 2']);
+    expect(saved.orders['cv-123'].keys).toEqual(['cv2', 'cv1']);
+    expect(uploads.some((u) => u.path.endsWith('collection.json') && u.body.includes('Secret Wars'))).toBe(false);
+    await phone.getState().saveNow();
+  });
+
+  it('keeps lists made on two devices, and a list deleted on one goes on both', async () => {
+    idb.set('owner', 'dbid:B');
+    const phone = await freshPage();
+    await phone.getState().boot();
+    const mine = phone.getState().createList('Phone list', [item('Saga', '1')]);
+    await phone.getState().flush();
+    await phone.getState().saveNow();
+
+    // The computer, its own device, makes a list of its own and deletes the phone's.
+    idb.clear();
+    const computer = await freshPage();
+    await computer.getState().boot();
+    expect(computer.getState().library.listsById.get(mine)?.name).toBe('Phone list');
+    computer.getState().createList('Computer list', [item('Hellboy', '1')]);
+    computer.getState().deleteList(mine);
+    await computer.getState().flush();
+    expect(computer.getState().library.lists.map((l) => l.name)).toEqual(['Computer list']);
+    await computer.getState().saveNow();
+
+    idb.clear();
+    const later = await freshPage();
+    await later.getState().boot();
+    expect(later.getState().library.lists.map((l) => l.name)).toEqual(['Computer list']);
+    // Undo brings it back everywhere.
+    later.getState().restoreList(mine);
+    expect(later.getState().library.lists.map((l) => l.name).sort()).toEqual(['Computer list', 'Phone list']);
+    await later.getState().saveNow();
+  });
+});
