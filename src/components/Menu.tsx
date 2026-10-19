@@ -137,7 +137,8 @@ export function Menu({ label, items, trigger, align = 'end' }: { label: string; 
                 </button>
               ))}
             </div>,
-            document.body,
+            // Inside the page's main content when it opens from there, so it sits in that landmark.
+            btn.current?.closest('main') ?? document.body,
           )
         : null}
     </>

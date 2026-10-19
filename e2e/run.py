@@ -795,6 +795,161 @@ def main():
 
         _()
 
+        @step("reading lists: import a CBL, change the order, read on, save it, add an issue")
+        def _():
+            cbl = os.path.join(SHOTS, "x-men-classics.cbl")
+            os.makedirs(SHOTS, exist_ok=True)
+            with open(cbl, "w", encoding="utf-8") as fh:
+                fh.write(
+                    '<?xml version="1.0"?><ReadingList><Name>X-Men Classics</Name><Books>'
+                    '<Book Series="Uncanny X-Men" Number="142" Volume="1963" Year="1981" />'
+                    '<Book Series="Excalibur" Number="52" Volume="1988" Year="1992" />'
+                    '<Book Series="Uncanny X-Men" Number="141" Volume="1963" Year="1981" />'
+                    "</Books></ReadingList>"
+                )
+            page.goto(BASE + "#/storylines")
+            page.get_by_role("navigation", name="Reading orders").get_by_role("link", name="Reading lists").click()
+            expect(page.get_by_role("heading", name="No reading lists yet")).to_be_visible()
+            with page.expect_file_chooser() as chooser:
+                page.get_by_role("button", name="Import CBL").first.click()
+            chooser.value.set_files(cbl)
+            expect(page.locator(".series-title")).to_have_text("X-Men Classics", timeout=10000)
+            rows = page.locator(".storyline-order .order-row")
+            expect(rows).to_have_count(3)
+            expect(rows.nth(1)).to_contain_text("Excalibur No. 52")
+            expect(rows.nth(1)).to_contain_text("Not in your Dropbox")
+            expect(page.locator(".storyline-progress")).to_contain_text("2 of 3 issues on hand")
+
+            # Put #141 first: its up button twice, then the arrow keys on a handle.
+            page.get_by_role("button", name="Change order").click()
+            page.get_by_role("button", name="Move Uncanny X-Men #141 up").click()
+            page.get_by_role("button", name="Move Uncanny X-Men #141 up").click()
+            expect(rows.nth(0)).to_contain_text("Uncanny X-Men No. 141")
+            page.get_by_role("button", name=re.compile(r"^Move Excalibur No\. 52: drag")).focus()
+            page.keyboard.press("ArrowDown")
+            expect(rows.nth(2)).to_contain_text("Excalibur No. 52")
+            # Take one out, and Undo.
+            page.get_by_role("button", name="Take Excalibur No. 52 out of the list").click()
+            expect(rows).to_have_count(2)
+            page.get_by_role("button", name="Undo").click()
+            expect(rows).to_have_count(3)
+            page.get_by_role("button", name="Done").click()
+            r.shot(page, "60-reading-list", full=True)
+
+            # Saved to Dropbox in lists.json.
+            deadline = time.time() + 15
+            saved = None
+            while time.time() < deadline:
+                saved = fake.json_file("/Apps/Longbox/lists.json")
+                if saved and any(l.get("name") == "X-Men Classics" and l["items"][0]["number"] == "141" for l in saved["lists"].values()):
+                    break
+                page.wait_for_timeout(400)
+            assert saved and any(l.get("name") == "X-Men Classics" for l in saved["lists"].values()), saved
+
+            # Reading from the list goes on to the next issue in it.
+            rows.nth(0).get_by_role("button", name=re.compile(r"^(Read|Continue|Read again)$")).click()
+            expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
+            page.keyboard.press("End")
+            page.keyboard.press("ArrowRight")
+            end = page.get_by_role("region", name="End of issue")
+            expect(end.get_by_role("button", name=re.compile(r"^Next in X-Men Classics: Uncanny X-Men No\. 142"))).to_be_visible()
+            r.shot(page, "61-reader-next-in-list")
+            for _try in range(3):
+                if page.locator(".reader").count() == 0:
+                    break
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+
+            # Save it back out as CBL.
+            page.get_by_role("button", name="More list options").click()
+            with page.expect_download() as dl:
+                page.get_by_role("menuitem", name="Save as a CBL file").click()
+            text = open(dl.value.path(), encoding="utf-8").read()
+            assert "<Name>X-Men Classics</Name>" in text and text.index('Number="141"') < text.index('Number="142"'), text
+
+            # Add an issue from its menu.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="Options for Saga #1").click()
+            page.get_by_role("menuitem", name="Add to a reading list").click()
+            page.get_by_role("dialog", name="Add Saga #1 to a reading list").get_by_role("button", name=re.compile("X-Men Classics")).click()
+            expect(page.locator(".toast")).to_contain_text("Added Saga #1 to X-Men Classics")
+            page.goto(BASE + "#/lists")
+            expect(page.locator(".storyline-card", has_text="X-Men Classics")).to_contain_text("3 of 4 issues on hand")
+
+        _()
+
+        @step("storyline order, offline reading, gaps in storylines and lists, and suggested matches")
+        def _():
+            # Your own order for a storyline, then back to ComicVine's.
+            page.goto(BASE + "#/storylines/cv-55691")
+            rows = page.locator(".storyline-order .order-row")
+            expect(rows).to_have_count(3, timeout=10000)
+            page.get_by_role("button", name="Change order").click()
+            page.get_by_role("button", name="Move Excalibur No. 52 up").click()
+            expect(rows.nth(1)).to_contain_text("Excalibur No. 52")
+            page.get_by_role("button", name="Done").click()
+            expect(page.get_by_text("In the order you set.")).to_be_visible()
+            page.get_by_role("button", name="Change order").click()
+            page.get_by_role("button", name="Use ComicVine’s order").click()
+            expect(rows.nth(2)).to_contain_text("Excalibur No. 52")
+            page.get_by_role("button", name="Done").click()
+
+            # Gaps names the issues storylines and reading lists are missing.
+            page.goto(BASE + "#/gaps")
+            orders = page.get_by_role("region", name="Storylines and reading lists")
+            expect(orders).to_contain_text("Days of Future Past")
+            expect(orders).to_contain_text("X-Men Classics")
+            expect(orders).to_contain_text("Excalibur No. 52")
+            r.shot(page, "62-gaps-orders", full=True)
+
+            # Home: the next issue in a storyline or list you're partway through.
+            page.goto(BASE + "#/")
+            shelf = page.get_by_role("region", name="Next in your storylines and lists")
+            expect(shelf).to_contain_text("Next in")
+
+            # Offline reading: download a series, see it in Settings, take it off.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Hellboy").click()
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Download for offline reading").click()
+            expect(page.locator(".offline-line")).to_have_text(re.compile("on this device for offline reading", re.I), timeout=20000)
+            page.goto(BASE + "#/settings")
+            offline = page.locator(".settings-section", has=page.get_by_role("heading", name="Offline reading"))
+            expect(offline).to_contain_text("Hellboy")
+            r.shot(page, "63-settings-offline")
+            offline.get_by_role("button", name=re.compile(r"^Remove Hellboy")).click()
+            expect(offline).to_contain_text("Nothing downloaded for offline reading yet.")
+
+            # Suggested matches: take Saga's match off, then use the sure match.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Change ComicVine match").click()
+            page.get_by_role("button", name="Remove match").click()
+            page.goto(BASE + "#/match")
+            expect(page.get_by_role("heading", name="Match series on ComicVine")).to_be_visible()
+            page.get_by_role("button", name=re.compile(r"^Find matches for the next")).click()
+            saga = page.locator(".match-row", has_text="Saga")
+            expect(saga).to_contain_text("Sure", timeout=20000)
+            r.shot(page, "64-match", full=True)
+            page.get_by_role("button", name=re.compile(r"^Use the 1 sure match")).click()
+            expect(page.locator(".match-row", has_text="Saga")).to_have_count(0, timeout=10000)
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            expect(page.locator(".card-fields")).to_contain_text("ComicVine")
+            # The match is back in Dropbox before another device looks.
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                st = fake.json_file("/Apps/Longbox/state.json") or {}
+                if any(o.get("cvId") == 91234 and not o.get("noAutoMatch") for o in st.get("seriesOverrides", {}).values()):
+                    break
+                page.wait_for_timeout(400)
+            else:
+                raise AssertionError("Saga's new match never reached Dropbox")
+
+        _()
+
         @step("settings: version, what's new and the ComicVine self-test")
         def _():
             page.goto(BASE + "#/settings")
@@ -1062,7 +1217,7 @@ def main():
             p3.wait_for_timeout(1000)
             r.shot(p3, "23-dark-series")
             p3.goto(BASE + "#/gaps")
-            expect(p3.locator(".gap-row")).to_have_count(3)
+            expect(p3.locator(".gap-list").first.locator(".gap-row")).to_have_count(3)
             r.shot(p3, "24-dark-gaps")
             p3.goto(BASE + "#/series")
             p3.locator(".series-card", has_text="Saga").click()

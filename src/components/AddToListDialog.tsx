@@ -30,9 +30,15 @@ export function AddToListDialog({ items, what, onClose }: { items: NewListItem[]
     <Modal open title={`Add ${what} to a reading list`} onClose={onClose} className="move-dialog">
       {lists.length ? (
         <ul className="move-options">
-          {lists.map((l) => (
+          {lists.map((l, i) => (
             <li key={l.id}>
-              <button type="button" className="move-option list-option" onClick={() => added(l.id, l.name, addToList(l.id, items))}>
+              <button
+                type="button"
+                className="move-option list-option"
+                // With lists to pick from, the first one has focus (no keyboard popping up on a phone).
+                data-autofocus={i === 0 ? '' : undefined}
+                onClick={() => added(l.id, l.name, addToList(l.id, items))}
+              >
                 <Icon name="list" size={20} />
                 <span className="move-option-text">
                   <strong>{l.name}</strong>
@@ -58,7 +64,6 @@ export function AddToListDialog({ items, what, onClose }: { items: NewListItem[]
           onChange={(e) => setName(e.target.value)}
           placeholder="Or name a new list"
           aria-label="New list name"
-          autoFocus={!lists.length}
           autoComplete="off"
         />
         <button type="submit" className="button" disabled={!name.trim()}>
