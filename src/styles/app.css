@@ -779,6 +779,26 @@ mark {
   line-height: 1;
 }
 
+.brand-block {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+/* The build you're on, small under the name, to tell when an update has arrived. */
+.brand-version {
+  padding-left: 36px; /* under the name: the mark's 26px and the 10px gap */
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+
 .nav {
   display: flex;
   flex-wrap: wrap;
