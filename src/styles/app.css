@@ -5053,6 +5053,12 @@ a.order-title:hover {
   touch-action: none;
 }
 
+.order-edit .icon-button[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
+
 .storyline-order.is-dragging {
   user-select: none;
   -webkit-user-select: none;

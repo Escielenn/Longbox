@@ -13,7 +13,8 @@ export type LoadStep = { phase: 'downloading'; loaded: number; total: number } |
 export interface OpenDeps<R> {
   /** This device's copy, if it kept one. */
   cached(hash: string): Promise<ArrayBuffer | null>;
-  download(id: string, opts: { signal: AbortSignal; expectedSize: number; onProgress: (loaded: number, total: number) => void }): Promise<{ bytes: Uint8Array }>;
+  /** `kept`: a copy is kept already (it came from fetching ahead), so there's no need to keep another. */
+  download(id: string, opts: { signal: AbortSignal; expectedSize: number; onProgress: (loaded: number, total: number) => void }): Promise<{ bytes: Uint8Array; kept?: boolean }>;
   /** Keep a copy for next time, within the space allowed. */
   keep(hash: string, copy: Blob, budgetBytes: number): Promise<void>;
   /** Hand the bytes to the reader's worker. */
@@ -46,7 +47,7 @@ export async function openComic<R>(
   if (!data) {
     if (!opts.live()) return null;
     opts.onStep({ phase: 'downloading', loaded: 0, total: file.size });
-    const { bytes } = await deps.download(file.id, {
+    const { bytes, kept } = await deps.download(file.id, {
       signal: opts.signal,
       expectedSize: file.size,
       onProgress: (loaded, total) => {
@@ -55,7 +56,7 @@ export async function openComic<R>(
     });
     data = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
     // Copied into a Blob now, before the bytes are handed (and detached) to the worker.
-    void deps.keep(file.hash, new Blob([data]), opts.budgetMB * 1024 * 1024).catch(() => undefined);
+    if (!kept) void deps.keep(file.hash, new Blob([data]), opts.budgetMB * 1024 * 1024).catch(() => undefined);
   }
   if (!opts.live()) return null;
   opts.onStep({ phase: 'opening' });

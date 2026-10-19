@@ -47,14 +47,31 @@ export function itemsFromCbl(list: CblList): NewListItem[] {
   }));
 }
 
-/** Give new items ids, unique within the list they join. */
-export function withIds(items: NewListItem[], taken: Iterable<string> = []): ReadingListItem[] {
-  const used = new Set(taken);
+/**
+ * A list's items in order: by place, then (two devices adding at once) the
+ * one added first, then id. Items saved before places go by position.
+ */
+export function sortItems(items: ReadingListItem[]): ReadingListItem[] {
+  return items
+    .map((item, i) => ({ item, pos: item.pos ?? i }))
+    .sort((a, b) => a.pos - b.pos || (a.item.at ?? 0) - (b.item.at ?? 0) || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0))
+    .map((x) => x.item);
+}
+
+/** The same items, each with its place written down (lists saved before places go by position). */
+export function withPlaces(items: ReadingListItem[]): ReadingListItem[] {
+  return items.some((item) => item.pos == null) ? sortItems(items.map((item, i) => (item.pos == null ? { ...item, pos: i } : item))) : items;
+}
+
+/** New items for the end of a list: ids unique within it (taken-out ones included), places after the last. */
+export function newItems(items: NewListItem[], list: { items: ReadingListItem[]; removed?: Record<string, number> } | null, now: number): ReadingListItem[] {
+  const used = new Set([...(list?.items ?? []).map((i) => i.id), ...Object.keys(list?.removed ?? {})]);
+  let pos = (list?.items ?? []).reduce((n, item, i) => Math.max(n, item.pos ?? i), -1) + 1;
   return items.map((item) => {
     let id = newId(8);
     while (used.has(id)) id = newId(8);
     used.add(id);
-    return { ...item, id };
+    return { ...item, id, pos: pos++, at: now };
   });
 }
 
@@ -66,17 +83,54 @@ export function sameIssue(a: NewListItem, b: NewListItem): boolean {
   return norm(a.series) === norm(b.series) && (a.number ?? '') === (b.number ?? '') && (a.volume ?? null) === (b.volume ?? null);
 }
 
+/** Items not already among `existing`, each issue once (a CBL can name one twice). */
+export function freshItems<T extends NewListItem>(items: T[], existing: NewListItem[] = []): T[] {
+  const out: T[] = [];
+  for (const item of items) if (!existing.some((x) => sameIssue(x, item)) && !out.some((x) => sameIssue(x, item))) out.push(item);
+  return out;
+}
+
+/**
+ * Move an item to sit between two others (null: the start or the end). Only
+ * the moved item changes, so moves made on two devices at once both stand.
+ */
+export function placeItem(items: ReadingListItem[], itemId: string, place: { after: string | null; before: string | null }, now: number): ReadingListItem[] {
+  const sorted = sortItems(items).map((item, i) => (item.pos == null ? { ...item, pos: i } : item));
+  const moving = sorted.find((i) => i.id === itemId);
+  if (!moving) return items;
+  let rest = sorted.filter((i) => i !== moving);
+  const find = (id: string | null) => (id ? rest.find((i) => i.id === id) : undefined);
+  let prev = find(place.after);
+  let next = find(place.before);
+  // No room between them (two items with one place, say): number them all afresh first.
+  if (prev && next && !(next.pos! - prev.pos! > 1e-6)) {
+    rest = rest.map((item, i) => (item.pos === i ? item : { ...item, pos: i, movedAt: now }));
+    prev = find(place.after);
+    next = find(place.before);
+  }
+  const pos = prev && next ? (prev.pos! + next.pos!) / 2 : prev ? prev.pos! + 1 : next ? next.pos! - 1 : moving.pos!;
+  return sortItems([...rest, { ...moving, pos, movedAt: now }]);
+}
+
 /**
  * Entries in a chosen order: the ones the order names in its order, and any
  * it doesn't (an issue added to the storyline since) right after the entry
  * that comes before them in the usual order.
  */
-export function applyOrder<T>(entries: T[], keys: string[] | undefined, keyOf: (entry: T) => string): T[] {
+export function applyOrder<T>(entries: T[], keys: string[] | undefined, keyOf: (entry: T) => string | string[]): T[] {
   if (!keys?.length) return entries;
   const rank = new Map(keys.map((k, i) => [k, i]));
+  // An entry can go by more than one key (a comic keyed by its file, then by its ComicVine issue).
+  const rankOf = (e: T) => {
+    for (const k of ([] as string[]).concat(keyOf(e))) {
+      const r = rank.get(k);
+      if (r != null) return r;
+    }
+    return undefined;
+  };
   let last = -1;
   const ranked = entries.map((e, i) => {
-    const r = rank.get(keyOf(e));
+    const r = rankOf(e);
     if (r != null) last = r;
     // Unnamed entries sit just after the last named one before them, keeping their own order.
     return { e, at: r ?? last + 0.5, i };

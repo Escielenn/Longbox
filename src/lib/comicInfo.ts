@@ -140,8 +140,10 @@ export function parseComicInfo(xml: string): ComicInfo | null {
   let m: RegExpExecArray | null;
   while ((m = re.exec(body))) {
     if (m[1].toLowerCase() === 'notes') {
-      // Only the ComicVine id is kept from the notes.
-      const id = /\[(?:Issue ID|CVDB)\s*(\d+)\]/i.exec(decodeXmlEntities(m[2]));
+      // Only the ComicVine id is kept from the notes: "[CVDB123]", or "[Issue ID 123]" when the
+      // notes say it came from Comic Vine (taggers write the same marker for other databases).
+      const notes = decodeXmlEntities(m[2]);
+      const id = /\[CVDB\s*(\d+)\]/i.exec(notes) ?? (/comic\s*vine/i.test(notes) ? /\[Issue ID\s*(\d+)\]/i.exec(notes) : null);
       if (id) info.cvIssueId = parseInt(id[1], 10);
       continue;
     }

@@ -66,7 +66,8 @@ async function callFull<T>(key: string, params: Record<string, string>): Promise
   try {
     res = await fetch(`/api/comicvine?${qs}`, { headers: { 'x-comicvine-key': key } });
   } catch {
-    throw new Error('Couldn’t reach ComicVine. Check your connection.');
+    // Marked, so lookups made while offline neither count against the hour nor get written off.
+    throw Object.assign(new Error('Couldn’t reach ComicVine. Check your connection.'), { network: true });
   }
   const body = (await res.json().catch(() => ({}))) as { error?: string; results?: unknown };
   if (!res.ok) {

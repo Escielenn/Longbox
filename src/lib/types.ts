@@ -267,6 +267,15 @@ export interface ReadingListItem {
   cvSeriesId?: number | null;
   /** Dropbox file id of the comic it was added from, when there was one. */
   f?: string;
+  /**
+   * Its place: items go in order of this, then of id (so two devices adding
+   * at once agree on the order). Lists saved before places go by position.
+   */
+  pos?: number;
+  /** When it was added, or put back after being taken out. */
+  at?: number;
+  /** When it was last moved. */
+  movedAt?: number;
 }
 
 /** A reading list: issues from any series, in the order you want to read them. */
@@ -276,9 +285,19 @@ export interface ReadingList {
   /** The name of the CBL file it was imported from. */
   source?: string;
   createdAt: number;
+  /** Its last change of any kind. */
   updatedAt: number;
   /** Deleted lists stay as tombstones so the deletion syncs. */
   deleted?: boolean;
+  /**
+   * When it was last renamed, and last deleted or brought back. Each change
+   * merges on its own, so renaming a list on one device and adding to it on
+   * another keeps both. Lists saved before these go by updatedAt.
+   */
+  nameAt?: number;
+  deletedAt?: number;
+  /** Items taken out, by id, with when: so taking one out reaches your other devices. */
+  removed?: Record<string, number>;
 }
 
 /** Your own order for a storyline: its entries' keys, first to last. No keys: back to the usual order. */

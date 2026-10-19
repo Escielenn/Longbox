@@ -182,6 +182,14 @@ function statusOf(err: unknown): number | undefined {
   return (err as { status?: number })?.status;
 }
 
+/** The lookup never reached ComicVine (offline): it didn't use any of the hour's budget. */
+function unstamp(at: number) {
+  const list = loadStamps();
+  const i = list.indexOf(at);
+  if (i >= 0) list.splice(i, 1);
+  saveStamps(list);
+}
+
 async function pump(): Promise<void> {
   if (pumping) return;
   pumping = true;
@@ -221,6 +229,7 @@ async function pump(): Promise<void> {
         if (!job.card && progress?.running) setProgress({ done: progress.done + 1 });
       } catch (err) {
         const e = err as Error;
+        if ((err as { network?: boolean }).network) unstamp(lastAt);
         if (statusOf(err) === 429) {
           // ComicVine says the hour is up: count it as spent so bulk runs pause.
           const now = Date.now();

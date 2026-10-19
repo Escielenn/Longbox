@@ -4,7 +4,7 @@
  * by dragging its handle, by the arrow keys on the handle, or by its up and
  * down buttons; in a reading list a row can also come out.
  */
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { coverDate, issueLabel } from '../lib/format';
 import { issueKey } from '../lib/gaps';
 import { entryKey, gapLabel, type Comic, type StorylineEntry, type StorylineGap } from '../lib/library';
@@ -36,10 +36,15 @@ interface EditProps {
 }
 
 function EditControls({ index, total, label, onMove, onRemove, onDragStart }: EditProps) {
+  // Up at the top and down at the bottom do nothing, but stay where focus can be:
+  // a button that turned disabled under the keyboard would drop it.
+  const first = index === 0;
+  const last = index === total - 1;
   return (
     <span className="order-edit">
       <button
         type="button"
+        data-part="handle"
         className="icon-button order-handle"
         aria-label={`Move ${label}: drag, or use the arrow keys`}
         aria-keyshortcuts="ArrowUp ArrowDown"
@@ -56,14 +61,14 @@ function EditControls({ index, total, label, onMove, onRemove, onDragStart }: Ed
       >
         <Icon name="grip" size={20} />
       </button>
-      <button type="button" className="icon-button" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(index - 1)}>
+      <button type="button" className="icon-button" aria-label={`Move ${label} up`} aria-disabled={first} onClick={() => !first && onMove(index - 1)}>
         <Icon name="up" size={18} />
       </button>
-      <button type="button" className="icon-button" aria-label={`Move ${label} down`} disabled={index === total - 1} onClick={() => onMove(index + 1)}>
+      <button type="button" className="icon-button" aria-label={`Move ${label} down`} aria-disabled={last} onClick={() => !last && onMove(index + 1)}>
         <Icon name="down" size={18} />
       </button>
       {onRemove ? (
-        <button type="button" className="icon-button" aria-label={`Take ${label} out of the list`} onClick={onRemove}>
+        <button type="button" data-part="remove" className="icon-button" aria-label={`Take ${label} out of the list`} onClick={onRemove}>
           <Icon name="close" size={18} />
         </button>
       ) : null}
@@ -73,6 +78,7 @@ function EditControls({ index, total, label, onMove, onRemove, onDragStart }: Ed
 
 /** How a row sits while one is being dragged. */
 interface RowLook {
+  key: string;
   moving: boolean;
   y: number;
 }
@@ -82,7 +88,7 @@ const rowStyle = (look: RowLook) => (look.y ? { transform: `translateY(${look.y}
 function ComicRow({ n, comic, context, edit, look }: { n: number; comic: Comic; context?: ReaderContext; edit?: EditProps; look: RowLook }) {
   const verb = comic.status === 'reading' ? 'Continue' : comic.status === 'read' ? 'Read again' : 'Read';
   return (
-    <li className={`order-row status-${comic.status}${look.moving ? ' is-moving' : ''}`} style={rowStyle(look)}>
+    <li className={`order-row status-${comic.status}${look.moving ? ' is-moving' : ''}`} style={rowStyle(look)} data-key={look.key}>
       <span className="order-num" aria-hidden="true">
         {n}
       </span>
@@ -121,7 +127,7 @@ function GapRow({ n, gap, edit, look }: { n: number; gap: StorylineGap; edit?: E
   const note = series && cellKey ? series.notes.get(cellKey) : undefined;
   const label = gapLabel(gap);
   return (
-    <li className={`order-row is-missing${note?.print ? ' is-print' : ''}${look.moving ? ' is-moving' : ''}`} style={rowStyle(look)}>
+    <li className={`order-row is-missing${note?.print ? ' is-print' : ''}${look.moving ? ' is-moving' : ''}`} style={rowStyle(look)} data-key={look.key}>
       <span className="order-num" aria-hidden="true">
         {n}
       </span>
@@ -190,6 +196,21 @@ export function OrderList({
   const listRef = useRef<HTMLOListElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [said, setSaid] = useState('');
+  // Where focus goes once a row taken out has gone: the next row's ×, or the one before.
+  const focusAfter = useRef<string | null>(null);
+  useEffect(() => {
+    const key = focusAfter.current;
+    if (!key || !listRef.current) return;
+    focusAfter.current = null;
+    const row = [...listRef.current.querySelectorAll<HTMLElement>('[data-key]')].find((r) => r.dataset.key === key);
+    (row?.querySelector<HTMLElement>('[data-part="remove"]') ?? row?.querySelector<HTMLElement>('[data-part="handle"]'))?.focus();
+  });
+
+  const remove = (key: string, i: number) => {
+    const near = entries[i + 1] ?? entries[i - 1];
+    focusAfter.current = near ? entryKey(near) : null;
+    onRemove?.(key);
+  };
 
   const move = (key: string, label: string, to: number) => {
     onMove?.(key, to);
@@ -254,11 +275,11 @@ export function OrderList({
                   total: entries.length,
                   label,
                   onMove: (to) => move(key, label, to),
-                  onRemove: onRemove ? () => onRemove(key) : undefined,
+                  onRemove: onRemove ? () => remove(key, i) : undefined,
                   onDragStart: (ev) => startDrag(key, i, ev),
                 }
               : undefined;
-          const look = { moving: drag?.key === key, y: shift(i) };
+          const look = { key, moving: drag?.key === key, y: shift(i) };
           return e.kind === 'comic' ? (
             <ComicRow key={key} n={i + 1} comic={e.comic} context={context} edit={edit} look={look} />
           ) : (

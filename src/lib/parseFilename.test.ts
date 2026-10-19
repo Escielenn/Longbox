@@ -119,6 +119,11 @@ describe('parseComicFilename', () => {
     expect(parseComicFilename('Avengers #5.NOW (2013).cbr').number).toBe('5.NOW');
   });
 
+  it('doesn’t take a file extension left in the name for letters', () => {
+    expect(parseComicFilename('Saga 054.jpg.cbz').number).not.toBe('54.JPG');
+    expect(normalizeIssueNumber('2.cbz')).toBeNull();
+  });
+
   it('keeps scanner tags out of the series', () => {
     const r = parseComicFilename('X-Force 001 (1991) (Signed) [c2c].cbz');
     expect(r.series).toBe('X-Force');

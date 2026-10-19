@@ -9,7 +9,7 @@ import { gapLabel, nextInStoryline, type Comic, type Series } from '../lib/libra
 import { clearReaderPage, closeReader, readerOpenedFrom, replaceReader, routeHref, useLocation } from '../router';
 import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
-import { prefetchComic } from './prefetch';
+import { cancelPrefetches, prefetchComic } from './prefetch';
 import { useComicArchive, type LoadedPage } from './useComicArchive';
 
 const MAX_ZOOM = 5;
@@ -66,6 +66,8 @@ function nextInSeries(series: Series | undefined, comic: Comic): { next: Comic |
 }
 
 export function Reader({ fileId, startAt = null }: { fileId: string; startAt?: number | null }) {
+  // Closing the reader stops fetching the next issue ahead.
+  useEffect(() => cancelPrefetches, []);
   const comic = useStore((s) => s.library.byId.get(fileId));
   const series = useStore((s) => (comic ? s.library.seriesByKey.get(comic.seriesKey) : undefined));
   const phase = useStore((s) => s.phase);

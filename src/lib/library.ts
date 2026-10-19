@@ -8,7 +8,7 @@ import { CREATOR_ROLES, taggedCvIssueId, type ComicInfo, type CreatorRole, type 
 import { cvImageUrl } from './comicvine';
 import { summaryText } from './cvText';
 import { computeRun, issueKey, type IssueStatus, type RunResult } from './gaps';
-import { applyOrder, itemFromComic, type NewListItem } from './lists';
+import { applyOrder, itemFromComic, sortItems, type NewListItem } from './lists';
 import { naturalCompare } from './naturalSort';
 import {
   normalizeIssueNumber,
@@ -29,6 +29,7 @@ import type {
   GapStart,
   IssueNote,
   ReadingList,
+  ReadingListItem,
   ReadingRecord,
   SeriesOverride,
   StorylineOrder,
@@ -1177,10 +1178,14 @@ function buildStorylines(comics: Comic[], locate: Locator, arcs: Record<string, 
     );
   }
 
+  // A comic is keyed by its file until the whole storyline is fetched, then by its ComicVine issue:
+  // an order saved either way still applies.
+  const aliases = (e: StorylineEntry) => (e.kind === 'comic' ? [e.key, `f:${e.comic.id}`, ...(e.comic.cvIssueId ? [`cv${e.comic.cvIssueId}`] : [])] : [e.id]);
   for (const s of out) {
     const keys = orders[s.key]?.keys;
-    if (keys?.length) {
-      s.entries = applyOrder(s.entries, keys, entryKey);
+    const known = new Set(keys);
+    if (keys?.length && s.entries.some((e) => aliases(e).some((k) => known.has(k)))) {
+      s.entries = applyOrder(s.entries, keys, aliases);
       s.ordered = true;
     }
     for (const e of s.entries) if (e.kind === 'comic') e.comic.storylines.push({ key: s.key, name: s.name });
@@ -1224,35 +1229,46 @@ export function listItemsForComics(comics: Comic[], seriesByKey: Map<string, Ser
 /** Your reading lists, each issue found in your library or shown as missing. */
 function buildLists(lists: Record<string, ReadingList>, locate: Locator, byId: Map<string, Comic>): ReadingListView[] {
   const out: ReadingListView[] = [];
+  const listEntry = (item: ReadingListItem): StorylineEntry => {
+    const mine = item.f ? byId.get(item.f) : undefined;
+    const found = mine
+      ? { comic: mine, series: null }
+      : locate({
+          id: item.cvIssueId ?? 0,
+          volumeId: item.cvSeriesId ?? undefined,
+          volumeName: item.series,
+          number: item.number ?? undefined,
+          coverDate: item.year ? String(item.year) : null,
+          startYear: item.volume ?? null,
+        });
+    if (found.comic) return { kind: 'comic', comic: found.comic, key: item.id };
+    return {
+      kind: 'missing',
+      id: item.id,
+      seriesName: found.series?.name ?? item.series,
+      number: item.number,
+      seriesKey: found.series?.key ?? null,
+      coverDate: item.year ? String(item.year) : null,
+      image: (() => {
+        const n = item.number ? normalizeIssueNumber(item.number) : null;
+        return n && found.series?.cvCovers ? (found.series.cvCovers[issueKey(n.number, n.value)] ?? null) : null;
+      })(),
+      title: null,
+    };
+  };
   for (const [id, list] of Object.entries(lists)) {
     if (!list || list.deleted) continue;
-    const entries: StorylineEntry[] = list.items.map((item) => {
-      const mine = item.f ? byId.get(item.f) : undefined;
-      const found = mine
-        ? { comic: mine, series: null }
-        : locate({
-            id: item.cvIssueId ?? 0,
-            volumeId: item.cvSeriesId ?? undefined,
-            volumeName: item.series,
-            number: item.number ?? undefined,
-            coverDate: item.year ? String(item.year) : null,
-            startYear: item.volume ?? null,
-          });
-      if (found.comic) return { kind: 'comic', comic: found.comic, key: item.id };
-      return {
-        kind: 'missing',
-        id: item.id,
-        seriesName: found.series?.name ?? item.series,
-        number: item.number,
-        seriesKey: found.series?.key ?? null,
-        coverDate: item.year ? String(item.year) : null,
-        image: (() => {
-          const n = item.number ? normalizeIssueNumber(item.number) : null;
-          return n && found.series?.cvCovers ? (found.series.cvCovers[issueKey(n.number, n.value)] ?? null) : null;
-        })(),
-        title: null,
-      };
-    });
+    const entries: StorylineEntry[] = [];
+    // Each comic once, where the list first has it: reading on from it must go forward.
+    const placed = new Set<string>();
+    for (const item of sortItems(list.items)) {
+      const entry = listEntry(item);
+      if (entry.kind === 'comic') {
+        if (placed.has(entry.comic.id)) continue;
+        placed.add(entry.comic.id);
+      }
+      entries.push(entry);
+    }
     const yours = entries.filter((e): e is ComicEntry => e.kind === 'comic');
     out.push({
       id,

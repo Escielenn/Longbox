@@ -74,8 +74,8 @@ export interface TagMatchDeps {
   /** A volume already fetched. */
   volume(id: number): CvVolume | undefined;
   fetchVolume(id: number): Promise<CvVolume>;
-  /** Link the series to the volume. */
-  match(seriesKey: string, volume: CvVolume): void;
+  /** Link the series to the volume; false when it was matched another way meanwhile. */
+  match(seriesKey: string, volume: CvVolume): boolean | void;
 }
 
 /** Series not matched yet whose files carry a ComicVine issue id, with that id (one not tried in vain before). */
@@ -123,15 +123,22 @@ export async function matchTaggedSeries(deps: TagMatchDeps, opts: { stop?: () =>
         volume = await fetchVolumeCounted(() => deps.fetchVolume(volumeId));
         lastVolumeAt = Date.now();
       }
-      deps.match(series.key, volume);
-      result.matched.push(series.key);
+      // A tag pointing at a series with another name is more likely a tagging mistake than a match.
+      if (nameScore(series.name, volume.name) < 0.5) {
+        deps.skip?.add(issueId);
+        result.failed++;
+        continue;
+      }
+      if (deps.match(series.key, volume) !== false) result.matched.push(series.key);
     } catch (err) {
       if (err instanceof LookupLimitError || err instanceof BudgetSpentError) {
         result.limitedUntil = err.until;
         break;
       }
+      // Offline, or ComicVine busy: stop for now, and try these again later.
+      if ((err as { network?: boolean }).network || (err as { status?: number }).status === 429 || err instanceof TypeError) break;
       // ComicVine doesn't know the id (a mistagged file, say): don't spend lookups on it again.
-      if ((err as { status?: number }).status !== 429 && !(err instanceof TypeError)) deps.skip?.add(issueId);
+      deps.skip?.add(issueId);
       result.failed++;
     }
   }

@@ -35,12 +35,11 @@ function useGroupStatus(key: string, files: FileEntry[]): Status | null {
         if (live) setStatus((prev) => (prev && prev.have === s.have && prev.total === s.total && prev.queued === s.queued ? prev : s));
       });
     refresh();
+    // What's kept and what's waiting, not every few bytes of a download.
     const offChanges = subscribeOfflineChanges(refresh);
-    const offProgress = subscribeOffline(refresh);
     return () => {
       live = false;
       offChanges();
-      offProgress();
     };
     // `sig` stands for the files.
     // eslint-disable-next-line react-hooks/exhaustive-deps

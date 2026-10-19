@@ -3,7 +3,21 @@
  * carries an updatedAt timestamp and the newer record wins, so two devices
  * that were both used offline end up with everything either of them did.
  */
-import type { ComicMeta, CvArc, CvIssueDetail, CvVolume, SettingsStamps, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState } from './types';
+import { sortItems } from './lists';
+import type {
+  ComicMeta,
+  CvArc,
+  CvIssueDetail,
+  CvVolume,
+  ReadingList,
+  ReadingListItem,
+  SettingsStamps,
+  SyncedCollection,
+  SyncedLists,
+  SyncedMeta,
+  SyncedSettings,
+  SyncedState,
+} from './types';
 
 /**
  * The newest file format this version of Longbox writes and understands. It
@@ -204,13 +218,83 @@ export function mergeCollection(local: SyncedCollection, remote: SyncedCollectio
   };
 }
 
-/** Each list and each storyline order goes by its own last change. */
+// --- Reading lists -------------------------------------------------------------
+
+/** JSON with keys in order, for telling whether two records say the same. */
+function stableJson(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(stableJson).join(',')}]`;
+  if (x && typeof x === 'object') {
+    const entries = Object.entries(x as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(x ?? null);
+}
+
+/** The newer of two by a stamp; on a tie the same one on every device. */
+function newer<T>(a: T, b: T, stamp: (x: T) => number): T {
+  const sa = stamp(a);
+  const sb = stamp(b);
+  if (sa !== sb) return sb > sa ? b : a;
+  return stableJson(b) < stableJson(a) ? b : a;
+}
+
+const nameStamp = (l: ReadingList) => l.nameAt ?? l.updatedAt ?? 0;
+const deletedStamp = (l: ReadingList) => l.deletedAt ?? (l.deleted ? (l.updatedAt ?? 0) : 0);
+const placeStamp = (i: ReadingListItem) => i.movedAt ?? i.at ?? 0;
+
+/**
+ * Two copies of one reading list. Each change merges on its own: the name by
+ * its last rename, deleting by its last delete or undo, each item by its last
+ * move, and items added on either device are kept unless taken out after
+ * they were added.
+ */
+export function mergeList(a: ReadingList, b: ReadingList): ReadingList {
+  const removed = mergePruned(a.removed, b.removed);
+  const items = new Map<string, ReadingListItem>();
+  for (const side of [a, b]) {
+    side.items.forEach((raw, i) => {
+      const item = raw.pos == null ? { ...raw, pos: i } : raw;
+      const have = items.get(item.id);
+      if (!have) {
+        items.set(item.id, item);
+        return;
+      }
+      const added = Math.max(have.at ?? 0, item.at ?? 0);
+      const won = newer(have, item, placeStamp);
+      items.set(item.id, added ? { ...won, at: added } : won);
+    });
+  }
+  const kept = [...items.values()].filter((item) => !(removed[item.id] != null && removed[item.id] >= (item.at ?? 0)));
+
+  const named = newer(a, b, nameStamp);
+  const gone = newer(a, b, deletedStamp);
+  // Keep anything a newer version of Longbox wrote that this one doesn't know about.
+  const out: ReadingList = { ...b, ...a, name: named.name, items: sortItems(kept) };
+  out.createdAt = Math.min(a.createdAt ?? b.createdAt, b.createdAt ?? a.createdAt);
+  out.updatedAt = Math.max(a.updatedAt ?? 0, b.updatedAt ?? 0);
+  out.nameAt = Math.max(nameStamp(a), nameStamp(b));
+  const deletedAt = Math.max(deletedStamp(a), deletedStamp(b));
+  if (deletedAt) out.deletedAt = deletedAt;
+  else delete out.deletedAt;
+  if (gone.deleted) out.deleted = true;
+  else delete out.deleted;
+  if (Object.keys(removed).length) out.removed = removed;
+  else delete out.removed;
+  if (!out.source) delete out.source;
+  return out;
+}
+
+/** Lists merge change by change (mergeList); each storyline order goes by its own last change. */
 export function mergeLists(local: SyncedLists, remote: SyncedLists): SyncedLists {
+  const lists: Record<string, ReadingList> = { ...(remote.lists ?? {}) };
+  for (const [id, list] of Object.entries(local.lists ?? {})) lists[id] = lists[id] ? mergeList(list, lists[id]) : list;
   return {
     ...remote,
     ...local,
     version: SYNC_VERSION,
-    lists: mergeRecords(local.lists ?? {}, remote.lists ?? {}),
+    lists,
     orders: mergeRecords(local.orders ?? {}, remote.orders ?? {}),
   };
 }
@@ -323,7 +407,11 @@ export function stateHasNews(local: SyncedState, remote: SyncedState | null): bo
 
 export function listsHaveNews(local: SyncedLists, remote: SyncedLists | null): boolean {
   if (!remote) return Object.keys(local.lists).length > 0 || Object.keys(local.orders).length > 0;
-  return newerRecords(local.lists, remote.lists) || newerRecords(local.orders, remote.orders);
+  for (const [id, list] of Object.entries(local.lists ?? {})) {
+    const r = remote.lists?.[id];
+    if (!r || stableJson(mergeList(list, r)) !== stableJson(r)) return true;
+  }
+  return newerRecords(local.orders, remote.orders);
 }
 
 export function collectionHasNews(local: SyncedCollection, remote: SyncedCollection | null): boolean {

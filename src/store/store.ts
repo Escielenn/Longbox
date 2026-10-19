@@ -15,7 +15,7 @@ import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
 import { bookmarkKey, buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
-import { newId, sameIssue, withIds, type NewListItem } from '../lib/lists';
+import { freshItems, newId, newItems, placeItem, sortItems, withPlaces, type NewListItem } from '../lib/lists';
 import { phoneLike } from '../lib/device';
 import { clearOffline, defaultOfflineMB } from '../lib/offline';
 import {
@@ -218,8 +218,11 @@ interface StoreActions {
   restoreList(id: string): void;
   /** Add issues to the end of a list, leaving out ones it has already. Returns how many went in. */
   addToList(id: string, items: NewListItem[]): number;
-  /** Set a list's issues (a new order, or some taken out), for undo too. */
-  setListItems(id: string, items: ReadingListItem[]): void;
+  /** Move an issue in a list to sit between two others (null: the start or the end). */
+  moveListItem(id: string, itemId: string, place: { after: string | null; before: string | null }): void;
+  /** Take an issue out of a list; putBackListItem undoes it. */
+  removeListItem(id: string, itemId: string): void;
+  putBackListItem(id: string, item: ReadingListItem): void;
   /** Your own order for a storyline, by entry key; null goes back to the usual order. */
   setStorylineOrder(key: string, keys: string[] | null): void;
   /** Link a series to a ComicVine volume (one of many, perhaps: the library catches up a moment later). */
@@ -628,6 +631,7 @@ export const useStore = create<Store>()((set, get) => {
     tagMatchTimer = setTimeout(() => {
       tagMatchTimer = null;
       if (tagMatching || !get().state.settings.comicvineKey || get().phase !== 'ready') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!taggedUnmatched(get().library.series, tagMisses).length) return;
       void get()
         .matchTagged()
@@ -656,10 +660,14 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   /** Change one reading list, stamping it. */
-  function updateList(id: string, mutate: (list: ReadingList) => ReadingList) {
-    const list = get().lists.lists[id];
-    if (!list) return;
-    updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: { ...mutate(list), updatedAt: Date.now() } } }));
+  function updateList(id: string, mutate: (list: ReadingList, now: number) => ReadingList) {
+    const saved = get().lists.lists[id];
+    if (!saved) return;
+    const list = { ...saved, items: withPlaces(saved.items) };
+    const now = Date.now();
+    const next = mutate(list, now);
+    if (next === list) return;
+    updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: { ...next, updatedAt: now } } }));
   }
 
   function scheduleStateSave(delay = 2500) {
@@ -1373,7 +1381,7 @@ export const useStore = create<Store>()((set, get) => {
     createList(name, items = [], source) {
       const id = newId();
       const now = Date.now();
-      const list: ReadingList = { name: name.trim() || 'Reading list', items: withIds(items), createdAt: now, updatedAt: now };
+      const list: ReadingList = { name: name.trim() || 'Reading list', items: newItems(freshItems(items), null, now), createdAt: now, updatedAt: now, nameAt: now };
       if (source) list.source = source;
       updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: list } }));
       return id;
@@ -1381,30 +1389,47 @@ export const useStore = create<Store>()((set, get) => {
 
     renameList(id, name) {
       if (!name.trim()) return;
-      updateList(id, (list) => ({ ...list, name: name.trim() }));
+      updateList(id, (list, now) => ({ ...list, name: name.trim(), nameAt: now }));
     },
 
     deleteList(id) {
-      updateList(id, (list) => ({ ...list, deleted: true }));
+      updateList(id, (list, now) => ({ ...list, deleted: true, deletedAt: now }));
     },
 
     restoreList(id) {
-      updateList(id, (list) => {
+      updateList(id, (list, now) => {
         const { deleted: _gone, ...rest } = list;
-        return rest;
+        return { ...rest, deletedAt: now };
       });
     },
 
     addToList(id, items) {
       const list = get().lists.lists[id];
       if (!list) return 0;
-      const fresh = items.filter((item, i) => !list.items.some((x) => sameIssue(x, item)) && !items.slice(0, i).some((x) => sameIssue(x, item)));
-      if (fresh.length) updateList(id, (l) => ({ ...l, items: [...l.items, ...withIds(fresh, l.items.map((x) => x.id))] }));
+      const fresh = freshItems(items, list.items);
+      if (fresh.length) updateList(id, (l, now) => ({ ...l, items: [...sortItems(l.items), ...newItems(fresh, l, now)] }));
       return fresh.length;
     },
 
-    setListItems(id, items) {
-      updateList(id, (list) => ({ ...list, items }));
+    moveListItem(id, itemId, place) {
+      updateList(id, (list, now) => ({ ...list, items: placeItem(list.items, itemId, place, now) }));
+    },
+
+    removeListItem(id, itemId) {
+      updateList(id, (list, now) =>
+        list.items.some((i) => i.id === itemId) ? { ...list, items: list.items.filter((i) => i.id !== itemId), removed: { ...list.removed, [itemId]: now } } : list,
+      );
+    },
+
+    putBackListItem(id, item) {
+      updateList(id, (list, now) => {
+        if (list.items.some((i) => i.id === item.id)) return list;
+        const { [item.id]: _gone, ...removed } = list.removed ?? {};
+        const next: ReadingList = { ...list, items: sortItems([...list.items, { ...item, at: now }]) };
+        if (Object.keys(removed).length) next.removed = removed;
+        else delete next.removed;
+        return next;
+      });
     },
 
     matchSeries(seriesKey, volume) {
@@ -1430,7 +1455,11 @@ export const useStore = create<Store>()((set, get) => {
           volume: (id) => get().meta.cv[String(id)],
           fetchVolume: (id) => fetchVolume(key, id),
           match: (seriesKey, volume) => {
-            if (gen === sessionGen) linkVolume(seriesKey, volume);
+            // Matched (or unmatched) by hand while this ran: that choice stands.
+            const own = get().state.seriesOverrides[seriesKey];
+            if (gen !== sessionGen || own?.cvId || own?.noAutoMatch) return false;
+            linkVolume(seriesKey, volume);
+            return true;
           },
         },
         { stop: () => gen !== sessionGen || opts?.stop?.() === true, onStep: opts?.onStep },

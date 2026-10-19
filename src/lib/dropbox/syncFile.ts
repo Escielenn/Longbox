@@ -21,6 +21,8 @@ export class SyncedJsonFile<T extends { version: number }> {
   rev: string | null = null;
   /** The format version of a newer Longbox's copy seen in Dropbox, which this copy mustn't overwrite. */
   newer: number | null = null;
+  /** Dropbox had no such file when last asked. */
+  private absent = false;
 
   constructor(
     readonly path: string,
@@ -30,6 +32,7 @@ export class SyncedJsonFile<T extends { version: number }> {
   async fetch(): Promise<T | null> {
     try {
       const { bytes, meta } = await dropbox.download(this.path);
+      this.absent = false;
       if (meta?.rev) {
         this.rev = meta.rev;
       } else {
@@ -44,6 +47,7 @@ export class SyncedJsonFile<T extends { version: number }> {
       if (err instanceof DropboxError && err.isNotFound) {
         this.rev = null;
         this.newer = null;
+        this.absent = true;
         return null;
       }
       if (err instanceof SyntaxError) return null;
@@ -57,9 +61,11 @@ export class SyncedJsonFile<T extends { version: number }> {
    * downloading all three (metadata.json runs to megabytes).
    */
   async fetchIfChanged(): Promise<T | null | 'unchanged'> {
-    if (this.rev) {
+    if (this.rev || this.absent) {
       const m = await dropbox.getMetadata(this.path);
-      if (m && m['.tag'] === 'file' && m.rev === this.rev) return 'unchanged';
+      if (this.rev && m && m['.tag'] === 'file' && m.rev === this.rev) return 'unchanged';
+      // Still not there (no reading lists made anywhere yet, say): nothing to download.
+      if (this.absent && !this.rev && !m) return 'unchanged';
     }
     return this.fetch();
   }
@@ -72,6 +78,7 @@ export class SyncedJsonFile<T extends { version: number }> {
       try {
         const meta = await dropbox.upload(this.path, JSON.stringify(current), this.rev ? { rev: this.rev } : 'add');
         this.rev = meta.rev;
+        this.absent = false;
         return current;
       } catch (err) {
         if (err instanceof DropboxError && err.isConflict) {
@@ -90,5 +97,6 @@ export class SyncedJsonFile<T extends { version: number }> {
   reset(): void {
     this.rev = null;
     this.newer = null;
+    this.absent = false;
   }
 }

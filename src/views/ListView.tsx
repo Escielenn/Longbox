@@ -7,8 +7,8 @@ import { OrderList } from '../components/OrderList';
 import { EmptyState } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { issueLabel, plural } from '../lib/format';
-import { gapLabel, type ComicEntry, type StorylineGap } from '../lib/library';
-import { moveKey, toCbl } from '../lib/lists';
+import { entryKey, gapLabel, type ComicEntry, type StorylineGap } from '../lib/library';
+import { moveKey, sortItems, toCbl } from '../lib/lists';
 import { removeOffline } from '../lib/offline';
 import { navigate, openReader, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
@@ -46,7 +46,9 @@ function download(name: string, text: string) {
 export function ListView({ listId }: { listId: string }) {
   const list = useStore((s) => s.library.listsById.get(listId));
   const record = useStore((s) => s.lists.lists[listId]);
-  const setListItems = useStore((s) => s.setListItems);
+  const moveListItem = useStore((s) => s.moveListItem);
+  const removeListItem = useStore((s) => s.removeListItem);
+  const putBackListItem = useStore((s) => s.putBackListItem);
   const renameList = useStore((s) => s.renameList);
   const deleteList = useStore((s) => s.deleteList);
   const restoreList = useStore((s) => s.restoreList);
@@ -85,7 +87,7 @@ export function ListView({ listId }: { listId: string }) {
   const menu: MenuItem[] = [
     ...(offline.item ? [offline.item] : []),
     { label: 'Rename', icon: 'edit', onSelect: () => setRenaming(true) },
-    { label: 'Save as a CBL file', icon: 'download', onSelect: () => download(list.name, toCbl(list.name, record.items)) },
+    { label: 'Save as a CBL file', icon: 'download', onSelect: () => download(list.name, toCbl(list.name, sortItems(record.items))) },
     {
       label: 'Delete the list',
       icon: 'trash',
@@ -99,25 +101,20 @@ export function ListView({ listId }: { listId: string }) {
   ];
 
   const remove = (key: string) => {
-    const before = record.items;
-    const gone = before.find((i) => i.id === key);
-    setListItems(list.id, before.filter((i) => i.id !== key));
-    const entry = list.entries.find((e) => (e.kind === 'comic' ? e.key : e.id) === key);
-    const label = entry ? (entry.kind === 'comic' ? entry.comic.label : gapLabel(entry)) : (gone?.series ?? 'Issue');
-    toast(`${label} taken out of ${list.name}`, 'info', { label: 'Undo', run: () => setListItems(list.id, before) });
+    const at = record.items.findIndex((i) => i.id === key);
+    if (at < 0) return;
+    // Its place goes with it, so undo puts it back where it was.
+    const gone = { ...record.items[at], pos: record.items[at].pos ?? at };
+    removeListItem(list.id, key);
+    const entry = list.entries.find((e) => entryKey(e) === key);
+    const label = entry ? (entry.kind === 'comic' ? entry.comic.label : gapLabel(entry)) : gone.series;
+    toast(`${label} taken out of ${list.name}`, 'info', { label: 'Undo', run: () => putBackListItem(list.id, gone) });
   };
 
   const move = (key: string, to: number) => {
-    const ids = moveKey(
-      record.items.map((i) => i.id),
-      key,
-      to,
-    );
-    const byId = new Map(record.items.map((i) => [i.id, i]));
-    setListItems(
-      list.id,
-      ids.map((id) => byId.get(id)!),
-    );
+    const keys = moveKey(list.entries.map(entryKey), key, to);
+    const at = keys.indexOf(key);
+    moveListItem(list.id, key, { after: keys[at - 1] ?? null, before: keys[at + 1] ?? null });
   };
 
   return (

@@ -1,7 +1,8 @@
 /** Random-access bytes, either already in memory or fetched on demand with HTTP ranges. */
 export interface ByteSource {
   readonly size: number;
-  read(offset: number, length: number): Promise<Uint8Array>;
+  /** `exact`: fetch just this much, even when a bigger read would usually be worth it. */
+  read(offset: number, length: number, exact?: boolean): Promise<Uint8Array>;
 }
 
 export class BufferSource implements ByteSource {
@@ -32,7 +33,7 @@ export class RangedSource implements ByteSource {
     private readonly minChunk = 64 * 1024,
   ) {}
 
-  async read(offset: number, length: number): Promise<Uint8Array> {
+  async read(offset: number, length: number, exact = false): Promise<Uint8Array> {
     const end = Math.min(this.size, offset + length);
     if (offset >= end) return new Uint8Array(0);
     for (const s of this.spans) {
@@ -40,7 +41,7 @@ export class RangedSource implements ByteSource {
         return s.data.subarray(offset - s.start, end - s.start);
       }
     }
-    const fetchEnd = Math.min(this.size, Math.max(end, offset + this.minChunk));
+    const fetchEnd = exact ? end : Math.min(this.size, Math.max(end, offset + this.minChunk));
     const data = await this.fetchRange(offset, fetchEnd);
     this.requests++;
     this.bytesFetched += data.byteLength;

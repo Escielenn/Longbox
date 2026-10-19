@@ -825,12 +825,17 @@ def main():
             page.get_by_role("button", name="Move Uncanny X-Men #141 up").click()
             page.get_by_role("button", name="Move Uncanny X-Men #141 up").click()
             expect(rows.nth(0)).to_contain_text("Uncanny X-Men No. 141")
+            # At the top its up button does nothing, but keeps the focus.
+            expect(page.get_by_role("button", name="Move Uncanny X-Men #141 up")).to_be_focused()
+            expect(page.get_by_role("button", name="Move Uncanny X-Men #141 up")).to_have_attribute("aria-disabled", "true")
             page.get_by_role("button", name=re.compile(r"^Move Excalibur No\. 52: drag")).focus()
             page.keyboard.press("ArrowDown")
             expect(rows.nth(2)).to_contain_text("Excalibur No. 52")
             # Take one out, and Undo.
             page.get_by_role("button", name="Take Excalibur No. 52 out of the list").click()
             expect(rows).to_have_count(2)
+            # Focus goes on to the row before it (it was the last).
+            expect(page.get_by_role("button", name="Take Uncanny X-Men #142 out of the list")).to_be_focused()
             page.get_by_role("button", name="Undo").click()
             expect(rows).to_have_count(3)
             page.get_by_role("button", name="Done").click()

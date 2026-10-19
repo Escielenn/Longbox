@@ -228,6 +228,23 @@ describe('CBRs that store their pages out of order (F7)', () => {
     expect(parseComicInfo(peek.comicInfoXml!)?.series).toBe('Saga');
   });
 
+  it('hands unrar only the cover when it was stored last, not the archive up to it', async () => {
+    const names = [...Array.from({ length: 60 }, (_, i) => `p${String(i + 2).padStart(3, '0')}.jpg`), 'p000.jpg', 'p001.jpg'];
+    const bytes = cbr(names);
+    const src = ranged(bytes);
+    const sizes: number[] = [];
+    const peek = await peekComic(src, (prefix, want) => {
+      sizes.push(prefix.byteLength);
+      return rarFirst(prefix, want);
+    });
+    expect(peek.cover).toMatchObject({ name: 'p000.jpg' });
+    expect(peek.cover?.bytes[0]).toBe(61);
+    expect(sizes).toHaveLength(1);
+    expect(sizes[0]).toBeLessThan(page(0).byteLength + 1024);
+    // Listing reads a little of each header, not a big chunk.
+    expect(src.bytesFetched).toBeLessThan(64 * 1024 + 60 * 8 * 1024 + 2 * page(0).byteLength);
+  });
+
   it('lets the whole file decide when a long CBR out of order can’t be listed', async () => {
     const names = Array.from({ length: 320 }, (_, i) => `p${String(320 - i).padStart(3, '0')}.jpg`);
     const got = await coverOf(names);

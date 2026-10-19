@@ -41,6 +41,7 @@ const COLLECTED_TOKENS = new Set(['tpb', 'hc', 'gn', 'ogn', 'omnibus', 'trade'])
 const COLLECTED_GROUPS = /^(tpb|hc|gn|ogn|omnibus|trade paper ?back|hardcover|graphic novel|collected edition)$/i;
 const NUMBER_FILLER = new Set(['no', 'no.', 'nr', 'nr.', 'issue', 'iss', 'iss.', '#']);
 const ORDINAL_SUFFIX = /^(st|nd|rd|th)$/i;
+const FILE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'jxl', 'bmp', 'tif', 'tiff', 'cbz', 'cbr', 'cb7', 'cbt', 'cba', 'zip', 'rar', 'pdf', 'epub', 'xml', 'txt']);
 
 export function isComicFile(name: string): boolean {
   return /\.(cbr|cbz)$/i.test(name);
@@ -63,8 +64,9 @@ export function normalizeIssueNumber(raw: string | null | undefined): { number: 
   s = s.replace(/\s+/g, '');
   // A point issue with letters is an issue of its own: "1.LR" (Legacy), "001.BEY" (Beyond), "5.NOW".
   // It sorts just after the whole number and never counts as a copy of it.
+  // (Not a file extension left in a name, as in "Saga 054.jpg.cbz".)
   const lettered = s.match(/^(\d+)\.([a-z]{1,5})$/i);
-  if (lettered) {
+  if (lettered && !FILE_EXTENSIONS.has(lettered[2].toLowerCase())) {
     const whole = parseInt(lettered[1], 10);
     return { number: `${whole}.${lettered[2].toUpperCase()}`, value: whole + 0.001 };
   }

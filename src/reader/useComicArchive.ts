@@ -9,6 +9,7 @@ import { useStore } from '../store/store';
 import { phoneLike } from '../lib/device';
 import { getOfflineArchive } from '../lib/offline';
 import { asksFirst, openComic, openFailure } from './openComic';
+import { joinPrefetch } from './prefetch';
 
 export interface LoadedPage {
   index: number;
@@ -71,7 +72,13 @@ export function useComicArchive(file: FileEntry | null) {
           {
             // A copy kept for offline reading first, then one kept from recent reading.
             cached: async (hash) => (await getOfflineArchive(hash)) ?? getCachedArchive(hash),
-            download: (fileId, o) => dropbox.download(fileId, o),
+            download: async (fileId, o) => {
+              // Fetched ahead and still on its way: wait for that rather than download it twice.
+              const ahead = joinPrefetch(file.hash, o.onProgress, o.signal);
+              const bytes = ahead ? await ahead : null;
+              if (bytes) return { bytes, kept: true };
+              return dropbox.download(fileId, o);
+            },
             keep: cacheArchive,
             open: (data) => readerArchive.open(id, data),
           },

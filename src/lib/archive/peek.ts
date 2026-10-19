@@ -25,6 +25,8 @@ export type RarWant = 'image' | 'comicinfo' | { name: string };
 export type RarFirstExtractor = (archivePrefix: ArrayBuffer, want: RarWant) => Promise<{ name: string; bytes: Uint8Array } | null>;
 
 const HEADER_CHUNK = 64 * 1024;
+/** Reads for the next header while listing a whole CBR: a file's header is well under this. */
+const LIST_CHUNK = 8 * 1024;
 /** Covers bigger than this aren't worth a partial fetch; fall back instead. */
 const MAX_COVER_BYTES = 24 * 1024 * 1024;
 /** How much of a solid archive's start Longbox will read to reach its first page. */
@@ -93,10 +95,15 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
   let complete = false;
 
   for (let round = 0; round < (listAll ? MAX_LIST_ROUNDS : 16) && pos < src.size; round++) {
-    const chunk = round === 0 ? head : await src.read(pos, HEADER_CHUNK);
+    let chunk = round === 0 ? head : listAll ? await src.read(pos, LIST_CHUNK, true) : await src.read(pos, HEADER_CHUNK);
     const chunkStart = round === 0 ? 0 : pos;
+    let walk = walkRarBlocks(chunk, format, chunkStart, pos);
+    // A header bigger than the small read (a long comment, say): read more of it.
+    if (round > 0 && !walk.complete && walk.stoppedAt <= pos && chunk.byteLength < HEADER_CHUNK && pos + chunk.byteLength < src.size) {
+      chunk = await src.read(pos, HEADER_CHUNK);
+      walk = walkRarBlocks(chunk, format, chunkStart, pos);
+    }
     if (round > 0) chunks.push({ start: chunkStart, bytes: chunk });
-    const walk = walkRarBlocks(chunk, format, chunkStart, pos);
     solid = solid || walk.solid;
     if (walk.encryptedHeaders) throw new ArchiveError('encrypted', 'This comic is password-protected, which Longbox can’t open.');
     seen.push(...walk.entries);
@@ -131,25 +138,35 @@ async function peekRar(src: ByteSource, head: Uint8Array, extractRarFirst: RarFi
     await src.read(0, targetEnd); // one request; the reads below come from it
   }
 
+  /** Bytes [start, end) of the archive: from what's been read when it holds them, else one read. */
+  const bytesAt = async (start: number, end: number): Promise<Uint8Array> => {
+    const c = chunks.find((x) => x.start <= start && x.start + x.bytes.byteLength >= end);
+    return c ? c.bytes.subarray(start - c.start, end - c.start) : src.read(start, end - start);
+  };
+  // Where the first file's header starts: before it, the archive's own headers.
+  const leadEnd = seen.reduce((n, e) => Math.min(n, e.headerOffset), target.headerOffset);
+
   /**
-   * The archive from byte 0 to the end of `entry`. Non-solid archives only need
-   * the headers and that entry's data (unrar skips the rest), so the gaps stay empty.
+   * An archive unrar can read `entry` from. A solid archive's has to be the
+   * whole start of it. In any other the entries are independent, so it's just
+   * the archive's own headers then that entry: a cover stored last in a big
+   * CBR costs its own size, not the archive's.
    */
   const prefixUpTo = async (entry: RarEntry): Promise<ArrayBuffer> => {
     const end = entry.dataOffset + entry.packSize;
-    const prefix = new Uint8Array(end);
+    let prefix: Uint8Array;
     if (contiguous) {
+      prefix = new Uint8Array(end);
       prefix.set(await src.read(0, end));
     } else {
-      for (const c of chunks) {
-        if (c.start >= end) continue;
-        prefix.set(c.bytes.subarray(0, Math.min(c.bytes.byteLength, end - c.start)), c.start);
-      }
-      const covered = chunks.some((c) => c.start <= entry.dataOffset && c.start + c.bytes.byteLength >= end);
-      if (!covered) prefix.set(await src.read(entry.dataOffset, entry.packSize), entry.dataOffset);
+      const lead = await bytesAt(0, leadEnd);
+      const body = await bytesAt(entry.headerOffset, end);
+      prefix = new Uint8Array(lead.byteLength + body.byteLength);
+      prefix.set(lead, 0);
+      prefix.set(body, lead.byteLength);
     }
     stripRar5Locator(prefix);
-    return prefix.buffer;
+    return prefix.buffer as ArrayBuffer;
   };
 
   // ComicInfo.xml stored ahead of the first page comes along for free.

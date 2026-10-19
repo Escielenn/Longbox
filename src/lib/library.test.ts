@@ -78,6 +78,16 @@ describe('storylines and characters', () => {
     expect(back.entries.map((e) => (e.kind === 'comic' ? e.key : e.id))).toEqual(['cv1', 'cv2', 'cv3']);
   });
 
+  it('keeps an order set before the whole storyline was fetched, when its issues were known by file', () => {
+    const keys = [`f:${xmen[1].id}`, `f:${xmen[0].id}`];
+    const st = lib([...xmen, ...saga], { arcs: { '55691': arc }, orders: { 'cv-55691': { keys, updatedAt: 5 } } }).storylinesByKey.get('cv-55691')!;
+    expect(st.ordered).toBe(true);
+    expect(st.entries.flatMap((e) => (e.kind === 'comic' ? [e.comic.label] : []))).toEqual(['Uncanny X-Men #142', 'Uncanny X-Men #141']);
+    // An order none of whose keys are in the storyline isn't one.
+    const stale = lib([...xmen, ...saga], { arcs: { '55691': arc }, orders: { 'cv-55691': { keys: ['f:gone'], updatedAt: 5 } } }).storylinesByKey.get('cv-55691')!;
+    expect(stale.ordered).toBe(false);
+  });
+
   it('finds a reading list’s issues by file, by ComicVine id, or by series, start year and number (F2)', () => {
     const later = [file('/Comics/Marvel/Uncanny X-Men (2013)/Uncanny X-Men 001 (2013).cbz')];
     const early = file('/Comics/Marvel/Uncanny X-Men (1963)/Uncanny X-Men 001 (1963).cbr');

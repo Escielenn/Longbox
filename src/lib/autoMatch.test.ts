@@ -95,6 +95,57 @@ describe('a tagged id ComicVine doesn’t know (F1)', () => {
   });
 });
 
+describe('matching from tags, carefully', () => {
+  const tagged: Record<string, ComicMeta> = {
+    [saga[0].hash]: { v: 1, scannedAt: 1, info: { creators: {}, series: 'Saga', number: '1', web: 'https://comicvine.gamespot.com/x/4000-501/' } },
+    [hellboy.hash]: { v: 1, scannedAt: 1, info: { creators: {}, series: 'Hellboy', number: '1', web: 'https://comicvine.gamespot.com/x/4000-502/' } },
+  };
+
+  it('stops when offline, and tries the same series again later', async () => {
+    const skip = new Set<number>();
+    const r = await matchTaggedSeries({
+      library: () => lib(tagged),
+      skip,
+      issueDetail: () => undefined,
+      lookUpIssue: async () => {
+        throw Object.assign(new Error('Couldn’t reach ComicVine.'), { network: true });
+      },
+      volume: () => undefined,
+      fetchVolume: async () => ({}) as CvVolume,
+      match: () => true,
+    });
+    expect(r).toEqual({ matched: [], failed: 0, limitedUntil: null });
+    expect(skip.size).toBe(0);
+  });
+
+  it('doesn’t trust a tag naming a series by another name, or overrule a match made meanwhile', async () => {
+    const skip = new Set<number>();
+    const volumes: Record<number, CvVolume> = {
+      7: { id: 7, name: 'The Walking Dead', issues: [] } as unknown as CvVolume,
+      8: { id: 8, name: 'Hellboy', issues: [] } as unknown as CvVolume,
+    };
+    const r = await matchTaggedSeries({
+      library: () => lib(tagged),
+      skip,
+      pause: async () => {},
+      issueDetail: () => undefined,
+      lookUpIssue: async (id) => ({ id, volumeId: id === 501 ? 7 : 8 }) as CvIssueDetail,
+      volume: (id) => volumes[id],
+      fetchVolume: async (id) => volumes[id],
+      // Hellboy was matched by hand while this ran.
+      match: () => false,
+    });
+    expect(r.matched).toEqual([]);
+    expect(r.failed).toBe(1);
+    expect([...skip]).toEqual([501]);
+  });
+
+  it('reads “Issue ID” in the notes only when they say it came from Comic Vine', () => {
+    expect(parseComicInfo('<ComicInfo><Notes>Tagged with ComicTagger using info from Metron [Issue ID 4321]</Notes></ComicInfo>')?.cvIssueId).toBeUndefined();
+    expect(parseComicInfo('<ComicInfo><Notes>Scraped by Mylar from ComicVine. [Issue ID 4321]</Notes></ComicInfo>')?.cvIssueId).toBe(4321);
+  });
+});
+
 describe('suggested matches (F1)', () => {
   const series = lib().series.find((s) => s.name === 'Saga')!;
 

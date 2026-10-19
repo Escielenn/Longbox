@@ -105,4 +105,17 @@ describe('coming back to the tab (P4)', () => {
     expect(await f.fetchIfChanged()).toEqual({ version: 1, n: 2 });
     expect(downloads).toEqual([path, path]);
   });
+
+  it('doesn’t try to download a file that isn’t there yet until it is', async () => {
+    const path = '/Apps/Longbox/not-yet.json';
+    const f = new SyncedJsonFile<{ version: number; n: number }>(path, (x): x is { version: number; n: number } => typeof x === 'object' && x !== null);
+    downloads.length = 0;
+    expect(await f.fetch()).toBeNull();
+    expect(await f.fetchIfChanged()).toBe('unchanged');
+    expect(await f.fetchIfChanged()).toBe('unchanged');
+    expect(downloads).toEqual([path]);
+    files.set(path, { body: JSON.stringify({ version: 1, n: 1 }), rev: 1 });
+    expect(await f.fetchIfChanged()).toEqual({ version: 1, n: 1 });
+    expect(downloads).toEqual([path, path]);
+  });
 });

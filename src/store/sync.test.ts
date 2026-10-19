@@ -307,4 +307,40 @@ describe('reading lists and storyline orders (F2, C3)', () => {
     expect(later.getState().library.lists.map((l) => l.name).sort()).toEqual(['Computer list', 'Phone list']);
     await later.getState().saveNow();
   });
+
+  it('keeps what two devices did to one list while neither saw the other', async () => {
+    idb.set('owner', 'dbid:B');
+    const phone = await freshPage();
+    await phone.getState().boot();
+    const id = phone.getState().createList('Wars', [item('Secret Wars', '1'), item('Secret Wars', '2'), item('Secret Wars', '3')]);
+    await phone.getState().flush();
+    const phoneDisk = new Map(idb);
+    const [one, two, three] = phone.getState().lists.lists[id].items.map((i) => i.id);
+
+    // The computer adds an issue and moves the last to the top.
+    idb.clear();
+    idb.set('owner', 'dbid:B');
+    const computer = await freshPage();
+    await computer.getState().boot();
+    computer.getState().addToList(id, [item('Battleworld', '1')]);
+    computer.getState().moveListItem(id, three, { after: null, before: one });
+    await computer.getState().flush();
+
+    // The phone, not knowing, renames the list, adds another and takes one out.
+    await new Promise((r) => setTimeout(r, 5));
+    idb.clear();
+    for (const [k, v] of phoneDisk) idb.set(k, v);
+    phone.getState().renameList(id, 'Secret Wars');
+    phone.getState().addToList(id, [item('Thors', '1')]);
+    phone.getState().removeListItem(id, two);
+    await phone.getState().flush();
+
+    const saved = JSON.parse(remote.get(LISTS)!.body).lists[id];
+    expect(saved.name).toBe('Secret Wars');
+    const order = (l: { items: Array<{ series: string; number: string }> }) => l.items.map((i) => `${i.series} ${i.number}`);
+    expect(order(saved)).toEqual(['Secret Wars 3', 'Secret Wars 1', 'Battleworld 1', 'Thors 1']);
+    expect(order(phone.getState().lists.lists[id])).toEqual(order(saved));
+    expect(phone.getState().library.listsById.get(id)?.name).toBe('Secret Wars');
+    await phone.getState().saveNow();
+  });
 });

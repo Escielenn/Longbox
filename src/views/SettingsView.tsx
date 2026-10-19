@@ -83,13 +83,21 @@ function OfflineSection() {
         </select>
       </label>
       {progress ? (
-        <div className="settings-row" role="status">
+        <div className="settings-row">
           <div>
-            <strong>{progress.paused ? 'Waiting for a connection' : `Downloading${progress.label ? ` ${progress.label}` : ''}`}</strong>
-            <div className="muted">
-              {plural(progress.waiting, 'issue')} to go{progress.total ? `, this one ${Math.round((progress.loaded / progress.total) * 100)}%` : ''}
-              {progress.error ? `. One couldn’t be downloaded: ${progress.error}` : ''}
+            {/* Read out as it changes: so only what's worth hearing, not every percent. */}
+            <div role="status">
+              <strong>{progress.paused ? 'Waiting for a connection' : `Downloading${progress.label ? ` ${progress.label}` : ''}`}</strong>
+              <div className="muted">
+                {plural(progress.waiting, 'issue')} to go
+                {progress.error ? `. One couldn’t be downloaded: ${progress.error}` : ''}
+              </div>
             </div>
+            {progress.total && !progress.paused ? (
+              <span className="storyline-bar" aria-hidden="true">
+                <span style={{ width: `${Math.round((progress.loaded / progress.total) * 100)}%` }} />
+              </span>
+            ) : null}
           </div>
           <button type="button" className="button" onClick={stopOfflineDownloads}>
             Stop

@@ -48,6 +48,12 @@ describe('opening a comic in the reader (H4)', () => {
     expect(kept).toEqual([{ hash: 'h-saga1', size: 1000, budget: 500 * 1024 * 1024 }]);
   });
 
+  it('doesn’t keep a second copy of one fetched ahead', async () => {
+    const { d } = deps({ download: vi.fn(async () => ({ bytes: new Uint8Array(1000), kept: true })) });
+    expect(await run(d).done).toBe('opened 1000 bytes');
+    expect(d.keep).not.toHaveBeenCalled();
+  });
+
   it('keeps a copy of the bytes before the worker takes them', async () => {
     const { d, kept } = deps({
       // The worker takes the buffer over: afterwards it reads as empty.
