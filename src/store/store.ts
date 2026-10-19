@@ -305,6 +305,8 @@ let refreshing = false;
 /** Matching series from their files' tags: running now, and waiting to run (after a scan or new tags). */
 let tagMatching: Promise<TagMatchResult> | null = null;
 let tagMatchTimer: ReturnType<typeof setTimeout> | null = null;
+/** Tagged ComicVine issue ids that couldn't be placed this session. */
+const tagMisses = new Set<number>();
 /** Told how many series matched on their own from their tags. */
 export const storeEvents = new EventTarget();
 /** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
@@ -568,6 +570,7 @@ export const useStore = create<Store>()((set, get) => {
     resetRemoteCoverIndex();
     // Comics kept for offline reading came from this account's Dropbox.
     void clearOffline();
+    tagMisses.clear();
     persisted = {};
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
     readingRebuildTimer = null;
@@ -625,7 +628,7 @@ export const useStore = create<Store>()((set, get) => {
     tagMatchTimer = setTimeout(() => {
       tagMatchTimer = null;
       if (tagMatching || !get().state.settings.comicvineKey || get().phase !== 'ready') return;
-      if (!taggedUnmatched(get().library.series).length) return;
+      if (!taggedUnmatched(get().library.series, tagMisses).length) return;
       void get()
         .matchTagged()
         .then((r) => {
@@ -1416,6 +1419,7 @@ export const useStore = create<Store>()((set, get) => {
       tagMatching = matchTaggedSeries(
         {
           library: () => get().library,
+          skip: tagMisses,
           issueDetail: (id) => get().meta.cvIssues?.[String(id)],
           lookUpIssue: (id) => {
             // The rest of the hour's issue lookups stay for the issue cards you open.

@@ -63,6 +63,10 @@ export async function fetchVolumeCounted(fetch: () => Promise<CvVolume>): Promis
 
 export interface TagMatchDeps {
   library(): { series: Series[] };
+  /** Tagged issue ids ComicVine couldn't place before: not looked up again. */
+  skip?: Set<number>;
+  /** Waits between series lookups, so ComicVine isn't asked too fast. */
+  pause?: (ms: number) => Promise<void>;
   /** Issue details already fetched. */
   issueDetail(id: number): CvIssueDetail | undefined;
   /** Look up an issue's details (and keep them). */
@@ -74,12 +78,12 @@ export interface TagMatchDeps {
   match(seriesKey: string, volume: CvVolume): void;
 }
 
-/** Series not matched yet whose files carry a ComicVine issue id, with that id. */
-export function taggedUnmatched(series: Series[]): Array<{ series: Series; issueId: number }> {
+/** Series not matched yet whose files carry a ComicVine issue id, with that id (one not tried in vain before). */
+export function taggedUnmatched(series: Series[], skip?: Set<number>): Array<{ series: Series; issueId: number }> {
   const out: Array<{ series: Series; issueId: number }> = [];
   for (const s of series) {
     if (s.cvId || s.override?.noAutoMatch) continue;
-    const tagged = s.comics.find((c) => c.taggedCvId);
+    const tagged = s.comics.find((c) => c.taggedCvId && !skip?.has(c.taggedCvId));
     if (tagged?.taggedCvId) out.push({ series: s, issueId: tagged.taggedCvId });
   }
   return out;
@@ -95,8 +99,10 @@ export interface TagMatchResult {
 
 /** Match every series whose files' tags name its ComicVine issue: one issue lookup and one series lookup each, at most. */
 export async function matchTaggedSeries(deps: TagMatchDeps, opts: { stop?: () => boolean; onStep?: (done: number, total: number) => void } = {}): Promise<TagMatchResult> {
-  const todo = taggedUnmatched(deps.library().series);
+  const todo = taggedUnmatched(deps.library().series, deps.skip);
   const result: TagMatchResult = { matched: [], failed: 0, limitedUntil: null };
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lastVolumeAt = 0;
   for (let i = 0; i < todo.length; i++) {
     if (opts.stop?.()) break;
     const { series, issueId } = todo[i];
@@ -104,11 +110,19 @@ export async function matchTaggedSeries(deps: TagMatchDeps, opts: { stop?: () =>
     try {
       const detail = deps.issueDetail(issueId) ?? (await deps.lookUpIssue(issueId));
       if (!detail?.volumeId) {
+        deps.skip?.add(issueId);
         result.failed++;
         continue;
       }
       const volumeId = detail.volumeId;
-      const volume = deps.volume(volumeId) ?? (await fetchVolumeCounted(() => deps.fetchVolume(volumeId)));
+      let volume = deps.volume(volumeId);
+      if (!volume) {
+        // A moment between series lookups: ComicVine turns away requests that come too fast.
+        const wait = lastVolumeAt + 1100 - Date.now();
+        if (wait > 0) await pause(wait);
+        volume = await fetchVolumeCounted(() => deps.fetchVolume(volumeId));
+        lastVolumeAt = Date.now();
+      }
       deps.match(series.key, volume);
       result.matched.push(series.key);
     } catch (err) {
@@ -116,6 +130,8 @@ export async function matchTaggedSeries(deps: TagMatchDeps, opts: { stop?: () =>
         result.limitedUntil = err.until;
         break;
       }
+      // ComicVine doesn't know the id (a mistagged file, say): don't spend lookups on it again.
+      if ((err as { status?: number }).status !== 429 && !(err instanceof TypeError)) deps.skip?.add(issueId);
       result.failed++;
     }
   }

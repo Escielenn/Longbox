@@ -68,6 +68,33 @@ describe('ComicVine ids in tagged files (F1)', () => {
   });
 });
 
+describe('a tagged id ComicVine doesn’t know (F1)', () => {
+  it('is looked up once, not on every scan after', async () => {
+    const tagged: Record<string, ComicMeta> = {
+      [saga[0].hash]: { v: 1, scannedAt: 1, info: { creators: {}, series: 'Saga', number: '1', web: 'https://comicvine.gamespot.com/x/4000-999/' } },
+    };
+    const library = lib(tagged);
+    const skip = new Set<number>();
+    let lookups = 0;
+    const deps = {
+      library: () => library,
+      skip,
+      issueDetail: () => undefined,
+      lookUpIssue: async () => {
+        lookups++;
+        throw new Error('ComicVine has no issue with that id.');
+      },
+      volume: () => undefined,
+      fetchVolume: async () => ({}) as CvVolume,
+      match: () => {},
+    };
+    expect((await matchTaggedSeries(deps)).failed).toBe(1);
+    expect((await matchTaggedSeries(deps)).failed).toBe(0);
+    expect(lookups).toBe(1);
+    expect(taggedUnmatched(library.series, skip)).toEqual([]);
+  });
+});
+
 describe('suggested matches (F1)', () => {
   const series = lib().series.find((s) => s.name === 'Saga')!;
 
