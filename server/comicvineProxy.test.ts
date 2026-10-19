@@ -21,7 +21,8 @@ describe('ComicVine proxy: issue covers', () => {
     );
     const res = await ask('kind=issues&volume=4050&offset=100&t=123');
     expect(res.status).toBe(200);
-    expect(res.headers.get('cache-control')).toContain('s-maxage');
+    // Cached by the asking browser only, never by a shared cache.
+    expect(res.headers.get('cache-control')).toBe('private, max-age=86400');
     expect((await res.json()).number_of_total_results).toBe(1);
     const url = seen[0];
     expect(url.origin + url.pathname).toBe('https://comicvine.gamespot.com/api/issues/');
@@ -102,5 +103,27 @@ describe('ComicVine proxy: storylines and issue details', () => {
     await ask('kind=volume&id=2133');
     const fields = seen[0].searchParams.get('field_list')!.split(',');
     expect(fields).toEqual(expect.arrayContaining(['description', 'characters', 'character_credits', 'people', 'person_credits', 'issues']));
+  });
+});
+
+describe('ComicVine proxy: slow answers (C4)', () => {
+  it('gives up on a lookup ComicVine never answers, with a 504', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_target: URL, init: { signal: AbortSignal }) =>
+            new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))),
+        ),
+      );
+      const pending = ask('kind=issue&id=12');
+      await vi.advanceTimersByTimeAsync(16_000);
+      const res = await pending;
+      expect(res.status).toBe(504);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

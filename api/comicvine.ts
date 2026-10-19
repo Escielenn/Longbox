@@ -6,9 +6,14 @@
  * nothing is stored server-side. Only these read-only lookups are allowed:
  * series search, one series (volume), one issue, a series' issues (with cover
  * images), issues by id, storyline (story arc) search, and one storyline.
+ *
+ * Answers are cached only in the asking browser (never on Vercel's shared
+ * cache, where they'd be handed out by address to anyone), and a lookup that
+ * ComicVine doesn't answer in 15 seconds is given up.
  */
 
 const BASE = 'https://comicvine.gamespot.com/api';
+const TIMEOUT_MS = 15_000;
 const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/longbox)';
 
 // ComicVine's documentation calls a volume's credits character_credits and person_credits;
@@ -75,13 +80,20 @@ export async function GET(request: Request): Promise<Response> {
   target.searchParams.set('api_key', key);
   target.searchParams.set('format', 'json');
 
+  // The whole exchange, answer included, gets TIMEOUT_MS.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let res: Response;
+  let text: string;
   try {
-    res = await fetch(target, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+    res = await fetch(target, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: controller.signal });
+    text = await res.text();
   } catch {
+    if (controller.signal.aborted) return json({ error: 'ComicVine took too long to answer. Try again in a moment.' }, 504);
     return json({ error: 'ComicVine could not be reached.' }, 502);
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await res.text();
   let body: { status_code?: number; error?: string } & Record<string, unknown>;
   try {
     body = JSON.parse(text);
@@ -92,5 +104,6 @@ export async function GET(request: Request): Promise<Response> {
     const status = body.status_code === 100 ? 401 : body.status_code === 107 ? 429 : 502;
     return json({ error: body.error || 'ComicVine reported an error.' }, status);
   }
-  return json(body, 200, 'public, s-maxage=86400, stale-while-revalidate=604800');
+  // This browser may reuse the answer for a day; no shared cache keeps it.
+  return json(body, 200, 'private, max-age=86400');
 }

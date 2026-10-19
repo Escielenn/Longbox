@@ -4,7 +4,7 @@
  * own strict Content-Security-Policy. Fonts come from /fonts, which the
  * middleware leaves unlocked.
  */
-export function lockPage({ failed, days, field }: { failed: boolean; days: number; field: string }): string {
+export function lockPage({ failed, days, field, tooMany = false }: { failed: boolean; days: number; field: string; tooMany?: boolean }): string {
   const months = Math.round(days / 30);
   return `<!doctype html>
 <html lang="en">
@@ -65,7 +65,7 @@ button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 <input class="hidden" type="text" name="username" value="Longbox" autocomplete="username" tabindex="-1" aria-hidden="true">
 <label for="password">Password</label>
 <input class="field" id="password" type="password" name="${field}" autocomplete="current-password" required autofocus${failed ? ' aria-invalid="true" aria-describedby="error"' : ''}>
-${failed ? '<p class="error" id="error" role="alert">That password didn&rsquo;t work. Try again.</p>' : ''}
+${tooMany ? '<p class="error" id="error" role="alert">Too many wrong passwords from here. Wait ten minutes, then try again.</p>' : failed ? '<p class="error" id="error" role="alert">That password didn&rsquo;t work. Try again.</p>' : ''}
 <button type="submit">Unlock</button>
 </form>
 <p class="fine">This device stays unlocked for ${months} months, or until you lock it in Settings.</p>

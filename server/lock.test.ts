@@ -1,6 +1,21 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import middleware from '../middleware';
-import { PASSWORD_FIELD, SESSION_COOKIE, createSession, gate, isPublicPath, passwordMatches, readCookie, returnPath, verifySession } from './lock';
+import {
+  FAILURE_LIMIT,
+  FAILURE_WINDOW_MS,
+  PASSWORD_FIELD,
+  SESSION_COOKIE,
+  createSession,
+  gate,
+  isPublicPath,
+  passwordMatches,
+  readCookie,
+  resetFailures,
+  returnPath,
+  verifySession,
+} from './lock';
+
+beforeEach(() => resetFailures());
 
 const SITE = 'https://longbox.example';
 const PASSWORD = 'correct horse battery staple';
@@ -156,5 +171,42 @@ describe('middleware entry', () => {
     process.env.LONGBOX_PASSWORD = PASSWORD;
     const res = await middleware(page('/'));
     expect(res.status).toBe(401);
+  });
+});
+
+describe('password lock: a secret of its own and slower guessing (H1)', () => {
+  const SECRET = 'a7Q2-long-random-secret-value-for-tests';
+
+  function loginFrom(addr: string, password: string) {
+    const req = login(password);
+    req.headers.set('x-real-ip', addr);
+    return req;
+  }
+
+  it('signs sign-ins with LONGBOX_LOCK_SECRET once it is set, so old password-signed cookies stop working', async () => {
+    const res = (await gate(login(PASSWORD), { password: PASSWORD, secret: SECRET, now: NOW }))!;
+    const token = res.headers.get('set-cookie')!.split(';')[0].split('=')[1];
+    expect(await verifySession(token, PASSWORD, NOW, SECRET)).not.toBeNull();
+    // Signed with the password-derived key (before the secret was added): no longer valid.
+    const old = await createSession(PASSWORD, NOW);
+    expect(await verifySession(old, PASSWORD, NOW, SECRET)).toBeNull();
+    const withOld = page('/', { cookie: `${SESSION_COOKIE}=${old}` });
+    expect((await gate(withOld, { password: PASSWORD, secret: SECRET, now: NOW }))?.status).toBe(401);
+    const withNew = page('/', { cookie: `${SESSION_COOKIE}=${token}` });
+    expect(await gate(withNew, { password: PASSWORD, secret: SECRET, now: NOW })).toBeNull();
+  });
+
+  it(`turns an address away after ${FAILURE_LIMIT} wrong passwords in ten minutes, and not other addresses`, async () => {
+    for (let i = 0; i < FAILURE_LIMIT; i++) {
+      expect((await gate(loginFrom('203.0.113.9', 'guess'), { password: PASSWORD, now: NOW, failureDelayMs: 0 }))!.status).toBe(401);
+    }
+    const blocked = (await gate(loginFrom('203.0.113.9', PASSWORD), { password: PASSWORD, now: NOW, failureDelayMs: 0 }))!;
+    expect(blocked.status).toBe(429);
+    expect(await blocked.text()).toContain('Too many wrong passwords');
+    // Someone else, elsewhere, signs in as usual.
+    expect((await gate(loginFrom('198.51.100.4', PASSWORD), { password: PASSWORD, now: NOW, failureDelayMs: 0 }))!.status).toBe(303);
+    // Ten minutes later the first address may try again.
+    const later = NOW + FAILURE_WINDOW_MS + 1000;
+    expect((await gate(loginFrom('203.0.113.9', PASSWORD), { password: PASSWORD, now: later, failureDelayMs: 0 }))!.status).toBe(303);
   });
 });

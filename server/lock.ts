@@ -4,8 +4,14 @@
  * environment variable; while it isn't set, the site stays open.
  *
  * Signing in sets an HttpOnly cookie holding an expiry time plus an HMAC of
- * it. The HMAC key is derived from the password, so changing the password
- * signs every device out.
+ * it. The HMAC key comes from LONGBOX_LOCK_SECRET, a random value of its own,
+ * when that's set; before then it's derived from the password. Either way,
+ * changing it (or the password) signs every device out.
+ *
+ * Wrong passwords slow down: each one from the same address waits longer, and
+ * after 15 in ten minutes that address is turned away until the ten minutes
+ * are up. Counted on each server instance (they stay warm between requests),
+ * so it holds back steady guessing; a firewall rule can add a hard limit.
  */
 import { lockPage } from './lockPage.js';
 
@@ -27,8 +33,9 @@ function base64url(bytes: Uint8Array): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function signature(password: string, payload: string): Promise<string> {
-  const raw = await sha256(`longbox-session-v1:${password}`);
+/** The cookie-signing key: the secret when there is one, else derived from the password. */
+async function signature(password: string, payload: string, secret?: string): Promise<string> {
+  const raw = await sha256(secret ? `longbox-session-secret-v1:${secret}` : `longbox-session-v1:${password}`);
   const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))));
 }
@@ -40,18 +47,18 @@ function sameString(a: string, b: string): boolean {
 }
 
 /** A session token that expires SESSION_DAYS from `now`. */
-export async function createSession(password: string, now: number): Promise<string> {
+export async function createSession(password: string, now: number, secret?: string): Promise<string> {
   const payload = `v1.${Math.floor(now / 1000) + SESSION_SECONDS}`;
-  return `${payload}.${await signature(password, payload)}`;
+  return `${payload}.${await signature(password, payload, secret)}`;
 }
 
 /** The token's expiry (seconds since the epoch) if it is genuine and current, else null. */
-export async function verifySession(token: string | undefined, password: string, now: number): Promise<number | null> {
+export async function verifySession(token: string | undefined, password: string, now: number, secret?: string): Promise<number | null> {
   const m = token ? /^v1\.(\d{9,12})\.([A-Za-z0-9_-]{43})$/.exec(token) : null;
   if (!m) return null;
   const expires = Number(m[1]);
   if (expires * 1000 <= now) return null;
-  return sameString(await signature(password, `v1.${m[1]}`), m[2]) ? expires : null;
+  return sameString(await signature(password, `v1.${m[1]}`, secret), m[2]) ? expires : null;
 }
 
 /** Compares digests rather than the strings, so timing says nothing about the password. */
@@ -86,8 +93,8 @@ function json(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), { status, headers: { ...NO_STORE, 'Content-Type': 'application/json' } });
 }
 
-function lockScreen(status: number, failed: boolean): Response {
-  return new Response(lockPage({ failed, days: SESSION_DAYS, field: PASSWORD_FIELD }), {
+function lockScreen(status: number, failed: boolean, tooMany = false): Response {
+  return new Response(lockPage({ failed, days: SESSION_DAYS, field: PASSWORD_FIELD, tooMany }), {
     status,
     headers: {
       ...NO_STORE,
@@ -101,6 +108,37 @@ function lockScreen(status: number, failed: boolean): Response {
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const FAILURE_WINDOW_MS = 10 * 60 * 1000;
+export const FAILURE_LIMIT = 15;
+/** Wrong passwords by address in the current window, on this instance. */
+const failures = new Map<string, { count: number; since: number }>();
+
+/** Forget every counted failure (tests). */
+export function resetFailures(): void {
+  failures.clear();
+}
+
+function clientAddress(request: Request): string {
+  return request.headers.get('x-real-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+}
+
+function failuresFor(addr: string, now: number): { count: number; since: number } | undefined {
+  const rec = failures.get(addr);
+  if (rec && now - rec.since >= FAILURE_WINDOW_MS) {
+    failures.delete(addr);
+    return undefined;
+  }
+  return rec;
+}
+
+function noteFailure(addr: string, now: number): number {
+  if (failures.size > 5000) for (const [k, v] of failures) if (now - v.since >= FAILURE_WINDOW_MS) failures.delete(k);
+  const rec = failuresFor(addr, now) ?? { count: 0, since: now };
+  rec.count++;
+  failures.set(addr, rec);
+  return rec.count;
+}
 
 /**
  * Files anyone may fetch without the password: the app's code and styles,
@@ -118,16 +156,19 @@ export function isPublicPath(pathname: string): boolean {
 
 export interface GateOptions {
   password: string | undefined;
+  /** LONGBOX_LOCK_SECRET: signs the session cookie instead of a key derived from the password. */
+  secret?: string;
   now?: number;
-  /** Pause after a wrong password, to slow down guessing. */
+  /** Pause after a wrong password, to slow down guessing; longer for each one in a row. */
   failureDelayMs?: number;
 }
 
 /** Returns the response to send instead of the page, or null to let the request through. */
-export async function gate(request: Request, { password, now = Date.now(), failureDelayMs = 700 }: GateOptions): Promise<Response | null> {
+export async function gate(request: Request, { password, secret, now = Date.now(), failureDelayMs = 700 }: GateOptions): Promise<Response | null> {
   const url = new URL(request.url);
   const secure = url.protocol === 'https:';
-  const session = () => verifySession(readCookie(request.headers.get('cookie'), SESSION_COOKIE), password!, now);
+  secret = secret?.trim() || undefined;
+  const session = () => verifySession(readCookie(request.headers.get('cookie'), SESSION_COOKIE), password!, now, secret);
 
   if (url.pathname === `${LOCK_PATH}/status`) {
     const expires = password ? await session() : null;
@@ -143,14 +184,19 @@ export async function gate(request: Request, { password, now = Date.now(), failu
   if (request.method === 'POST' && type.startsWith('application/x-www-form-urlencoded')) {
     const form = new URLSearchParams(await request.text());
     if (form.has(PASSWORD_FIELD)) {
+      const addr = clientAddress(request);
+      // Too many wrong ones from here lately: not even checked until the window is up.
+      if ((failuresFor(addr, now)?.count ?? 0) >= FAILURE_LIMIT) return lockScreen(429, true, true);
       if (await passwordMatches(form.get(PASSWORD_FIELD) ?? '', password)) {
-        const token = await createSession(password, now);
+        failures.delete(addr);
+        const token = await createSession(password, now, secret);
         return new Response(null, {
           status: 303,
           headers: { ...NO_STORE, Location: returnPath(url), 'Set-Cookie': cookie(token, SESSION_SECONDS, secure) },
         });
       }
-      if (failureDelayMs > 0) await wait(failureDelayMs);
+      const count = noteFailure(addr, now);
+      if (failureDelayMs > 0) await wait(failureDelayMs * Math.min(count, 6));
       return lockScreen(401, true);
     }
   }
