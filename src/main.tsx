@@ -6,6 +6,7 @@ import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { markUpdatePending, reloadSafely, setRegistration, updatePending } from './lib/appUpdate';
 import { recordError } from './lib/diagnostics';
+import { installRadioGroupKeys } from './lib/focus';
 import { parseHash } from './router';
 
 const openedAt = Date.now();
@@ -55,6 +56,8 @@ window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
   void reloadSafely();
 });
+
+installRadioGroupKeys();
 
 window.addEventListener('error', (event) => recordError('window', event.error ?? event.message));
 window.addEventListener('unhandledrejection', (event) => recordError('promise', event.reason));

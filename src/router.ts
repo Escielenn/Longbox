@@ -139,7 +139,18 @@ function emit() {
 }
 
 /** Open the reader on top of the current view; Back closes it. `page` (zero-based) jumps to a bookmark. */
+/** The control that opened the reader, for focus to go back to when it closes. */
+let readerOpener: HTMLElement | null = null;
+
+/** Who opened the reader (Read next keeps the same one: that's where closing goes back to). */
+export function readerOpenedFrom(): HTMLElement | null {
+  return readerOpener;
+}
+
 export function openReader(fileId: string, page?: number) {
+  // Noted now: the page goes inert behind the reader a moment later, and focus with it.
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  readerOpener = active instanceof HTMLElement && active !== document.body ? active : null;
   const base = stripRead(window.location.hash || '#/');
   const at = page != null && page >= 0 ? `&page=${page + 1}` : '';
   const next = `${base}${base.includes('?') ? '&' : '?'}read=${encodeURIComponent(fileId)}${at}`;

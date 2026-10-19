@@ -199,7 +199,7 @@ def main():
 
         @step("reads a RAR4 comic, turns pages, finishes and moves to the next issue")
         def _():
-            page.get_by_role("button", name="Read Uncanny X-Men #141").click()
+            page.get_by_role("button", name="Read Uncanny X-Men No. 141").click()
             reader = page.get_by_role("dialog", name=re.compile("Reading Uncanny X-Men No. 141"))
             expect(reader).to_be_visible()
             expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
@@ -324,7 +324,7 @@ def main():
 
         @step("notes a missing issue as read and owned in print")
         def _():
-            page.get_by_role("button", name="No. 3: wanted. Rate it or note a print copy").click()
+            page.get_by_role("button", name="No. 3 wanted: rate it or note a print copy").click()
             sheet = page.get_by_role("dialog", name="Saga No. 3")
             expect(sheet).to_contain_text("Wanted. Not in your Dropbox.")
             expect(sheet.get_by_role("heading", name="Saga No. 3")).to_be_visible()
@@ -382,7 +382,7 @@ def main():
         def _():
             page.goto(BASE + "#/series")
             page.locator(".series-card", has_text="Saga").click()
-            page.get_by_role("button", name="Read Saga #1").click()
+            page.get_by_role("button", name="Read Saga No. 1").click()
             expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
             page.keyboard.press("ArrowRight")
             expect(page.locator(".reader-count")).to_contain_text("2–3 / 6")
@@ -445,7 +445,7 @@ def main():
         def _():
             page.goto(BASE + "#/series")
             page.locator(".series-card", has_text="Saga").click()
-            page.get_by_role("button", name="Read Saga #2").click()
+            page.get_by_role("button", name="Read Saga No. 2").click()
             expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
             for _i in range(2):
                 page.keyboard.press("ArrowRight")
@@ -469,7 +469,7 @@ def main():
         def _():
             page.goto(BASE + "#/series")
             page.locator(".series-card", has_text="Hellboy").click()
-            page.get_by_role("button", name=re.compile(r"^Read Hellboy.*#1$")).click()
+            page.get_by_role("button", name=re.compile(r"^Read Hellboy.*No\. 1$")).click()
             reader = page.locator(".reader")
             on = re.compile(r"\bchrome-on\b")
             count = page.locator(".reader-count")
@@ -624,7 +624,7 @@ def main():
 
             page.goto(BASE + "#/series")
             page.locator(".series-card", has_text="Saga").click()
-            tile4 = page.locator(".issue", has=page.get_by_role("button", name=re.compile(r"^(Read|Continue) Saga #4$")))
+            tile4 = page.locator(".issue", has=page.get_by_role("button", name=re.compile(r"^(Read|Continue) Saga No\. 4$")))
             expect(tile4.locator(".cover-blank")).to_be_visible(timeout=20000)
             expect(page.locator(".issue.is-missing .missing-cover")).to_have_count(0)
             page.get_by_role("button", name="More series options").click()
@@ -876,7 +876,7 @@ def main():
             expect(p2.locator(".issue.status-read")).to_have_count(2)
             expect(p2.locator(".run-summary")).to_contain_text("3 of 5")
             r.shot(p2, "20-mobile-series-xmen", full=True)
-            p2.get_by_role("button", name="Read Uncanny X-Men #144").click()
+            p2.get_by_role("button", name="Read Uncanny X-Men No. 144").click()
             expect(p2.locator(".page-img").first).to_be_visible(timeout=20000)
             expect(p2.locator(".reader-count")).to_contain_text("1 / 6")
             vw = p2.viewport_size["width"]
@@ -937,6 +937,112 @@ def main():
             page.goto(BASE + "#/")
             page.reload()
             expect(page.locator(".feature")).to_be_visible(timeout=5000)
+
+        _()
+
+        @step("keyboard: skip link, menus, dialogs, the reader and Undo")
+        def _():
+            def active(js="document.activeElement"):
+                return page.evaluate(f"(() => {{ const el = {js}; return el ? (el.getAttribute('aria-label') || el.textContent || el.id || el.tagName).trim() : null; }})()")
+
+            # The skip link moves focus to the page's content and leaves the address alone.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            trigger = page.get_by_role("button", name="More series options")
+            expect(trigger).to_be_visible()
+            url = page.url
+            page.locator(".skip-link").focus()
+            page.keyboard.press("Enter")
+            assert page.url == url, page.url
+            assert page.evaluate("document.activeElement.id") == "main", active()
+
+            # Menus: arrows, Home and End move; Escape goes back to the button; Tab closes and moves on.
+            menu = page.get_by_role("menu", name="More series options")
+            trigger.focus()
+            page.keyboard.press("Enter")
+            expect(menu).to_be_visible()
+            first = active()
+            page.keyboard.press("End")
+            last = active()
+            assert first != last, (first, last)
+            page.keyboard.press("Home")
+            assert active() == first, active()
+            page.keyboard.press("Escape")
+            expect(menu).to_have_count(0)
+            assert active() == "More series options", active()
+            page.keyboard.press("Enter")
+            expect(menu).to_be_visible()
+            page.keyboard.press("Tab")
+            expect(menu).to_have_count(0)
+            assert page.evaluate("!document.activeElement.closest('[role=menu]')")
+
+            # A dialog opens on its field and hands focus back to what opened it.
+            trigger.focus()
+            page.keyboard.press("Enter")
+            expect(menu).to_be_visible()
+            for _i in range(12):
+                if active() == "Rename series":
+                    break
+                page.keyboard.press("ArrowDown")
+            assert active() == "Rename series", active()
+            page.keyboard.press("Enter")
+            rename = page.get_by_role("dialog", name="Rename series")
+            expect(rename).to_be_visible()
+            assert page.evaluate("document.activeElement.tagName") == "INPUT", active()
+            page.keyboard.press("Escape")
+            expect(rename).to_have_count(0)
+            page.wait_for_timeout(100)
+            assert active() == "More series options", active()
+
+            # The reader takes focus, the page behind it can't be reached, and its keys
+            # leave buttons and options alone.
+            tile = page.get_by_role("button", name=re.compile(r"^(Read|Continue) Saga No\. 1$"))
+            tile.focus()
+            page.keyboard.press("Enter")
+            reader = page.get_by_role("dialog", name=re.compile("Reading Saga No. 1"))
+            expect(reader).to_be_visible()
+            expect(reader.locator(".reader-count")).to_be_visible(timeout=20000)
+            assert page.evaluate("!!document.activeElement.closest('.reader')"), active()
+            assert page.evaluate("document.querySelector('.app').hasAttribute('inert')")
+            for _i in range(14):
+                page.keyboard.press("Tab")
+                assert page.evaluate("!!document.activeElement.closest('.reader') || document.activeElement === document.body"), active()
+            count = reader.locator(".reader-count")
+            before = count.inner_text()
+            reader.get_by_role("button", name="Reading options").focus()
+            page.keyboard.press("Space")
+            options = reader.get_by_role("dialog", name="Reading options")
+            expect(options).to_be_visible()
+            assert count.inner_text() == before, (before, count.inner_text())
+            assert page.evaluate("document.activeElement.getAttribute('role')") == "radio", active()
+            chosen = active()
+            page.keyboard.press("ArrowRight")
+            assert active() != chosen, active()
+            assert count.inner_text() == before, (before, count.inner_text())
+            page.keyboard.press("ArrowLeft")
+            assert active() == chosen, active()
+            page.keyboard.press("Escape")
+            expect(options).to_have_count(0)
+            page.wait_for_timeout(100)
+            assert active() == "Reading options", active()
+            for _i in range(4):
+                if not reader.count():
+                    break
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(150)
+            expect(reader).to_have_count(0)
+            page.wait_for_timeout(150)
+            assert re.match(r"^(Read|Continue) Saga No\. 1$", active() or ""), active()
+
+            # Ctrl+Z presses a toast's Undo without having to reach it.
+            page.goto(BASE + "#/storylines")
+            page.locator(".storyline-card", has_text="Days of Future Past").click()
+            page.get_by_role("button", name="More storyline options").click()
+            page.get_by_role("menuitem", name="Take off my storylines").click()
+            expect(page.get_by_text("is off your storylines")).to_be_visible()
+            page.keyboard.press("Control+z")
+            expect(page.get_by_role("heading", name="Days of Future Past")).to_be_visible()
+            assert page.title() == "Days of Future Past · Longbox", page.title()
 
         _()
 

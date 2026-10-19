@@ -35,18 +35,42 @@ export function Menu({ label, items, trigger, align = 'end' }: { label: string; 
     const onDown = (e: PointerEvent) => {
       if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
     };
+    // The menu pattern: arrows (and Home, End) move between items, Escape closes and goes back to
+    // the button, and Tab closes and carries on from the button, like any other control.
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setOpen(false);
         btn.current?.focus();
+        return;
       }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])];
-        const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        const next = e.key === 'ArrowDown' ? (i + 1) % buttons.length : (i - 1 + buttons.length) % buttons.length;
-        buttons[next]?.focus();
+      if (e.key === 'Tab') {
+        setOpen(false);
+        btn.current?.focus(); // the Tab itself then moves on from the button
+        return;
       }
+      const buttons = [...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])];
+      if (!buttons.length) return;
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      let next = -1;
+      if (e.key === 'ArrowDown') next = (i + 1) % buttons.length;
+      else if (e.key === 'ArrowUp') next = i < 0 ? buttons.length - 1 : (i - 1 + buttons.length) % buttons.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = buttons.length - 1;
+      else if (e.key.length === 1 && /\S/.test(e.key)) {
+        // Type a letter to jump to the next item starting with it.
+        const ch = e.key.toLowerCase();
+        for (let k = 1; k <= buttons.length; k++) {
+          const b = buttons[(Math.max(i, 0) + k) % buttons.length];
+          if (b.textContent?.trim().toLowerCase().startsWith(ch)) {
+            next = buttons.indexOf(b);
+            break;
+          }
+        }
+      }
+      if (next < 0) return;
+      e.preventDefault();
+      buttons[next]?.focus();
     };
     // Close when the page scrolls the trigger away, but not for the nudges
     // browsers make when focusing or clicking inside the menu.
@@ -97,11 +121,14 @@ export function Menu({ label, items, trigger, align = 'end' }: { label: string; 
                   key={item.label}
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={item.danger ? 'is-danger' : undefined}
                   disabled={item.disabled}
                   onClick={(e) => {
                     e.stopPropagation();
                     setOpen(false);
+                    // Back on the menu's button first, so a dialog this opens returns there when it closes.
+                    btn.current?.focus({ preventScroll: true });
                     item.onSelect();
                   }}
                 >

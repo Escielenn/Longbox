@@ -22,10 +22,15 @@ export function SearchView({ q }: { q: string }) {
   const characters = hits.characters.map((k) => library.charactersByKey.get(k)!).filter(Boolean).slice(0, 30);
   const storylines = hits.storylines.map((k) => library.storylinesByKey.get(k)!).filter(Boolean).slice(0, 20);
   const none = !series.length && !creators.length && !comics.length && !characters.length && !storylines.length;
+  const found = hits.series.length + hits.creators.length + hits.comics.length + hits.characters.length + hits.storylines.length;
 
   return (
     <div className="page">
       <PageHeader title={<>Results for “{q}”</>} />
+      {/* Said aloud by screen readers as the results change while you type. */}
+      <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+        {found ? `${plural(found, 'result')} for ${q}` : `Nothing found for ${q}`}
+      </p>
       {none ? (
         <EmptyState title="Nothing found">
           <p>Search matches series titles, story titles, issue numbers, creators, characters and story arcs.</p>

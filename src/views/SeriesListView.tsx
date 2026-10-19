@@ -111,6 +111,7 @@ export function SeriesListView() {
         <div className="series-grid">
           {shown.map((s) => (
             <SeriesCard
+              level={2}
               key={s.key}
               series={s}
               onDropSeries={(fromKey, into) => {

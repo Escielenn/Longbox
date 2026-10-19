@@ -40,7 +40,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
 
   return (
     <article className={`issue status-${comic.status}`}>
-      <button type="button" className="issue-open" onClick={() => openReader(comic.id)} aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.label}`}>
+      <button type="button" className="issue-open" onClick={() => openReader(comic.id)} aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.seriesName} ${label}`}>
         <span className="issue-mat">
           <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} fallback={comic.cvCover} />
           <Ribbon count={comic.bookmarks.length} />
@@ -131,7 +131,7 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
         type="button"
         className="issue is-missing is-range"
         onClick={() => openPrintCopies(series.key, `${first.label}-${last.label}`)}
-        aria-label={`Issues ${first.label} to ${last.label} wanted. Note print copies`}
+        aria-label={`No. ${first.label}–${last.label}, ${cells.length} wanted: note print copies`}
       >
         <span className={`missing-slot${shown.length ? ' has-cover' : ''}`}>
           {shown.length ? (
@@ -143,7 +143,7 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
           ) : null}
           <span className="missing-num">
             No. {first.label}–{last.label}
-          </span>
+          </span>{' '}
           <span className="missing-label">{cells.length} wanted</span>
         </span>
       </button>
@@ -164,10 +164,10 @@ function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
         type="button"
         className={`missing-slot${cover ? ' has-cover' : ''}`}
         onClick={() => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey: first.key, label: first.label })}
-        aria-label={`${numberLabel(first.label)}: ${print ? 'print copy only' : 'wanted'}. Rate it or note a print copy`}
+        aria-label={`${numberLabel(first.label)} ${print ? 'print copy only' : 'wanted'}: rate it or note a print copy`}
       >
         {cover ? <CvImage src={cover} /> : null}
-        <span className="missing-num">{first.label}</span>
+        <span className="missing-num">{first.label}</span>{' '}
         <span className="missing-label">{print ? 'Print copy only' : 'Wanted'}</span>
       </button>
       <div className="issue-caption">

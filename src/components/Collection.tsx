@@ -2,7 +2,7 @@
  * Small pieces for the collector side of Longbox: star ratings, the
  * "in print" stamp and the bookmark ribbon on covers.
  */
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const STAR = 'M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9L12 3.5z';
 
@@ -23,9 +23,25 @@ export function Stars({ value, size = 13, label }: { value: number; size?: numbe
   );
 }
 
+const TOUCH_ONLY = '(hover: none) and (pointer: coarse)';
+
+/** A phone or tablet with no mouse: tiny targets there are too easy to hit by accident. */
+function useTouchOnly(): boolean {
+  const [touch, setTouch] = useState(() => typeof matchMedia === 'function' && matchMedia(TOUCH_ONLY).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return;
+    const mq = matchMedia(TOUCH_ONLY);
+    const on = () => setTouch(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return touch;
+}
+
 /**
  * Five stars to rate with. Picking the current rating again clears it.
- * Arrow keys move between stars, like any radio group.
+ * Arrow keys move between stars, like any radio group. On a touch screen the
+ * small row on tiles only shows the rating; you rate from the issue card.
  */
 export function StarInput({
   value,
@@ -40,7 +56,9 @@ export function StarInput({
   small?: boolean;
 }) {
   const group = useRef<HTMLDivElement>(null);
+  const touchOnly = useTouchOnly();
   const current = value ?? 0;
+  if (small && touchOnly) return current ? <Stars value={current} label={`Rated ${ratingText(current)}`} /> : null;
   const focusStar = (k: number) => group.current?.querySelector<HTMLButtonElement>(`[data-star="${k}"]`)?.focus();
   return (
     <div

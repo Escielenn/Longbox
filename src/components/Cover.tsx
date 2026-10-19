@@ -35,7 +35,7 @@ export function Cover({
         />
       ) : (
         <div className="cover-blank" aria-hidden="true">
-          <span className="cover-blank-title">{title}</span>
+          <span className="cover-blank-title">{title}</span>{' '}
           {number ? <span className="cover-blank-num">{number}</span> : null}
         </div>
       )}

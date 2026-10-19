@@ -4,6 +4,7 @@ import { Mark } from './components/Icon';
 import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
+import { useDocumentTitle } from './hooks/useDocumentTitle';
 import { Reader } from './reader/Reader';
 import { closeReader, useLocation } from './router';
 import { useStore } from './store/store';
@@ -90,6 +91,7 @@ export function App() {
   const phase = useStore((s) => s.phase);
   const loc = useLocation();
   useTheme();
+  useDocumentTitle();
 
   useEffect(() => {
     void useStore.getState().boot();
@@ -119,12 +121,14 @@ export function App() {
       </Shell>
     );
 
+  const reading = !!loc.read && (phase === 'ready' || phase === 'boot');
   return (
     <>
-      <div className="app" aria-hidden={loc.read ? true : undefined}>
+      {/* Inert behind the reader: nothing there can be tabbed to, clicked or read out. */}
+      <div className="app" inert={reading ? true : undefined}>
         {content}
       </div>
-      {loc.read && (phase === 'ready' || phase === 'boot') ? (
+      {reading && loc.read ? (
         <ErrorBoundary
           where="reader"
           resetKey={loc.read}

@@ -13,7 +13,17 @@ let dragging: string | null = null;
  * A series on the shelf. With `onDropSeries`, cards can be dragged onto one
  * another: dropping one series on another files its issues there.
  */
-export function SeriesCard({ series, onDropSeries }: { series: Series; onDropSeries?: (fromKey: string, onto: Series) => void }) {
+export function SeriesCard({
+  series,
+  onDropSeries,
+  level = 3,
+}: {
+  series: Series;
+  onDropSeries?: (fromKey: string, onto: Series) => void;
+  /** Heading level of the card's title: 2 when the cards sit straight under the page heading. */
+  level?: 2 | 3;
+}) {
+  const Title = level === 2 ? 'h2' : 'h3';
   const missing = series.run.missing.length;
   const [over, setOver] = useState(false);
 
@@ -54,7 +64,7 @@ export function SeriesCard({ series, onDropSeries }: { series: Series; onDropSer
     <a className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
       <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} />
       <div className="series-card-body">
-        <h3 className="series-card-title">{series.name}</h3>
+        <Title className="series-card-title">{series.name}</Title>
         <p className="series-card-meta">
           {series.volumeLabel ? <span>{series.volumeLabel}</span> : null}
           {series.publisher ? <span>{series.publisher}</span> : null}

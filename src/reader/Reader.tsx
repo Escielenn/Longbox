@@ -3,9 +3,10 @@ import { StarInput, ratingText } from '../components/Collection';
 import { Icon } from '../components/Icon';
 import { toast, ToastHost } from '../components/Toast';
 import { coverUrl } from '../lib/covers';
+import { keyBelongsToControl, rememberFocus } from '../lib/focus';
 import { bytes, issueLabel } from '../lib/format';
 import { gapLabel, nextInStoryline, type Comic, type Series } from '../lib/library';
-import { clearReaderPage, closeReader, replaceReader, routeHref, useLocation } from '../router';
+import { clearReaderPage, closeReader, readerOpenedFrom, replaceReader, routeHref, useLocation } from '../router';
 import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
 import { useComicArchive, type LoadedPage } from './useComicArchive';
@@ -113,6 +114,20 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const stageRef = useRef<HTMLDivElement>(null);
   const spreadRef = useRef<HTMLDivElement>(null);
 
+  // Focus goes into the reader when it opens (the page behind it is inert) and back to
+  // whatever opened it when it closes. Read next opens the next issue in its place.
+  useEffect(() => {
+    const opener = readerOpenedFrom();
+    rootRef.current?.focus({ preventScroll: true });
+    return () => {
+      setTimeout(() => {
+        if (document.querySelector('.reader')) return; // the next issue took its place
+        if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+        else document.getElementById('main')?.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, []);
+
   useWakeLock(status.phase === 'ready');
 
   const rtl = series?.override?.manga ?? (series?.manga || prefs.direction === 'rtl');
@@ -174,21 +189,43 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = null;
   }, []);
+  /** Keyboard focus is on one of the controls. */
+  const chromeFocused = useCallback(() => {
+    const el = document.activeElement;
+    return !!el && !!(topBarRef.current?.contains(el) || bottomBarRef.current?.contains(el));
+  }, []);
+  /** Put the controls away after `ms`, but not out from under keyboard focus. */
+  const hideLater = useCallback(
+    (ms: number) => {
+      cancelHide();
+      const tick = () => {
+        if (chromeFocused()) hideTimer.current = setTimeout(tick, 1500);
+        else {
+          hideTimer.current = null;
+          setChrome(false);
+        }
+      };
+      hideTimer.current = setTimeout(tick, ms);
+    },
+    [cancelHide, chromeFocused],
+  );
   /** Show the controls, then put them away after `ms` unless the pointer is resting on them. */
   const reveal = useCallback(
     (ms = 3000) => {
       setChrome(true);
       cancelHide();
-      if (!atEdge.current) hideTimer.current = setTimeout(() => setChrome(false), ms);
+      if (!atEdge.current) hideLater(ms);
     },
-    [cancelHide],
+    [cancelHide, hideLater],
   );
   /** Put the controls away now (after a page turn, say), unless the pointer is on them. */
   const conceal = useCallback(() => {
     if (atEdge.current) return;
     cancelHide();
+    // Turning pages from a control: focus goes to the reader rather than vanishing with it.
+    if (chromeFocused()) rootRef.current?.focus({ preventScroll: true });
     setChrome(false);
-  }, [cancelHide]);
+  }, [cancelHide, chromeFocused]);
   const toggleChrome = useCallback(() => {
     if (chromeRef.current) {
       cancelHide();
@@ -211,9 +248,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const leaveEdge = useCallback(() => {
     if (!atEdge.current) return;
     atEdge.current = false;
-    cancelHide();
-    hideTimer.current = setTimeout(() => setChrome(false), 1200);
-  }, [cancelHide]);
+    hideLater(1200);
+  }, [hideLater]);
   const onHover = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return;
     const root = rootRef.current;
@@ -307,8 +343,9 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      // Space on a button, arrows in the options or on the page slider, typing in a field:
+      // those keys belong to the control, not to turning pages.
+      if (keyBelongsToControl(e)) return;
       // Turning pages keeps the controls hidden (and puts them away if they were up).
       const next = () => {
         go(1);
@@ -592,6 +629,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       role="dialog"
       aria-modal="true"
       aria-label={`Reading ${title}`}
+      tabIndex={-1}
       onPointerMove={onHover}
       onPointerLeave={(e) => e.pointerType !== 'touch' && leaveEdge()}
     >
@@ -638,7 +676,6 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       <div
         ref={topBarRef}
         className="reader-chrome reader-top"
-        aria-hidden={!showChrome}
         onPointerDown={(e) => e.pointerType !== 'mouse' && reveal(4000)}
         onFocus={() => reveal(4000)}
       >
@@ -678,7 +715,6 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
         <div
           ref={bottomBarRef}
           className="reader-chrome reader-bottom"
-          aria-hidden={!showChrome}
           onPointerDown={(e) => e.pointerType !== 'mouse' && reveal(4000)}
           onFocus={() => reveal(4000)}
         >
@@ -877,6 +913,18 @@ function ReaderLoading({ status, cover, title, fileSize }: { status: ReturnType<
   );
 }
 
+/** A reader panel takes focus when it opens and hands it back to its button when it closes. */
+function usePanelFocus(ref: React.RefObject<HTMLDivElement | null>, first: string) {
+  useEffect(() => {
+    const restore = rememberFocus();
+    const panel = ref.current;
+    (panel?.querySelector<HTMLElement>(first) ?? panel?.querySelector<HTMLElement>('button'))?.focus();
+    return () => {
+      setTimeout(restore, 0);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 function ReaderSettings({
   prefs,
   rtl,
@@ -903,8 +951,10 @@ function ReaderSettings({
     ['original', 'Actual'],
   ];
   const activeLayout = prefs.continuous ? 'continuous' : prefs.layout;
+  const ref = useRef<HTMLDivElement>(null);
+  usePanelFocus(ref, '[role="radio"][aria-checked="true"]');
   return (
-    <div className="reader-panel" role="dialog" aria-label="Reading options">
+    <div ref={ref} className="reader-panel" role="dialog" aria-label="Reading options">
       <div className="reader-panel-head">
         <h2>Reading options</h2>
         <button type="button" className="reader-btn" onClick={onClose} aria-label="Close options">
@@ -1034,8 +1084,10 @@ function PageGrid({
   onClose: () => void;
 }) {
   const marks = [...marked].filter((p) => p < pageCount).sort((a, b) => a - b);
+  const ref = useRef<HTMLDivElement>(null);
+  usePanelFocus(ref, '.page-thumb.is-current');
   return (
-    <div className="reader-panel reader-grid" role="dialog" aria-label="All pages">
+    <div ref={ref} className="reader-panel reader-grid" role="dialog" aria-label="All pages">
       <div className="reader-panel-head">
         <h2>{pageCount} pages</h2>
         <button type="button" className="reader-btn" onClick={onClose} aria-label="Close page list">

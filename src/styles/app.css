@@ -16,6 +16,8 @@
   --ink-3: #626979;
   --line: #d9d6cc;
   --line-strong: #b5b1a4;
+  /* Borders that mark out a control (fields, chips, empty stars): at least 3:1 against the page. */
+  --line-control: #8a8476;
   --rule-blue: #d6e2f0;
   --margin-red: #e07a72;
   --ribbon: #d6453d;
@@ -27,6 +29,7 @@
   --track: #e3e0d6;
   --on-ink: #fffefb;
   --danger: #b3261e;
+  --on-danger: #ffffff;
   --shadow: 28, 35, 51;
 
   --font-display: 'Zilla Slab', Georgia, 'Times New Roman', serif;
@@ -50,6 +53,7 @@
     --ink-3: #969389;
     --line: #2d3343;
     --line-strong: #474e61;
+    --line-control: #73767f;
     --rule-blue: #222d42;
     --margin-red: #a9524b;
     --ribbon: #e0645a;
@@ -60,6 +64,7 @@
     --track: #262b38;
     --on-ink: #12151c;
     --danger: #ff8a80;
+    --on-danger: #12151c;
     --shadow: 0, 0, 0;
     color-scheme: dark;
   }
@@ -75,6 +80,7 @@
   --ink-3: #969389;
   --line: #2d3343;
   --line-strong: #474e61;
+  --line-control: #73767f;
   --rule-blue: #222d42;
   --margin-red: #a9524b;
   --ribbon: #e0645a;
@@ -85,6 +91,7 @@
   --track: #262b38;
   --on-ink: #12151c;
   --danger: #ff8a80;
+  --on-danger: #12151c;
   --shadow: 0, 0, 0;
   color-scheme: dark;
 }
@@ -100,6 +107,9 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Tabbing to something near an edge scrolls it clear of the masthead and the phone tab bar. */
+  scroll-padding-top: calc(var(--masthead-h) + 12px);
+  scroll-padding-bottom: calc(var(--tabbar-h) + 12px);
 }
 
 body {
@@ -375,7 +385,7 @@ mark {
 .field input {
   min-height: 42px;
   padding: 0 12px;
-  border: 1.5px solid var(--line-strong);
+  border: 1.5px solid var(--line-control);
   border-radius: 0;
   background: var(--card);
   color: var(--ink);
@@ -531,7 +541,7 @@ mark {
   gap: 6px;
   min-height: 34px;
   padding: 0 12px;
-  border: 1.5px solid var(--line-strong);
+  border: 1.5px solid var(--line-control);
   background: var(--card);
   color: var(--ink);
   font-family: var(--font-mono);
@@ -630,7 +640,7 @@ mark {
   width: var(--star);
   height: var(--star);
   fill: none;
-  stroke: var(--line-strong);
+  stroke: var(--line-control);
   stroke-width: 2;
   stroke-linejoin: round;
 }
@@ -660,7 +670,7 @@ mark {
   width: 26px;
   height: 26px;
   fill: none;
-  stroke: var(--line-strong);
+  stroke: var(--line-control);
   stroke-width: 1.6;
   stroke-linejoin: round;
 }
@@ -673,7 +683,7 @@ mark {
 @media (hover: hover) {
   .star-input:has(button:hover) button svg {
     fill: none;
-    stroke: var(--line-strong);
+    stroke: var(--line-control);
   }
 
   .star-input button:hover svg,
@@ -841,6 +851,8 @@ mark {
 
 .search-box:focus-within {
   border-bottom-width: 2.5px;
+  outline: 2px solid var(--ballpoint);
+  outline-offset: 3px;
 }
 
 .search-box input:focus-visible {
@@ -1473,6 +1485,14 @@ mark {
   box-shadow: 0 0 0 6px var(--ink), 0 6px 16px rgba(var(--shadow), 0.18);
 }
 
+.feature-cover:focus-visible {
+  outline: none;
+}
+
+.feature-cover:focus-visible .cover {
+  box-shadow: 0 0 0 6px var(--ballpoint), 0 6px 16px rgba(var(--shadow), 0.18);
+}
+
 .feature-body {
   display: grid;
   gap: 14px;
@@ -1637,6 +1657,9 @@ mark {
 
 .issue-series {
   max-width: 100%;
+  /* Tall enough to tap (24px) without changing how the caption looks. */
+  min-height: 24px;
+  line-height: 24px;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-2);
@@ -1652,6 +1675,7 @@ mark {
 }
 
 .issue-num {
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -2215,7 +2239,7 @@ button.issue-num:hover {
 .chip-list .chip {
   display: grid;
   padding: 8px 12px;
-  border: 1.5px solid var(--line-strong);
+  border: 1.5px solid var(--line-control);
   background: var(--card);
   text-decoration: none;
   font-size: 15px;
@@ -2744,6 +2768,11 @@ ul.sheet-bookmarks,
   outline: none;
 }
 
+.menu button:focus-visible {
+  outline: 2px solid var(--ballpoint);
+  outline-offset: -2px;
+}
+
 .menu button.is-danger {
   color: var(--danger);
 }
@@ -3185,7 +3214,7 @@ ul.sheet-bookmarks,
 
 .toast-error {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
 }
 
 body.reading .toast-host {
@@ -3206,6 +3235,10 @@ body.reading .toast-host {
 }
 
 /* ---------- Reader ---------- */
+
+.reader:focus {
+  outline: none;
+}
 
 .reader {
   position: fixed;
@@ -4530,6 +4563,12 @@ body.is-dragging-series .drag-hint {
   gap: 12px;
   padding: 16px 0 4px;
   border-top: 1px solid var(--line);
+}
+
+/* Straight after the check rows, whose own rule already closes them off. */
+.sheet-checks + .sheet-about,
+.sheet-checks + .sheet-about-hint {
+  border-top: 0;
 }
 
 .sheet-about .about-text {

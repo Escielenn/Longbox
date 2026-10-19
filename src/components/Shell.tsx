@@ -123,7 +123,17 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
   return (
     <div className="shell">
-      <a className="skip-link" href="#main">
+      {/* The address holds the page you're on, so the link moves focus itself instead of following #main. */}
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          const main = document.getElementById('main');
+          main?.focus({ preventScroll: true });
+          main?.scrollIntoView({ block: 'start' });
+        }}
+      >
         Skip to content
       </a>
       <header className="masthead">
