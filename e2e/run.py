@@ -241,11 +241,11 @@ def main():
                 print("\n".join(fake.log[-40:]))
             assert len(read) == 1 and read[0]["p"].endswith("Uncanny X-Men 141 (1981).cbr"), (state["reading"], len(uploads), status, r.console[-10:])
             assert state["settings"]["roots"] == ["/Comics"], state["settings"]
-            meta = fake.json_file("/Apps/Longbox/metadata.json")
+            meta = fake.meta_json()
             deadline = time.time() + 20
             while (not meta or len(meta["comics"]) < 5) and time.time() < deadline:
                 page.wait_for_timeout(500)
-                meta = fake.json_file("/Apps/Longbox/metadata.json")
+                meta = fake.meta_json()
             assert meta and len(meta["comics"]) >= 5, meta and list(meta["comics"])
 
         _()
@@ -503,7 +503,7 @@ def main():
             page.goto(BASE + "#/settings")
             expect(page.locator(".root-path")).to_have_text("/Comics")
             # How big Longbox's own files in Dropbox are.
-            expect(page.locator(".synced-sizes")).to_contain_text(re.compile(r"Longbox’s files there come to [\d.]+ (KB|MB); [\d.]+ (KB|MB) of that is metadata\.json"))
+            expect(page.locator(".synced-sizes")).to_contain_text(re.compile(r"Longbox’s files there come to [\d.]+ (KB|MB); [\d.]+ (KB|MB) of that is what it learned"))
             covers = page.locator(".settings-section", has=page.get_by_role("heading", name="Covers"))
             expect(covers).to_contain_text(re.compile(r"(\d+ of \d+|All \d+) comics have covers on this device"), timeout=15000)
             r.shot(page, "18-settings", full=True)
@@ -663,7 +663,7 @@ def main():
             # The covers sync, packed, without the placeholder for No. 2.
             deadline = time.time() + 15
             while time.time() < deadline:
-                vol = ((fake.json_file("/Apps/Longbox/metadata.json") or {}).get("cv") or {}).get("91234") or {}
+                vol = ((fake.meta_json() or {}).get("cv") or {}).get("91234") or {}
                 if vol.get("covers"):
                     break
                 page.wait_for_timeout(300)
@@ -970,7 +970,7 @@ def main():
             news = page.get_by_role("dialog", name=re.compile(r"What’s new in Longbox"))
             expect(news.locator(".whats-new-list li").first).to_be_visible()
             # A big release's notes come under headings.
-            expect(news.get_by_role("heading", name="Keyboard", exact=True)).to_be_visible()
+            expect(news.locator(".whats-new-heading").first).to_be_visible()
             news.get_by_role("button", name="Close").click()
             expect(news).to_have_count(0)
             section = page.locator(".settings-section", has=page.get_by_role("heading", name="ComicVine"))
@@ -1003,7 +1003,7 @@ def main():
                 raise AssertionError("the custom run never reached Dropbox")
             deadline = time.time() + 20
             while time.time() < deadline:
-                meta = fake.json_file("/Apps/Longbox/metadata.json") or {}
+                meta = fake.meta_json() or {}
                 if any(c.get("customCover") for c in meta.get("comics", {}).values()):
                     break
                 page.wait_for_timeout(300)
@@ -1011,7 +1011,7 @@ def main():
                 raise AssertionError("the custom cover never reached the synced metadata")
             deadline = time.time() + 20
             while time.time() < deadline:
-                meta = fake.json_file("/Apps/Longbox/metadata.json") or {}
+                meta = fake.meta_json() or {}
                 if not (meta.get("arcs") or {}).get("55691", {}).get("hidden", True):
                     break
                 page.wait_for_timeout(300)
@@ -1107,6 +1107,124 @@ def main():
             page.goto(BASE + "#/")
             page.reload()
             expect(page.locator(".feature")).to_be_visible(timeout=5000)
+
+        _()
+
+        @step("backups: download one and a spreadsheet, restore by merging or replacing, weekly in Dropbox")
+        def _():
+            import gzip
+
+            page.goto(BASE + "#/settings")
+            sec = page.locator(".settings-section", has=page.get_by_role("heading", name="Backups"))
+            expect(sec).to_be_visible()
+            with page.expect_download() as dl:
+                sec.get_by_role("button", name="Download a backup").click()
+            assert re.match(r"^longbox-backup-\d{4}-\d{2}-\d{2}\.json\.gz$", dl.value.suggested_filename), dl.value.suggested_filename
+            saved = os.path.join(SHOTS, "backup.json.gz")
+            dl.value.save_as(saved)
+            raw = gzip.decompress(open(saved, "rb").read())
+            backup = json.loads(raw)
+            assert backup["format"] == "longbox-backup" and backup["version"] == 1, backup.get("format")
+            assert b"0123456789abcdef0123456789abcdef01234567" not in raw, "the ComicVine key went into the backup"
+            assert any(not lst.get("deleted") for lst in backup["lists"]["lists"].values()), backup["lists"]
+            assert backup["state"]["reading"] and backup["collection"]["notes"], "reading and notes are missing"
+
+            with page.expect_download() as dl2:
+                sec.get_by_role("button", name="Download a spreadsheet").click()
+            text = open(dl2.value.path(), encoding="utf-8").read()
+            assert text.startswith("Series,Volume,Publisher,Issue,Title,Cover date,In your folders,Read"), text[:120]
+            assert "Saga" in text and "Uncanny X-Men" in text, text[:400]
+
+            # A list made after the backup...
+            page.goto(BASE + "#/lists")
+            page.get_by_role("button", name="New list").click()
+            page.get_by_role("dialog", name="New reading list").get_by_label("List name").fill("After the backup")
+            page.get_by_role("button", name="Make the list").click()
+            expect(page.locator(".series-title")).to_have_text("After the backup")
+
+            def restore_file():
+                page.goto(BASE + "#/settings")
+                with page.expect_file_chooser() as fc:
+                    sec.get_by_role("button", name="Restore from a file…").click()
+                fc.value.set_files(saved)
+                dialog = page.get_by_role("dialog", name="Restore a backup")
+                expect(dialog).to_contain_text(re.compile(r"\d+ reading lists? \("))
+                return dialog
+
+            # ...stays when the backup is merged in,
+            dialog = restore_file()
+            r.shot(page, "67-restore-preview")
+            dialog.get_by_role("button", name="Merge into my library").click()
+            expect(page.get_by_text("Backup merged into your library")).to_be_visible()
+            page.goto(BASE + "#/lists")
+            expect(page.locator(".storyline-card", has_text="After the backup")).to_have_count(1)
+
+            # ...and goes when everything is replaced with it, on every device. Asking first puts focus on Cancel.
+            dialog = restore_file()
+            dialog.get_by_role("button", name="Replace everything…").click()
+            expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
+            r.shot(page, "68-restore-replace")
+            dialog.get_by_role("button", name="Replace everything", exact=True).click()
+            expect(page.get_by_text("Everything replaced with the backup")).to_be_visible()
+            page.goto(BASE + "#/lists")
+            expect(page.locator(".storyline-card", has_text="After the backup")).to_have_count(0)
+
+            def gone_in_dropbox():
+                lists = (fake.json_file("/Apps/Longbox/lists.json") or {}).get("lists", {})
+                return any(lst.get("name") == "After the backup" and lst.get("deleted") for lst in lists.values())
+
+            deadline = time.time() + 15
+            while not gone_in_dropbox() and time.time() < deadline:
+                page.wait_for_timeout(500)
+            assert gone_in_dropbox(), "the replaced list never reached Dropbox as deleted"
+
+            # Backups in Dropbox: a new one joins the last three, the older ones go.
+            for day in ["2026-08-01", "2026-08-08", "2026-08-15", "2026-08-22", "2026-08-29"]:
+                fake._put(f"/Apps/Longbox/backups/longbox-backup-{day}.json.gz", gzip.compress(json.dumps(backup).encode()))
+            page.goto(BASE + "#/settings")
+            page.reload()
+            rows = sec.locator(".backup-row")
+            expect(rows.nth(4)).to_be_visible(timeout=10000)
+            sec.get_by_role("button", name="Back up to Dropbox now").click()
+            expect(page.get_by_text("Backup saved to Dropbox")).to_be_visible(timeout=10000)
+            expect(rows).to_have_count(4)
+            names = sorted(k.rsplit("/", 1)[-1] for k in fake.files if k.startswith("/apps/longbox/backups/"))
+            assert len(names) == 4 and names[0] == "longbox-backup-2026-08-15.json.gz", names
+            r.shot(page, "69-settings-backups")
+            # One in Dropbox restores the same way.
+            rows.nth(1).get_by_role("button", name=re.compile(r"^Restore the backup from \w+, August 29, 2026$")).click()
+            dialog = page.get_by_role("dialog", name="Restore a backup")
+            expect(dialog).to_contain_text("Backup from")
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+
+        _()
+
+        @step("metadata in parts, and Longbox 1.5's metadata.json read once")
+        def _():
+            # Nothing has written the single file all along: every save went to the parts.
+            assert fake.json_file("/Apps/Longbox/metadata.json") is None
+            parts = [k for k in fake.files if k.startswith("/apps/longbox/metadata/")]
+            assert any(k.endswith("comicvine.json") for k in parts) and len(parts) > 2, parts
+            # A device still on 1.5 saves the single file; this one merges it in and saves it as parts.
+            legacy = {"version": 1, "comics": {}, "cv": {"777": {"id": 777, "name": "Legacy Volume", "fetchedAt": 1, "issues": []}}}
+            fake._put("/Apps/Longbox/metadata.json", json.dumps(legacy).encode())
+            page.goto(BASE + "#/")
+            page.reload()
+            expect(page.locator(".feature")).to_be_visible(timeout=10000)
+            deadline = time.time() + 20
+            while "777" not in ((fake.meta_json() or {}).get("cv") or {}) and time.time() < deadline:
+                page.wait_for_timeout(500)
+            assert "777" in (fake.meta_json() or {}).get("cv", {}), "1.5's metadata.json wasn't merged into the parts"
+            # Reloading again doesn't download it again: it hasn't changed.
+            def legacy_reads():
+                return [line for line in fake.log if " start " in line and "/2/files/download" in line and "metadata.json" in line]
+
+            assert len(legacy_reads()) == 1, legacy_reads()
+            page.reload()
+            expect(page.locator(".feature")).to_be_visible(timeout=10000)
+            page.wait_for_timeout(2500)
+            assert len(legacy_reads()) == 1, legacy_reads()
 
         _()
 

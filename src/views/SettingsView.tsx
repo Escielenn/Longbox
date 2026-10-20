@@ -12,6 +12,7 @@ import { archiveCacheUsage, clearArchives } from '../lib/storage';
 import type { ThemeChoice } from '../lib/types';
 import { APP_VERSION, versionLabel } from '../lib/version';
 import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
+import { BackupsSection } from './settings/BackupsSection';
 import { ComicVineSelfTest } from './settings/ComicVineSelfTest';
 import { CoversSection } from './settings/CoversSection';
 import { IssueDetails } from './settings/IssueDetails';
@@ -315,6 +316,8 @@ export function SettingsView() {
           On the Series page you can also drag one series onto another to combine them, and any issue can move to another series from its ⋯ menu.
         </p>
       </Section>
+
+      <BackupsSection />
 
       <Section title="About">
         <div className="settings-row">

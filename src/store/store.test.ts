@@ -79,7 +79,10 @@ vi.mock('../lib/dropbox/api', () => {
       if (!f) throw new DropboxError('nf', 409, 'path/not_found/');
       return { bytes: new TextEncoder().encode(f.body), meta: { rev: String(f.rev) } };
     },
-    getMetadata: async () => null,
+    getMetadata: async (path: string) => {
+      const f = remote.get(path);
+      return f ? { '.tag': 'file', rev: String(f.rev), size: f.body.length } : null;
+    },
     upload: async (path: string, body: string, mode: 'add' | { rev: string }) => {
       const f = remote.get(path);
       if ((f ? String(f.rev) : null) !== (mode === 'add' ? null : mode.rev)) throw new DropboxError('conflict', 409, 'path/conflict/');
@@ -119,6 +122,18 @@ function cachedLibrary(owner: string | null, email: string) {
 function uploaded(path: string) {
   const last = [...uploads].reverse().find((u) => u.path === path);
   return last ? JSON.parse(last.body) : null;
+}
+
+/** The metadata parts as last uploaded, put together. */
+function uploadedMeta() {
+  const out: { comics: Record<string, unknown>; pruned: Record<string, number>; cv: Record<string, unknown> } = { comics: {}, pruned: {}, cv: {} };
+  for (const k of '0123456789abcdef') {
+    const part = uploaded(`/Apps/Longbox/metadata/comics-${k}.json`);
+    Object.assign(out.comics, part?.comics ?? {});
+    Object.assign(out.pruned, part?.pruned ?? {});
+  }
+  Object.assign(out.cv, uploaded('/Apps/Longbox/metadata/comicvine.json')?.cv ?? {});
+  return out;
 }
 
 beforeEach(() => {
@@ -285,9 +300,47 @@ describe('metadata for files gone a month (P4a)', () => {
     expect(useStore.getState().meta.pruned?.gone).toBeGreaterThan(0);
     expect(idb.get('missingSince')).toEqual({});
     await useStore.getState().flush();
-    const saved = uploaded('/Apps/Longbox/metadata.json');
-    expect(saved?.comics.gone).toBeUndefined();
-    expect(saved?.pruned?.gone).toBeGreaterThan(0);
+    const saved = uploadedMeta();
+    expect(saved.comics.gone).toBeUndefined();
+    expect(saved.comics['hash-id:here']).toBeDefined();
+    expect(saved.pruned.gone).toBeGreaterThan(0);
+    expect(uploads.some((u) => u.path === '/Apps/Longbox/metadata.json')).toBe(false);
     expect(useStore.getState().sync.sizes?.meta).toBeGreaterThan(0);
+  });
+});
+
+describe('metadata in parts, from Longbox 1.5’s metadata.json (P4b)', () => {
+  it('merges 1.5’s file in once, saves it as parts, and doesn’t download it again', async () => {
+    idb.set('owner', 'dbid:B');
+    idb.set('state', { version: 1, settings: { roots: ['/C'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+    listings.set('/C', [{ id: 'id:here', name: 'Saga 001.cbz', path: '/C/Saga 001.cbz' }]);
+    const legacy = { version: 1, comics: { 'hash-id:here': { v: 1, info: null, scannedAt: 5, customCover: 9, customCoverAt: 9 } }, cv: { '91': { id: 91, name: 'Saga', fetchedAt: 3, issues: [] } } };
+    remote.set('/Apps/Longbox/metadata.json', { body: JSON.stringify(legacy), rev: 4 });
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(useStore.getState().meta.comics['hash-id:here']?.customCover).toBe(9));
+    expect(useStore.getState().meta.legacyRev).toBe('4');
+    await useStore.getState().flush();
+    const saved = uploadedMeta();
+    expect(saved.comics['hash-id:here']).toMatchObject({ customCover: 9 });
+    expect(saved.cv['91']).toBeDefined();
+    expect(uploads.some((u) => u.path === '/Apps/Longbox/metadata.json')).toBe(false);
+    await useStore.getState().saveNow();
+
+    // The next visit: 1.5's file hasn't changed, so it isn't downloaded again.
+    const downloadsBefore = remote.get('/Apps/Longbox/metadata.json')!.rev;
+    const again = await freshStore();
+    let legacyDownloads = 0;
+    const api = await import('../lib/dropbox/api');
+    const download = api.dropbox.download.bind(api.dropbox);
+    api.dropbox.download = (async (path: string, ...rest: unknown[]) => {
+      if (path === '/Apps/Longbox/metadata.json') legacyDownloads++;
+      return (download as (p: string, ...r: unknown[]) => unknown)(path, ...rest);
+    }) as typeof api.dropbox.download;
+    await again.getState().boot();
+    await vi.waitFor(() => expect(again.getState().scan.running).toBe(false));
+    expect(again.getState().meta.comics['hash-id:here']?.customCover).toBe(9);
+    expect(legacyDownloads).toBe(0);
+    expect(remote.get('/Apps/Longbox/metadata.json')!.rev).toBe(downloadsBefore);
   });
 });

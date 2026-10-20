@@ -300,6 +300,16 @@ mark {
   font-size: 16px;
 }
 
+.button-danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.button-danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: var(--card);
+}
+
 .button-small {
   min-height: 32px;
   padding: 0 12px;
@@ -5420,4 +5430,41 @@ a.order-title:hover {
 
 .shortcuts h3:first-of-type {
   margin-top: 0;
+}
+
+/* ---------- Backups ---------- */
+
+.backup-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.backup-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.restore-holds {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.restore-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--danger);
+}
+
+.restore-confirm p {
+  margin: 0;
 }

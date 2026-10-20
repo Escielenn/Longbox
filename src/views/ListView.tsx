@@ -13,6 +13,7 @@ import { removeOffline } from '../lib/offline';
 import { navigate, openReader, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { listProgress } from './ListsView';
+import { safeFileName, saveBlob } from '../lib/saveFile';
 
 function RenameDialog({ name, onClose, onRename }: { name: string; onClose: () => void; onRename: (name: string) => void }) {
   const [value, setValue] = useState(name);
@@ -35,12 +36,7 @@ function RenameDialog({ name, onClose, onRename }: { name: string; onClose: () =
 }
 
 function download(name: string, text: string) {
-  const blob = new Blob([text], { type: 'application/xml' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Reading list'}.cbl`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveBlob(new Blob([text], { type: 'application/xml' }), `${safeFileName(name, 'Reading list')}.cbl`);
 }
 
 export function ListView({ listId }: { listId: string }) {

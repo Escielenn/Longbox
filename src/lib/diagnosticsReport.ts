@@ -17,7 +17,7 @@ export interface DiagnosticsInput {
   comicvine: { hasKey: boolean; issueDetails: number; lookupsThisHour?: number | null };
   cache: { archives: number; archiveBytes: number; archiveBudgetMB: number; coversHave?: number | null; coversTotal?: number | null };
   /** How big Longbox's own files in Dropbox are, in bytes (null: not known yet). */
-  syncedSizes?: { state?: number | null; meta?: number | null; collection?: number | null; lists?: number | null };
+  syncedSizes?: { state?: number | null; meta?: number | null; metaLargest?: number | null; collection?: number | null; lists?: number | null };
   /** Comics downloaded for reading offline, and the series, storylines and lists they were downloaded for. */
   offline?: { count: number; bytes: number; groups: number; budgetMB: number };
   /** File names and paths in the library, taken out of any message that quotes them. */
@@ -117,7 +117,9 @@ export async function diagnosticsReport(d: DiagnosticsInput, now = Date.now()): 
   ];
   if (d.syncedSizes) {
     const z = d.syncedSizes;
-    lines.push(`Synced files: state ${size(z.state)}, metadata ${size(z.meta)}, collection ${size(z.collection)}, lists ${size(z.lists)}`);
+    lines.push(
+      `Synced files: state ${size(z.state)}, metadata ${size(z.meta)}${z.metaLargest != null ? ` (largest part ${size(z.metaLargest)})` : ''}, collection ${size(z.collection)}, lists ${size(z.lists)}`,
+    );
   }
   lines.push(
     `ComicVine: ${d.comicvine.hasKey ? 'key saved' : 'no key'}; ${d.comicvine.issueDetails} issue details${d.comicvine.lookupsThisHour != null ? `; ${d.comicvine.lookupsThisHour} lookups this hour` : ''}`,

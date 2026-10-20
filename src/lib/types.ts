@@ -175,6 +175,8 @@ export interface SyncedSettings {
    * merging "Atlas" into "Marvel" files the key "atlas" under "Marvel".
    */
   publisherNames?: Record<string, string>;
+  /** Save a backup to Dropbox each week, keeping the last four. On unless turned off. */
+  weeklyBackups?: boolean;
   updatedAt: number;
   /**
    * When each setting last changed, so settings changed on two devices merge
@@ -189,6 +191,7 @@ export interface SettingsStamps {
   roots?: number;
   gapStart?: number;
   comicvineKey?: number;
+  weeklyBackups?: number;
   publishers?: Record<string, number>;
 }
 
@@ -223,6 +226,8 @@ export interface SyncedMeta {
    * them back. Kept for six months.
    */
   pruned?: Record<string, number>;
+  /** On this device only: the revision of Longbox 1.5's metadata.json last merged in. */
+  legacyRev?: string;
 }
 
 /**

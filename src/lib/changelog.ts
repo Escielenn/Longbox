@@ -26,6 +26,26 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0-beta.2',
+    date: '2026-10-19',
+    changes: [
+      {
+        heading: 'Backups',
+        changes: [
+          'Settings has a Backups section. Download a backup of everything you’ve made in Longbox (reading, ratings and notes, bookmarks, reading lists, storyline orders, corrections, storylines and the covers you chose, but never your ComicVine key), or a spreadsheet of every issue.',
+          'Restore a backup from a file or from Dropbox: Longbox shows what it holds, then merges it in, the newest change winning, or after asking replaces everything with it on every device. Undo puts things back.',
+          'Longbox saves a backup to your Dropbox each week, in Apps/Longbox/backups, and keeps the last four. You can turn that off under Settings, Backups.',
+        ],
+      },
+      {
+        heading: 'Saving',
+        changes: [
+          'What Longbox learns about your comics is kept in 17 small files instead of one big metadata.json, so a change saves only its own part. A device still on 1.5 keeps working from the old file until it updates, and what it learns is merged in.',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.6.0-beta.1',
     date: '2026-10-19',
     changes: [

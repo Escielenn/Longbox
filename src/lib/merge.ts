@@ -41,8 +41,8 @@ export function mergeRecords<T extends Stamped>(a: Record<string, T>, b: Record<
 
 // --- Settings ----------------------------------------------------------------
 
-type SettingField = 'roots' | 'gapStart' | 'comicvineKey';
-const SETTING_FIELDS: SettingField[] = ['roots', 'gapStart', 'comicvineKey'];
+type SettingField = 'roots' | 'gapStart' | 'comicvineKey' | 'weeklyBackups';
+const SETTING_FIELDS: SettingField[] = ['roots', 'gapStart', 'comicvineKey', 'weeklyBackups'];
 
 /**
  * When a setting last changed on one side of a merge.
@@ -67,7 +67,7 @@ function stampOf(s: SyncedSettings, field: number | undefined, differs: boolean)
 function unstampedEdit(s: SyncedSettings): number {
   const c = s.changedAt;
   if (!c) return 0;
-  let newest = Math.max(c.roots ?? 0, c.gapStart ?? 0, c.comicvineKey ?? 0);
+  let newest = Math.max(c.roots ?? 0, c.gapStart ?? 0, c.comicvineKey ?? 0, c.weeklyBackups ?? 0);
   for (const t of Object.values(c.publishers ?? {})) newest = Math.max(newest, t);
   return (s.updatedAt ?? 0) > newest ? (s.updatedAt ?? 0) : 0;
 }
@@ -102,7 +102,7 @@ export function seedStamps(s: SyncedSettings): SettingsStamps {
   const at = s.updatedAt ?? 0;
   const publishers: Record<string, number> = {};
   for (const k of Object.keys(s.publisherNames ?? {})) publishers[k] = at;
-  return { roots: at, gapStart: at, comicvineKey: at, publishers };
+  return { roots: at, gapStart: at, comicvineKey: at, weeklyBackups: at, publishers };
 }
 
 /**
@@ -125,6 +125,9 @@ export function mergeSettings(local: SyncedSettings | undefined, remote: SyncedS
       else delete out.comicvineKey;
     } else if (f === 'roots') {
       out.roots = Array.isArray(winner.roots) ? winner.roots : loser.roots;
+    } else if (f === 'weeklyBackups') {
+      if (winner.weeklyBackups === false) out.weeklyBackups = false;
+      else delete out.weeklyBackups;
     } else {
       out.gapStart = winner.gapStart ?? loser.gapStart;
     }
@@ -369,25 +372,47 @@ function mergeIssueDetails(a: Record<string, CvIssueDetail> = {}, b: Record<stri
   return out;
 }
 
-export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
+/** What Longbox learned about comics, by content hash, and the records dropped for files long gone. */
+export interface ComicsPart {
+  comics: Record<string, ComicMeta>;
+  pruned?: Record<string, number>;
+}
+
+/** What Longbox fetched from ComicVine: volumes, storylines and issue details. */
+export interface ComicVinePart {
+  cv: Record<string, CvVolume>;
+  arcs?: Record<string, CvArc>;
+  cvIssues?: Record<string, CvIssueDetail>;
+}
+
+/** Two copies of the comics' records: each record merges on its own, and tombstones drop what they name. */
+export function mergeComicsPart(local: ComicsPart, remote: ComicsPart): Required<Pick<ComicsPart, 'comics'>> & ComicsPart {
   let comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
   for (const [k, v] of Object.entries(remote.comics ?? {})) comics[k] = mergeComicMeta(comics[k], v);
-  const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
-  for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
   // Records dropped on another device for files long gone go here too.
   let pruned = mergePruned(local.pruned, remote.pruned);
   if (Object.keys(pruned).length) ({ comics, pruned } = settlePruned(comics, pruned));
+  return Object.keys(pruned).length ? { comics, pruned } : { comics };
+}
+
+/** Two copies of what came from ComicVine: the more recently fetched of each. */
+export function mergeComicVinePart(local: ComicVinePart, remote: ComicVinePart): Required<ComicVinePart> {
+  const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
+  for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
+  return { cv, arcs: mergeArcs(local.arcs, remote.arcs), cvIssues: mergeIssueDetails(local.cvIssues, remote.cvIssues) };
+}
+
+export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
+  const part = mergeComicsPart(local, remote);
   const out: SyncedMeta = {
     // Keep anything a newer version of Longbox wrote that this one doesn't know about.
     ...remote,
     ...local,
     version: SYNC_VERSION,
-    comics,
-    cv,
-    arcs: mergeArcs(local.arcs, remote.arcs),
-    cvIssues: mergeIssueDetails(local.cvIssues, remote.cvIssues),
+    comics: part.comics,
+    ...mergeComicVinePart(local, remote),
   };
-  if (Object.keys(pruned).length) out.pruned = pruned;
+  if (part.pruned) out.pruned = part.pruned;
   else delete out.pruned;
   return out;
 }
@@ -437,12 +462,19 @@ function sameMeta(a: ComicMeta, b: ComicMeta): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
-  if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.cv).length > 0 || Object.keys(local.arcs ?? {}).length > 0;
+/** Does this device know something about comics that this copy of them doesn't? */
+export function comicsHaveNews(local: ComicsPart, remote: ComicsPart | null): boolean {
+  if (!remote) return Object.keys(local.comics).length > 0 || Object.keys(local.pruned ?? {}).length > 0;
   for (const [k, v] of Object.entries(local.comics)) {
     const r = remote.comics?.[k];
     if (!r || !sameMeta(mergeComicMeta(r, v), r)) return true;
   }
+  return newerPruned(local.pruned, remote.pruned);
+}
+
+/** Does this device know something from ComicVine that this copy doesn't? */
+export function comicVineHasNews(local: ComicVinePart, remote: ComicVinePart | null): boolean {
+  if (!remote) return Object.keys(local.cv).length > 0 || Object.keys(local.arcs ?? {}).length > 0 || Object.keys(local.cvIssues ?? {}).length > 0;
   for (const [k, v] of Object.entries(local.cv)) {
     const r = remote.cv?.[k];
     if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0) || (v.coversAt ?? 0) > (r.coversAt ?? 0)) return true;
@@ -455,7 +487,11 @@ export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boole
     const r = remote.cvIssues?.[k];
     if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0)) return true;
   }
-  return newerPruned(local.pruned, remote.pruned);
+  return false;
+}
+
+export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boolean {
+  return comicsHaveNews(local, remote) || comicVineHasNews(local, remote);
 }
 
 // --- Reading the files ---------------------------------------------------------

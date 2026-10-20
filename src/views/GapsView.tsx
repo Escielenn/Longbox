@@ -10,6 +10,7 @@ import { plural, seriesTitle } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
+import { saveBlob, toCsv } from '../lib/saveFile';
 
 type SortKey = 'complete' | 'fewest' | 'most' | 'name';
 type FilterKey = 'all' | 'close' | 'few';
@@ -124,7 +125,7 @@ function csv(series: Series[], gaps: Gaps, orders: OrderGaps[], library: Library
       rows.push([g.seriesName, s?.volumeLabel ?? '', s?.publisher ?? '', g.number ?? '', '', o.kind === 'storyline' ? 'storyline' : 'reading list', (named.get(cell) ?? []).join('; ')]);
     }
   }
-  return rows.map((r) => r.map((v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)).join(',')).join('\n');
+  return toCsv(rows);
 }
 
 export function GapsView() {
@@ -149,14 +150,7 @@ export function GapsView() {
   const missingTotal = shown.reduce((n, s) => n + gaps(s).length, 0);
   const printTotal = all.reduce((n, s) => n + s.run.printOnly.length, 0);
 
-  const download = () => {
-    const blob = new Blob([csv(shown, gaps, orders, library)], { type: 'text/csv' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'longbox-missing-issues.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  const download = () => saveBlob(new Blob([csv(shown, gaps, orders, library)], { type: 'text/csv' }), 'longbox-missing-issues.csv');
 
   return (
     <div className="page">

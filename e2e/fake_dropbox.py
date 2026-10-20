@@ -216,6 +216,14 @@ class FakeDropbox:
                 return self._err(route, "path/conflict/file/..")
             rec = self._put(path, req.post_data_buffer or b"")
             return self._json(route, 200, self.meta(rec))
+        if endpoint == "/2/files/delete_v2":
+            args = json.loads(req.post_data or "{}")
+            rec = self._find(args["path"])
+            if not rec:
+                return self._err(route, "path_lookup/not_found/..")
+            del self.files[rec["path"].lower()]
+            self.rev += 1
+            return self._json(route, 200, {"metadata": self.meta(rec)})
         if endpoint == "/2/files/get_thumbnail_batch":
             args = json.loads(req.post_data or "{}")
             out = []
@@ -232,6 +240,23 @@ class FakeDropbox:
     def json_file(self, path):
         rec = self._find(path)
         return json.loads(rec["data"]) if rec else None
+
+    def meta_json(self):
+        """Longbox's metadata, put back together from its 17 parts (1.6 on)."""
+        out = {"comics": {}, "pruned": {}, "cv": {}, "arcs": {}, "cvIssues": {}}
+        found = False
+        for k in "0123456789abcdef":
+            part = self.json_file(f"/Apps/Longbox/metadata/comics-{k}.json")
+            if part:
+                found = True
+                out["comics"].update(part.get("comics") or {})
+                out["pruned"].update(part.get("pruned") or {})
+        cv = self.json_file("/Apps/Longbox/metadata/comicvine.json")
+        if cv:
+            found = True
+            for key in ("cv", "arcs", "cvIssues"):
+                out[key].update(cv.get(key) or {})
+        return out if found else None
 
     def count(self, endpoint, with_range=None):
         return sum(1 for e, r in self.calls if e == endpoint and (with_range is None or bool(r) == with_range))

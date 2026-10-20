@@ -10,6 +10,7 @@ import { configureDetails, stopLookups } from '../lib/cvDetails';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
+import { MetaFiles } from '../lib/dropbox/metaFiles';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
 import { buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
 import { collectionHasNews, isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState, listsHaveNews, mergeCollection, mergeLists, mergeMeta, mergeState, metaHasNews, seedStamps, stateHasNews } from '../lib/merge';
@@ -19,6 +20,7 @@ import { kvDelMany, kvGet, kvSet, kvSetMany } from '../lib/storage';
 import { emptyCollection, emptyLists, emptyMeta, emptyState, type ComicOverride, type FileEntry, type ReadingRecord, type SeriesOverride, type SettingsStamps, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedSettings, type SyncedState } from '../lib/types';
 import { loadLocal, LOCAL_KEY } from './parts/local';
 import { collectionActions } from './parts/collectionActions';
+import { backupPart } from './parts/backupActions';
 import { comicvinePart } from './parts/comicvineActions';
 import { listActions } from './parts/listActions';
 import type { Account, OverrideSnapshot, Store, SyncStatus } from './parts/types';
@@ -33,11 +35,12 @@ export const STATE_DIR = '/Apps/Longbox';
 const OWNER_KEY = 'owner';
 
 /** Everything cached on this device that belongs to one Dropbox account. */
-const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', OWNER_KEY];
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', 'backupLook', OWNER_KEY];
 
 const stateFile = new SyncedJsonFile<SyncedState>(`${STATE_DIR}/state.json`, isSyncedState);
 
-const metaFile = new SyncedJsonFile<SyncedMeta>(`${STATE_DIR}/metadata.json`, isSyncedMeta);
+/** What Longbox learned about comics and from ComicVine, in 17 parts (Longbox 1.5's single metadata.json is still read). */
+const metaFiles = new MetaFiles(`${STATE_DIR}/metadata`, `${STATE_DIR}/metadata.json`);
 
 const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
 
@@ -259,14 +262,14 @@ export const useStore = create<Store>()((set, get) => {
 
   /** How big Longbox's own files in Dropbox are, as last seen. */
   function syncedSizes(): NonNullable<SyncStatus['sizes']> {
-    return { state: stateFile.size, meta: metaFile.size, collection: collectionFile.size, lists: listsFile.size };
+    return { state: stateFile.size, meta: metaFiles.size, metaLargest: metaFiles.largest, collection: collectionFile.size, lists: listsFile.size };
   }
 
   /** Note the sizes after a download, when nothing else touched the sync status. */
   function noteSizes() {
     const now = syncedSizes();
     const was = get().sync.sizes;
-    if (!was || was.state !== now.state || was.meta !== now.meta || was.collection !== now.collection || was.lists !== now.lists) set({ sync: { ...get().sync, sizes: now } });
+    if (!was || (Object.keys(now) as Array<keyof typeof now>).some((k) => was[k] !== now[k])) set({ sync: { ...get().sync, sizes: now } });
   }
 
   /**
@@ -330,7 +333,7 @@ export const useStore = create<Store>()((set, get) => {
     const precious = metaPreciousRev;
     savingMeta = (async () => {
       try {
-        const written = await metaFile.save(get().meta, mergeMeta);
+        const written = await metaFiles.save(get().meta);
         if (gen !== sessionGen) return;
         metaPreciousSaved = precious;
         set({ meta: mergeMeta(get().meta, written) });
@@ -421,7 +424,7 @@ export const useStore = create<Store>()((set, get) => {
     scanGen++;
     lastPull = 0;
     stateFile.reset();
-    metaFile.reset();
+    metaFiles.reset();
     collectionFile.reset();
     listsFile.reset();
     missingSince = null;
@@ -430,6 +433,7 @@ export const useStore = create<Store>()((set, get) => {
     // Comics kept for offline reading came from this account's Dropbox.
     void clearOffline().catch(() => undefined);
     cv.forget();
+    backups.forget();
     persisted = {};
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
     readingRebuildTimer = null;
@@ -531,13 +535,15 @@ export const useStore = create<Store>()((set, get) => {
    */
   async function pullRemote(onlyChanged = false) {
     const gen = sessionGen;
-    const [rs, rm, rc, rl] = onlyChanged
-      ? await Promise.all([stateFile.fetchIfChanged(), metaFile.fetchIfChanged(), collectionFile.fetchIfChanged(), listsFile.fetchIfChanged()])
-      : await Promise.all([stateFile.fetch(), metaFile.fetch(), collectionFile.fetch(), listsFile.fetch()]);
+    // Longbox 1.5's metadata.json, when a device not yet updated changed it: merged in, never written.
+    const legacy = metaFiles.fetchLegacy(get().meta.legacyRev).catch(() => 'unchanged' as const);
+    const [rs, rm, rc, rl, lm] = onlyChanged
+      ? await Promise.all([stateFile.fetchIfChanged(), metaFiles.fetch(true), collectionFile.fetchIfChanged(), listsFile.fetchIfChanged(), legacy])
+      : await Promise.all([stateFile.fetch(), metaFiles.fetch(), collectionFile.fetch(), listsFile.fetch(), legacy]);
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
-    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged') {
+    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged' && (!lm || lm === 'unchanged')) {
       noteSizes();
       return;
     }
@@ -547,8 +553,13 @@ export const useStore = create<Store>()((set, get) => {
       if (stateHasNews(get().state, rs)) stateDirty = true;
     }
     if (rm !== 'unchanged') {
-      if (rm) set({ meta: mergeMeta(get().meta, rm) });
+      set({ meta: mergeMeta(get().meta, rm) });
       if (metaHasNews(get().meta, rm)) metaDirty = true;
+    }
+    if (lm && lm !== 'unchanged') {
+      // Noted with the metadata itself, so it's merged in once and kept on this device.
+      set({ meta: { ...mergeMeta(get().meta, lm.meta), legacyRev: lm.rev } });
+      metaDirty = true;
     }
     if (rc !== 'unchanged') {
       if (rc) set({ collection: mergeCollection(get().collection, rc) });
@@ -561,7 +572,7 @@ export const useStore = create<Store>()((set, get) => {
     rebuildNow();
     persistLocal();
     noteSizes();
-    if (rm !== 'unchanged') void refreshCustomCovers(get().files);
+    if (rm !== 'unchanged' || (lm && lm !== 'unchanged')) void refreshCustomCovers(get().files);
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
     if (collectionDirty) scheduleCollectionSave(1500);
@@ -614,6 +625,8 @@ export const useStore = create<Store>()((set, get) => {
       const roots = get().state.settings.roots;
       set({ phase: roots.length ? 'ready' : 'folders' });
       if (roots.length) await get().rescan();
+      // A week since the last backup in Dropbox: another, once this device has caught up.
+      if (roots.length) backups.scheduleWeekly();
     } catch (err) {
       if (gen !== sessionGen) return;
       if (err instanceof AuthError) {
@@ -677,6 +690,25 @@ export const useStore = create<Store>()((set, get) => {
     session: () => sessionGen,
   });
 
+  const backups = backupPart({
+    get,
+    set,
+    changedAll() {
+      rebuildNow();
+      persistLocal();
+      scheduleStateSave(800);
+      scheduleCollectionSave(800);
+      scheduleListsSave(800);
+      scheduleMetaSave(1500);
+      void refreshCustomCovers(get().files);
+    },
+    markPrecious: () => {
+      metaPreciousRev++;
+    },
+    session: () => sessionGen,
+    blocked: () => blockedByNewer,
+  });
+
   return {
     phase: 'boot',
     authError: null,
@@ -693,6 +725,7 @@ export const useStore = create<Store>()((set, get) => {
     local: loadLocal(),
 
     ...cv.actions,
+    ...backups.actions,
     ...collectionActions({ get, updateCollection }),
     ...listActions({ get, updateLists }),
 
@@ -997,6 +1030,7 @@ export const useStore = create<Store>()((set, get) => {
         if ('roots' in patch) changedAt.roots = now;
         if ('gapStart' in patch) changedAt.gapStart = now;
         if ('comicvineKey' in patch) changedAt.comicvineKey = now;
+        if ('weeklyBackups' in patch) changedAt.weeklyBackups = now;
         if ('publisherNames' in patch) {
           const before = s.settings.publisherNames ?? {};
           const after = patch.publisherNames ?? {};

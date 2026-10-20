@@ -29,13 +29,13 @@ describe('diagnostics: what a copied report says (H5)', () => {
       {
         ...base,
         library: { ...base.library, readingLists: 7 },
-        syncedSizes: { state: 200 * 1024, meta: 3.5 * 1024 * 1024, collection: 10 * 1024, lists: 48 * 1024 },
+        syncedSizes: { state: 200 * 1024, meta: 3.5 * 1024 * 1024, metaLargest: 400 * 1024, collection: 10 * 1024, lists: 48 * 1024 },
         offline: { count: 42, bytes: 1.5 * 1024 * 1024 * 1024, groups: 3, budgetMB: 4000 },
       },
       62_000,
     );
     expect(report).toContain('3 bookmarks, 7 reading lists');
-    expect(report).toContain('Synced files: state 200 KB, metadata 3.5 MB, collection 10 KB, lists 48 KB');
+    expect(report).toContain('Synced files: state 200 KB, metadata 3.5 MB (largest part 400 KB), collection 10 KB, lists 48 KB');
     expect(report).toContain('Offline: 42 comics (1536.0 MB of 4000 MB) for 3 series, storylines and lists');
     expect(await diagnosticsReport({ ...base, syncedSizes: { meta: null } }, 62_000)).toContain('Synced files: state ?, metadata ?, collection ?, lists ?');
   });

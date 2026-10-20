@@ -220,6 +220,16 @@ export class DropboxClient {
     }
   }
 
+  /** Delete a file: only ever one of Longbox's own (an old backup). Already gone is fine. */
+  async deleteFile(path: string): Promise<void> {
+    try {
+      await this.rpc('files/delete_v2', { path });
+    } catch (err) {
+      if (err instanceof DropboxError && err.isNotFound) return;
+      throw err;
+    }
+  }
+
   async account(): Promise<DbxAccount> {
     return this.rpc<DbxAccount>('users/get_current_account');
   }

@@ -3,6 +3,8 @@ import type { TagMatchResult } from '../../lib/autoMatch';
 import type { Library } from '../../lib/library';
 import type { NewListItem } from '../../lib/lists';
 import type { ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
+import type { Backup } from '../../lib/backup';
+import type { DropboxBackup } from '../../lib/dropbox/backups';
 
 export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
 
@@ -56,7 +58,7 @@ export interface SyncStatus {
   error: string | null;
   lastSaved: number | null;
   /** How big Longbox's own files in Dropbox were when last seen, in bytes (null: not known). */
-  sizes?: { state: number | null; meta: number | null; collection: number | null; lists: number | null };
+  sizes?: { state: number | null; meta: number | null; metaLargest: number | null; collection: number | null; lists: number | null };
 }
 
 export interface Account {
@@ -147,6 +149,12 @@ export interface StoreActions {
   matchSeries(seriesKey: string, volume: CvVolume): void;
   /** Match every series whose files' tags name its ComicVine issue. */
   matchTagged(opts?: { stop?: () => boolean; onStep?: (done: number, total: number) => void }): Promise<TagMatchResult>;
+  /** A backup of everything Longbox keeps that you made, and what came from ComicVine (never the ComicVine key). */
+  makeBackup(): Backup;
+  /** Merge a backup in (the newest change winning), or replace everything with it on every device. */
+  restoreBackup(backup: Backup, mode: 'merge' | 'replace'): void;
+  /** Save a backup to Dropbox now; resolves with the backups kept there, newest first. */
+  backUpToDropbox(): Promise<DropboxBackup[]>;
   flush(): Promise<void>;
   /** Write the local copy now and send pending changes to Dropbox (before the page goes away). */
   saveNow(): Promise<void>;
