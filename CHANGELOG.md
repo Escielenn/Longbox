@@ -3,6 +3,12 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.6.0-beta.3 (2026-10-20)
+
+- Settings, Dropbox explains what another device needs. Until the Dropbox app key is built into Longbox, each new device asks for it, so Settings shows the key with a Copy button and how to build it in once; after that a new device only needs Connect Dropbox.
+- On an iPad or iPhone, Longbox suggests adding it to the Home Screen: Safari clears a website's data after a week without a visit, which signs Longbox out of Dropbox, while a Home Screen app keeps its own.
+- Longbox asks the browser to keep its data (your library and your Dropbox sign-in) rather than clear it to free space.
+
 ## 1.6.0-beta.2 (2026-10-19)
 
 ### Backups

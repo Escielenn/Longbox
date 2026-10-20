@@ -5468,3 +5468,29 @@ a.order-title:hover {
 .restore-confirm p {
   margin: 0;
 }
+
+/* ---------- Other devices ---------- */
+
+.other-devices {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.other-devices p {
+  margin: 0;
+}
+
+.other-devices code {
+  word-break: break-all;
+}
+
+.home-screen-banner {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.home-screen-banner span {
+  flex: 1 1 260px;
+}

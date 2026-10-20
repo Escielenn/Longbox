@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { IssueTile } from '../components/IssueTile';
@@ -8,6 +8,7 @@ import { issueLabel, plural } from '../lib/format';
 import { openReader, routeHref, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { BookmarkCard } from './BookmarksView';
+import { suggestHomeScreen } from '../lib/device';
 
 function Shelf({ title, comics, more }: { title: string; comics: Comic[]; more?: { href: string; label: string } }) {
   if (!comics.length) return null;
@@ -126,6 +127,42 @@ function Feature({ comic, kind }: { comic: Comic; kind: 'continue' | 'next' | 's
   );
 }
 
+const HOME_SCREEN_TIP_KEY = 'longbox.tip.homeScreen';
+
+/** Once, in Safari on an iPad or iPhone: Longbox keeps its sign-in from the Home Screen, not from a tab. */
+function HomeScreenBanner() {
+  const [shown, setShown] = useState(() => {
+    try {
+      return suggestHomeScreen() && !window.localStorage.getItem(HOME_SCREEN_TIP_KEY);
+    } catch {
+      return false;
+    }
+  });
+  if (!shown) return null;
+  return (
+    <div className="notice home-screen-banner" role="note">
+      <span>
+        Add Longbox to your Home Screen (Share, then Add to Home Screen) and open it from there: Safari clears a website’s data after a week without a visit,
+        which signs Longbox out of Dropbox.
+      </span>
+      <button
+        type="button"
+        className="button button-small"
+        onClick={() => {
+          try {
+            window.localStorage.setItem(HOME_SCREEN_TIP_KEY, '1');
+          } catch {
+            /* shown again next time: no harm */
+          }
+          setShown(false);
+        }}
+      >
+        Got it
+      </button>
+    </div>
+  );
+}
+
 export function HomeView() {
   const library = useStore((s) => s.library);
   const scan = useStore((s) => s.scan);
@@ -203,6 +240,7 @@ export function HomeView() {
 
   return (
     <div className="page page-home">
+      <HomeScreenBanner />
       {feature ? <Feature comic={feature.comic} kind={feature.kind} /> : null}
       {library.bookmarks.length ? (
         <section className="shelf" aria-label="Bookmarks">

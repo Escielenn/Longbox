@@ -3,6 +3,7 @@ import { FolderPicker } from '../components/FolderPicker';
 import { Icon, Mark } from '../components/Icon';
 import { configuredAppKey, getAppKey, redirectUri } from '../lib/dropbox/auth';
 import { STATE_DIR, useStore } from '../store/store';
+import { HomeScreenTip } from './settings/OtherDevices';
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
@@ -110,6 +111,7 @@ export function WelcomeView() {
       >
         {busy ? 'Opening Dropbox' : 'Connect Dropbox'}
       </button>
+      <HomeScreenTip />
       <p className="fine-print">
         Comics stay in your Dropbox and are read directly by this browser. Reading progress is saved to {STATE_DIR} in your Dropbox so every device
         shares it.

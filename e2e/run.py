@@ -502,6 +502,9 @@ def main():
         def _():
             page.goto(BASE + "#/settings")
             expect(page.locator(".root-path")).to_have_text("/Comics")
+            # Another device would ask for the app key: Settings says how to build it in.
+            expect(page.locator(".other-devices")).to_contain_text("VITE_DROPBOX_APP_KEY")
+            expect(page.locator(".other-devices")).to_contain_text("abcdefghij12345")
             # How big Longbox's own files in Dropbox are.
             expect(page.locator(".synced-sizes")).to_contain_text(re.compile(r"Longbox’s files there come to [\d.]+ (KB|MB); [\d.]+ (KB|MB) of that is what it learned"))
             covers = page.locator(".settings-section", has=page.get_by_role("heading", name="Covers"))
@@ -969,7 +972,8 @@ def main():
             about.get_by_role("button", name="What’s new").click()
             news = page.get_by_role("dialog", name=re.compile(r"What’s new in Longbox"))
             expect(news.locator(".whats-new-list li").first).to_be_visible()
-            # A big release's notes come under headings.
+            # A big release's notes come under headings (earlier versions open on request).
+            news.get_by_text("Earlier versions").click()
             expect(news.locator(".whats-new-heading").first).to_be_visible()
             news.get_by_role("button", name="Close").click()
             expect(news).to_have_count(0)

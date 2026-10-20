@@ -26,6 +26,15 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0-beta.3',
+    date: '2026-10-20',
+    changes: [
+      'Settings, Dropbox explains what another device needs. Until the Dropbox app key is built into Longbox, each new device asks for it, so Settings shows the key with a Copy button and how to build it in once; after that a new device only needs Connect Dropbox.',
+      'On an iPad or iPhone, Longbox suggests adding it to the Home Screen: Safari clears a website’s data after a week without a visit, which signs Longbox out of Dropbox, while a Home Screen app keeps its own.',
+      'Longbox asks the browser to keep its data (your library and your Dropbox sign-in) rather than clear it to free space.',
+    ],
+  },
+  {
     version: '1.6.0-beta.2',
     date: '2026-10-19',
     changes: [

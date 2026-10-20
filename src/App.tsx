@@ -5,6 +5,7 @@ import { DialogHost } from './components/IssueSheet';
 import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
 import { useDocumentTitle } from './hooks/useDocumentTitle';
+import { keepDeviceData } from './lib/device';
 import { closeReader, useLocation } from './router';
 import { useStore } from './store/store';
 import { HomeView } from './views/HomeView';
@@ -106,6 +107,11 @@ export function App() {
   useEffect(() => {
     void useStore.getState().boot();
   }, []);
+
+  // Connected and showing the library: ask the browser to keep this device's copy and sign-in.
+  useEffect(() => {
+    if (phase === 'ready') void keepDeviceData();
+  }, [phase]);
 
   useEffect(() => {
     document.body.classList.toggle('reading', !!loc.read);

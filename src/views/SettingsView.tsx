@@ -17,6 +17,7 @@ import { ComicVineSelfTest } from './settings/ComicVineSelfTest';
 import { CoversSection } from './settings/CoversSection';
 import { IssueDetails } from './settings/IssueDetails';
 import { OfflineSection } from './settings/OfflineSection';
+import { OtherDevices } from './settings/OtherDevices';
 import { SyncedFiles } from './settings/SyncedFiles';
 import { Choice, Section } from './settings/common';
 import { copyDiagnostics } from './settings/diagnostics';
@@ -68,6 +69,7 @@ export function SettingsView() {
           {ago(s.sync.lastSaved)}. Disconnecting clears this account’s library from this device; it stays in your Dropbox.
         </p>
         <SyncedFiles />
+        <OtherDevices />
         {s.sync.status === 'error' && s.sync.error ? (
           <p className="notice notice-error" role="alert">
             <Icon name="alert" size={18} /> Couldn’t save to Dropbox: {s.sync.error}
