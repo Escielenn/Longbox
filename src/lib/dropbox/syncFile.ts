@@ -21,6 +21,8 @@ export class SyncedJsonFile<T extends { version: number }> {
   rev: string | null = null;
   /** The format version of a newer Longbox's copy seen in Dropbox, which this copy mustn't overwrite. */
   newer: number | null = null;
+  /** How big the Dropbox copy was when last downloaded, saved or looked at, in bytes (null: not known yet, or no file). */
+  size: number | null = null;
   /** Dropbox had no such file when last asked. */
   private absent = false;
 
@@ -33,6 +35,7 @@ export class SyncedJsonFile<T extends { version: number }> {
     try {
       const { bytes, meta } = await dropbox.download(this.path);
       this.absent = false;
+      this.size = bytes.byteLength;
       if (meta?.rev) {
         this.rev = meta.rev;
       } else {
@@ -48,6 +51,7 @@ export class SyncedJsonFile<T extends { version: number }> {
         this.rev = null;
         this.newer = null;
         this.absent = true;
+        this.size = null;
         return null;
       }
       if (err instanceof SyntaxError) return null;
@@ -63,7 +67,10 @@ export class SyncedJsonFile<T extends { version: number }> {
   async fetchIfChanged(): Promise<T | null | 'unchanged'> {
     if (this.rev || this.absent) {
       const m = await dropbox.getMetadata(this.path);
-      if (this.rev && m && m['.tag'] === 'file' && m.rev === this.rev) return 'unchanged';
+      if (this.rev && m && m['.tag'] === 'file' && m.rev === this.rev) {
+        this.size = m.size ?? this.size;
+        return 'unchanged';
+      }
       // Still not there (no reading lists made anywhere yet, say): nothing to download.
       if (this.absent && !this.rev && !m) return 'unchanged';
     }
@@ -76,9 +83,11 @@ export class SyncedJsonFile<T extends { version: number }> {
     let current = data;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
-        const meta = await dropbox.upload(this.path, JSON.stringify(current), this.rev ? { rev: this.rev } : 'add');
+        const body = JSON.stringify(current);
+        const meta = await dropbox.upload(this.path, body, this.rev ? { rev: this.rev } : 'add');
         this.rev = meta.rev;
         this.absent = false;
+        this.size = meta.size ?? new TextEncoder().encode(body).length;
         return current;
       } catch (err) {
         if (err instanceof DropboxError && err.isConflict) {
@@ -98,5 +107,6 @@ export class SyncedJsonFile<T extends { version: number }> {
     this.rev = null;
     this.newer = null;
     this.absent = false;
+    this.size = null;
   }
 }

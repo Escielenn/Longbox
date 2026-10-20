@@ -17,6 +17,7 @@ export function Modal({
   wide = false,
   className,
   headerless = false,
+  scrollable = false,
 }: {
   open: boolean;
   title: string;
@@ -28,6 +29,8 @@ export function Modal({
   className?: string;
   /** The content brings its own heading and close button. */
   headerless?: boolean;
+  /** Content with nothing to press or type in: Tab reaches it, so the keyboard can scroll it. */
+  scrollable?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const restoreFocus = useRef<(() => void) | null>(null);
@@ -96,7 +99,9 @@ export function Modal({
               </button>
             </header>
           )}
-          <div className="modal-content">{children}</div>
+          <div className="modal-content" tabIndex={scrollable ? 0 : undefined}>
+            {children}
+          </div>
           {footer ? <footer className="modal-foot">{footer}</footer> : null}
         </div>
       ) : null}

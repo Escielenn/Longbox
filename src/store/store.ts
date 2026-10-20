@@ -3,240 +3,45 @@
  * derived library. Changes are applied locally first (instant, offline-safe),
  * cached in IndexedDB, and saved to Dropbox shortly after.
  */
-import { create } from 'zustand';
 import { checkForUpdate, setSaver } from '../lib/appUpdate';
-import { CV_DETAIL_VERSION, fetchArc, fetchIssueCovers, fetchVolume } from '../lib/comicvine';
-import { configureDetails, LookupLimitError, lookUpIssue, lookupBudget, stopLookups } from '../lib/cvDetails';
-import { matchTaggedSeries, taggedUnmatched, type TagMatchResult } from '../lib/autoMatch';
 import { taggedCvIssueId } from '../lib/comicInfo';
-import { configureCovers, forgetCustomCovers, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers, META_VERSION } from '../lib/covers';
-import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
+import { configureCovers, forgetCustomCovers, META_VERSION, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers } from '../lib/covers';
+import { configureDetails, stopLookups } from '../lib/cvDetails';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
+import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
-import { bookmarkKey, buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
-import { freshItems, newId, newItems, placeItem, sortItems, withPlaces, type NewListItem } from '../lib/lists';
-import { phoneLike } from '../lib/device';
-import { clearOffline, defaultOfflineMB } from '../lib/offline';
-import {
-  collectionHasNews,
-  isSyncedCollection,
-  isSyncedLists,
-  listsHaveNews,
-  mergeLists,
-  isSyncedMeta,
-  isSyncedState,
-  mergeCollection,
-  mergeMeta,
-  mergeState,
-  metaHasNews,
-  seedStamps,
-  stateHasNews,
-} from '../lib/merge';
+import { buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
+import { collectionHasNews, isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState, listsHaveNews, mergeCollection, mergeLists, mergeMeta, mergeState, metaHasNews, seedStamps, stateHasNews } from '../lib/merge';
+import { pruneMeta, sameMarks } from '../lib/metaPrune';
+import { clearOffline } from '../lib/offline';
 import { kvDelMany, kvGet, kvSet, kvSetMany } from '../lib/storage';
-import {
-  emptyCollection,
-  emptyLists,
-  emptyMeta,
-  emptyState,
-  type Bookmark,
-  type ComicMeta,
-  type ComicOverride,
-  type CvArc,
-  type CvIssueDetail,
-  type CvVolume,
-  type FileEntry,
-  type IssueNote,
-  type ReadingRecord,
-  type SeriesOverride,
-  type SettingsStamps,
-  type SyncedCollection,
-  type SyncedLists,
-  type SyncedSettings,
-  type ReadingList,
-  type ReadingListItem,
-  type SyncedMeta,
-  type SyncedState,
-  type ThemeChoice,
-} from '../lib/types';
+import { emptyCollection, emptyLists, emptyMeta, emptyState, type ComicOverride, type FileEntry, type ReadingRecord, type SeriesOverride, type SettingsStamps, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedSettings, type SyncedState } from '../lib/types';
+import { loadLocal, LOCAL_KEY } from './parts/local';
+import { collectionActions } from './parts/collectionActions';
+import { comicvinePart } from './parts/comicvineActions';
+import { listActions } from './parts/listActions';
+import type { Account, OverrideSnapshot, Store, SyncStatus } from './parts/types';
+import { create } from 'zustand';
+
+export { storeEvents } from './parts/events';
+export type { Phase, OverrideSnapshot, NoteTarget, NotePatch, FitMode, LayoutMode, ReaderPrefs, LocalSettings, ScanStatus, SyncStatus, Account, Store } from './parts/types';
 
 export const STATE_DIR = '/Apps/Longbox';
+
 /** IndexedDB key holding the Dropbox account id the cached library belongs to. */
 const OWNER_KEY = 'owner';
+
 /** Everything cached on this device that belongs to one Dropbox account. */
-const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', OWNER_KEY];
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', OWNER_KEY];
+
 const stateFile = new SyncedJsonFile<SyncedState>(`${STATE_DIR}/state.json`, isSyncedState);
+
 const metaFile = new SyncedJsonFile<SyncedMeta>(`${STATE_DIR}/metadata.json`, isSyncedMeta);
+
 const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
+
 const listsFile = new SyncedJsonFile<SyncedLists>(`${STATE_DIR}/lists.json`, isSyncedLists);
-
-export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
-
-/** Which issue a note is about: its note key, plus the file when there is a digital copy. */
-/** Comic corrections as they were before a change, for Undo (null: there were none). */
-export type OverrideSnapshot = Record<string, Omit<ComicOverride, 'updatedAt'> | null>;
-
-export interface NoteTarget {
-  key: string;
-  fileId?: string;
-  /** The note as currently shown, so a change keeps the rest of it. */
-  current?: IssueNote | null;
-}
-
-export interface NotePatch {
-  rating?: number | null;
-  print?: boolean;
-  read?: boolean;
-}
-export type FitMode = 'page' | 'width' | 'height' | 'original';
-export type LayoutMode = 'auto' | 'single' | 'double';
-
-export interface ReaderPrefs {
-  fit: FitMode;
-  layout: LayoutMode;
-  direction: 'ltr' | 'rtl';
-  continuous: boolean;
-  background: 'ink' | 'slate' | 'paper';
-}
-
-export interface LocalSettings {
-  theme: ThemeChoice;
-  archiveCacheMB: number;
-  /** Space for comics downloaded for offline reading. */
-  offlineMB: number;
-  shareCovers: boolean;
-  reader: ReaderPrefs;
-}
-
-const LOCAL_KEY = 'longbox.local';
-const defaultLocal: LocalSettings = {
-  theme: 'system',
-  archiveCacheMB: 600,
-  offlineMB: defaultOfflineMB(phoneLike()),
-  shareCovers: true,
-  reader: { fit: 'page', layout: 'auto', direction: 'ltr', continuous: false, background: 'ink' },
-};
-
-function loadLocal(): LocalSettings {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_KEY);
-    if (!raw) return defaultLocal;
-    const parsed = JSON.parse(raw) as Partial<LocalSettings>;
-    return { ...defaultLocal, ...parsed, reader: { ...defaultLocal.reader, ...(parsed.reader ?? {}) } };
-  } catch {
-    return defaultLocal;
-  }
-}
-
-export interface ScanStatus {
-  running: boolean;
-  seen: number;
-  error: string | null;
-  lastScan: number | null;
-}
-
-export interface SyncStatus {
-  status: 'idle' | 'pending' | 'saving' | 'error' | 'offline';
-  error: string | null;
-  lastSaved: number | null;
-}
-
-export interface Account {
-  name: string;
-  email: string;
-}
-
-interface StoreData {
-  phase: Phase;
-  authError: string | null;
-  account: Account | null;
-  files: FileEntry[];
-  cursors: Record<string, string>;
-  state: SyncedState;
-  meta: SyncedMeta;
-  collection: SyncedCollection;
-  /** Reading lists and your storyline orders (lists.json). */
-  lists: SyncedLists;
-  library: Library;
-  scan: ScanStatus;
-  sync: SyncStatus;
-  local: LocalSettings;
-}
-
-interface StoreActions {
-  boot(): Promise<void>;
-  saveAppKey(key: string): void;
-  connect(): Promise<void>;
-  /**
-   * Disconnect Dropbox and clear this account's library from the device.
-   * Resolves 'unsaved' (and stays connected) when recent changes couldn't
-   * reach Dropbox, unless `force` says to go ahead anyway.
-   */
-  signOut(force?: boolean): Promise<'done' | 'unsaved'>;
-  setRoots(roots: string[]): Promise<void>;
-  rescan(full?: boolean): Promise<void>;
-  recordPage(fileId: string, page: number, pages: number): void;
-  markRead(fileIds: string[], read: boolean): void;
-  setComicOverride(fileId: string, patch: Omit<ComicOverride, 'updatedAt'> | null): void;
-  /** Change some fields of several comics' corrections, keeping the rest. Returns what to restore for Undo. */
-  patchComicOverrides(fileIds: string[], patch: Partial<Omit<ComicOverride, 'updatedAt'>>): OverrideSnapshot;
-  /** File comics under an existing series (by key), or a new one (by name). Returns what to restore for Undo. */
-  moveComics(fileIds: string[], target: { key: string; name: string } | { name: string }): OverrideSnapshot;
-  restoreComicOverrides(snapshot: OverrideSnapshot): void;
-  /** Show these publishers (and every spelling of them) under one name. */
-  mergePublishers(keys: string[], name: string): void;
-  /** Undo a merge: let these publisher keys show under their own names again. */
-  separatePublishers(keys: string[]): void;
-  setSeriesOverride(key: string, patch: Partial<Omit<SeriesOverride, 'updatedAt'>> | null): void;
-  setSettings(patch: Partial<Omit<SyncedSettings, 'updatedAt'>>): void;
-  setLocal(patch: Partial<LocalSettings>): void;
-  setReaderPrefs(patch: Partial<ReaderPrefs>): void;
-  recordMeta(hash: string, meta: ComicMeta): void;
-  setCvVolume(volume: CvVolume): void;
-  /** Fetch the cover of every issue in a matched ComicVine volume (for missing issues). Resolves to how many it found. */
-  loadCvCovers(volumeId: number, fresh?: boolean): Promise<number>;
-  /** Fetch a matched volume again: its issue list, credits and covers. */
-  refreshCvVolume(volumeId: number): Promise<{ issues: number; covers: number }>;
-  /** Fetch a matched volume's description, cast and issue ids if this record predates them. */
-  ensureCvDetails(volumeId: number): Promise<void>;
-  /** Keep one issue's ComicVine details. */
-  recordCvIssue(detail: CvIssueDetail): void;
-  /** Fetch a ComicVine storyline with all its issues and add it to your storylines. */
-  addStoryline(arcId: number, fresh?: boolean): Promise<CvArc>;
-  /** Take a storyline off your storylines, or put it back. */
-  setStorylineHidden(arcId: number, hidden: boolean): void;
-  setIssueNotes(targets: NoteTarget[], patch: NotePatch): void;
-  /** Adds a bookmark, or removes it if the page already has one. Resolves to true when added. */
-  toggleBookmark(fileId: string, page: number): boolean;
-  removeBookmark(fileId: string, page: number): void;
-  setBookmarkNote(fileId: string, page: number, note: string): void;
-  /** A new reading list, empty or with these issues. Returns its id. */
-  createList(name: string, items?: NewListItem[], source?: string): string;
-  renameList(id: string, name: string): void;
-  /** Delete a list; it stays as a tombstone so the deletion syncs, and restoreList brings it back. */
-  deleteList(id: string): void;
-  restoreList(id: string): void;
-  /** Add issues to the end of a list, leaving out ones it has already. Returns how many went in. */
-  addToList(id: string, items: NewListItem[]): number;
-  /** Move an issue in a list to sit between two others (null: the start or the end). */
-  moveListItem(id: string, itemId: string, place: { after: string | null; before: string | null }): void;
-  /** Take an issue out of a list; putBackListItem undoes it. */
-  removeListItem(id: string, itemId: string): void;
-  putBackListItem(id: string, item: ReadingListItem): void;
-  /** Your own order for a storyline, by entry key; null goes back to the usual order. */
-  setStorylineOrder(key: string, keys: string[] | null): void;
-  /** Link a series to a ComicVine volume (one of many, perhaps: the library catches up a moment later). */
-  matchSeries(seriesKey: string, volume: CvVolume): void;
-  /** Match every series whose files' tags name its ComicVine issue. */
-  matchTagged(opts?: { stop?: () => boolean; onStep?: (done: number, total: number) => void }): Promise<TagMatchResult>;
-  flush(): Promise<void>;
-  /** Write the local copy now and send pending changes to Dropbox (before the page goes away). */
-  saveNow(): Promise<void>;
-  /** The reader closed: bring the library up to date with the pages just read. */
-  settleReading(): void;
-}
-
-export type Store = StoreData & StoreActions;
 
 const emptyLibrary: Library = {
   comics: [],
@@ -256,44 +61,73 @@ const emptyLibrary: Library = {
 };
 
 let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
 let stateSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
 let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
 let metaSaveDue = 0;
+
 let collectionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
 let listsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
 let stateDirty = false;
+
 let metaDirty = false;
+
 /**
  * Most of metadata.json can be looked up again, but a cover you chose and the
  * storylines you added or took off can't: counted here until a save carries them.
  */
 let metaPreciousRev = 0;
+
 let metaPreciousSaved = 0;
+
 let collectionDirty = false;
+
 let listsDirty = false;
+
 let savingState: Promise<void> | null = null;
+
 let savingMeta: Promise<void> | null = null;
+
 let savingCollection: Promise<void> | null = null;
+
 let savingLists: Promise<void> | null = null;
+
 type ScanJob = Promise<void> & { gen?: number };
+
 let scanning: ScanJob | null = null;
+
 /** Bumped when the folders change (or the account does): a scan started before then is thrown away. */
 let scanGen = 0;
+
 /** A newer Longbox wrote the copy in Dropbox; nothing is saved over it until this page updates. */
 let blockedByNewer = false;
+
+/** Since when this device's scans haven't found each file on record (by content hash), read in at the first scan. */
+let missingSince: Record<string, number> | null = null;
+
 /** The cached library has been read in, so writing the local copy can't overwrite it with an empty one. */
 let cacheLoaded = false;
+
 type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection' | 'lists';
+
 const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection', 'lists'];
+
 /**
  * What the device's copy holds now, part by part. Every change makes a new
  * object, so a save writes only the parts that differ: a page turn writes the
  * reading state, not megabytes of metadata.
  */
 let persisted: Partial<Record<PersistedPart, unknown>> = {};
+
 /** A rebuild waiting for page turns to stop (see recordPage). */
 let readingRebuildTimer: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * Bumped when this device lets go of an account (Disconnect, or a different
  * account connecting). Work that started before then (a pull from Dropbox, a
@@ -301,22 +135,13 @@ let readingRebuildTimer: ReturnType<typeof setTimeout> | null = null;
  * next account's library.
  */
 let sessionGen = 0;
+
 /** Content hashes of the current files, for ignoring news about files that aren't in the library. */
 let hashIndex: { files: FileEntry[]; hashes: Set<string> } | null = null;
+
 let lastPull = 0;
+
 let refreshing = false;
-/** Matching series from their files' tags: running now, and waiting to run (after a scan or new tags). */
-let tagMatching: Promise<TagMatchResult> | null = null;
-let tagMatchTimer: ReturnType<typeof setTimeout> | null = null;
-/** Tagged ComicVine issue ids that couldn't be placed this session. */
-const tagMisses = new Set<number>();
-/** Told how many series matched on their own from their tags. */
-export const storeEvents = new EventTarget();
-/** ComicVine cover lookups in flight, by volume id, so one series isn't fetched twice at once. */
-const coverFetches = new Map<number, Promise<number>>();
-/** Volume detail and storyline lookups in flight, the same way. */
-const detailFetches = new Map<number, Promise<void>>();
-const arcFetches = new Map<number, Promise<CvArc>>();
 
 export const useStore = create<Store>()((set, get) => {
   function rebuildNow() {
@@ -429,7 +254,37 @@ export const useStore = create<Store>()((set, get) => {
   }
 
   function setSync(patch: Partial<SyncStatus>) {
-    set({ sync: { ...get().sync, ...patch } });
+    set({ sync: { ...get().sync, ...patch, sizes: syncedSizes() } });
+  }
+
+  /** How big Longbox's own files in Dropbox are, as last seen. */
+  function syncedSizes(): NonNullable<SyncStatus['sizes']> {
+    return { state: stateFile.size, meta: metaFile.size, collection: collectionFile.size, lists: listsFile.size };
+  }
+
+  /** Note the sizes after a download, when nothing else touched the sync status. */
+  function noteSizes() {
+    const now = syncedSizes();
+    const was = get().sync.sizes;
+    if (!was || was.state !== now.state || was.meta !== now.meta || was.collection !== now.collection || was.lists !== now.lists) set({ sync: { ...get().sync, sizes: now } });
+  }
+
+  /**
+   * After a complete scan: what's known about files gone from your folders a
+   * month goes, here and (through a tombstone) on every device.
+   */
+  async function pruneGone(files: FileEntry[]) {
+    const session = sessionGen;
+    missingSince ??= (await kvGet<Record<string, number>>('missingSince')) ?? {};
+    if (session !== sessionGen) return;
+    const before = missingSince;
+    const r = pruneMeta(get().meta, new Set(files.map((f) => f.hash)), before, Date.now());
+    missingSince = r.missing;
+    if (!sameMarks(before, r.missing)) void kvSet('missingSince', r.missing);
+    if (r.meta === get().meta) return;
+    set({ meta: r.meta });
+    persistLocal();
+    scheduleMetaSave(10000);
   }
 
   /** A newer Longbox wrote the copy in Dropbox: stop saving, say why, and look for the update. */
@@ -569,11 +424,12 @@ export const useStore = create<Store>()((set, get) => {
     metaFile.reset();
     collectionFile.reset();
     listsFile.reset();
+    missingSince = null;
     forgetCustomCovers();
     resetRemoteCoverIndex();
     // Comics kept for offline reading came from this account's Dropbox.
     void clearOffline().catch(() => undefined);
-    tagMisses.clear();
+    cv.forget();
     persisted = {};
     if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
     readingRebuildTimer = null;
@@ -610,38 +466,6 @@ export const useStore = create<Store>()((set, get) => {
     scheduleCollectionSave();
   }
 
-  /** Link a series to a ComicVine volume without rebuilding at once: many may come in a row. */
-  function linkVolume(seriesKey: string, volume: CvVolume) {
-    const prev = get().meta.cv[String(volume.id)];
-    const next = volume.covers || !prev?.covers ? volume : { ...volume, covers: prev.covers, coversAt: prev.coversAt };
-    set({ meta: { ...get().meta, cv: { ...get().meta.cv, [String(volume.id)]: next } } });
-    scheduleMetaSave(4000);
-    updateState(
-      (s) => ({
-        ...s,
-        seriesOverrides: { ...s.seriesOverrides, [seriesKey]: { ...s.seriesOverrides[seriesKey], cvId: volume.id, noAutoMatch: undefined, updatedAt: Date.now() } },
-      }),
-      'later',
-    );
-  }
-
-  /** Match series from their files' tags a little after new tags arrive (they come in a trickle as covers load). */
-  function scheduleTagMatch(delay = 8000) {
-    if (tagMatchTimer) clearTimeout(tagMatchTimer);
-    tagMatchTimer = setTimeout(() => {
-      tagMatchTimer = null;
-      if (tagMatching || !get().state.settings.comicvineKey || get().phase !== 'ready') return;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      if (!taggedUnmatched(get().library.series, tagMisses).length) return;
-      void get()
-        .matchTagged()
-        .then((r) => {
-          if (r.matched.length) storeEvents.dispatchEvent(new CustomEvent('automatched', { detail: r.matched.length }));
-        })
-        .catch(() => undefined);
-    }, delay);
-  }
-
   function scheduleListsSave(delay = 2000) {
     listsDirty = true;
     if (get().sync.status === 'idle') setSync({ status: 'pending' });
@@ -657,17 +481,6 @@ export const useStore = create<Store>()((set, get) => {
     rebuildNow();
     persistLocal();
     scheduleListsSave();
-  }
-
-  /** Change one reading list, stamping it. */
-  function updateList(id: string, mutate: (list: ReadingList, now: number) => ReadingList) {
-    const saved = get().lists.lists[id];
-    if (!saved) return;
-    const list = { ...saved, items: withPlaces(saved.items) };
-    const now = Date.now();
-    const next = mutate(list, now);
-    if (next === list) return;
-    updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: { ...next, updatedAt: now } } }));
   }
 
   function scheduleStateSave(delay = 2500) {
@@ -724,7 +537,10 @@ export const useStore = create<Store>()((set, get) => {
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
-    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged') return;
+    if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged') {
+      noteSizes();
+      return;
+    }
     if (rs !== 'unchanged') {
       if (rs) set({ state: mergeState(get().state, rs) });
       // Push anything this device changed while it was offline or away.
@@ -744,6 +560,7 @@ export const useStore = create<Store>()((set, get) => {
     }
     rebuildNow();
     persistLocal();
+    noteSizes();
     if (rm !== 'unchanged') void refreshCustomCovers(get().files);
     if (stateDirty) scheduleStateSave(1500);
     if (metaDirty) scheduleMetaSave(4000);
@@ -846,6 +663,20 @@ export const useStore = create<Store>()((set, get) => {
     });
   }
 
+  const cv = comicvinePart({
+    get,
+    set,
+    updateState,
+    rebuildNow,
+    rebuildSoon,
+    persistLocal,
+    scheduleMetaSave,
+    markPrecious: () => {
+      metaPreciousRev++;
+    },
+    session: () => sessionGen,
+  });
+
   return {
     phase: 'boot',
     authError: null,
@@ -860,6 +691,10 @@ export const useStore = create<Store>()((set, get) => {
     scan: { running: false, seen: 0, error: null, lastScan: null },
     sync: { status: 'idle', error: null, lastSaved: null },
     local: loadLocal(),
+
+    ...cv.actions,
+    ...collectionActions({ get, updateCollection }),
+    ...listActions({ get, updateLists }),
 
     async boot() {
       try {
@@ -1021,7 +856,8 @@ export const useStore = create<Store>()((set, get) => {
           rebuildNow();
           persistLocal();
           resetRemoteCoverIndex();
-          scheduleTagMatch(4000);
+          cv.scheduleTagMatch(4000);
+          void pruneGone(files);
         } catch (err) {
           if (gen !== scanGen) return;
           set({ scan: { ...get().scan, running: false, error: networkish(err) ? 'Offline. Showing your last scan.' : messageOf(err) } });
@@ -1193,165 +1029,16 @@ export const useStore = create<Store>()((set, get) => {
       if (!knownHash(hash)) return;
       // A cover chosen or cleared just now (background cover jobs don't carry the choice at all).
       if (meta.customCoverAt && meta.customCoverAt > (get().meta.comics[hash]?.customCoverAt ?? 0)) metaPreciousRev++;
-      const merged = mergeMeta(get().meta, { version: 1, comics: { [hash]: { ...meta, v: meta.v ?? META_VERSION } }, cv: {} });
+      // A file back after its record was dropped: the new record has to outlast the tombstone,
+      // which another device's clock may have put a little ahead of this one's.
+      const tomb = get().meta.pruned?.[hash];
+      const scannedAt = tomb != null && (meta.scannedAt ?? 0) <= tomb ? tomb + 1 : meta.scannedAt;
+      const merged = mergeMeta(get().meta, { version: 1, comics: { [hash]: { ...meta, v: meta.v ?? META_VERSION, scannedAt } }, cv: {} });
       set({ meta: merged });
       rebuildSoon(250);
       persistLocal();
       scheduleMetaSave();
-      if (taggedCvIssueId(meta.info)) scheduleTagMatch();
-    },
-
-    setCvVolume(volume) {
-      // A fresh match of the same volume keeps the issue covers already fetched.
-      const prev = get().meta.cv[String(volume.id)];
-      const next = volume.covers || !prev?.covers ? volume : { ...volume, covers: prev.covers, coversAt: prev.coversAt };
-      set({ meta: { ...get().meta, cv: { ...get().meta.cv, [String(volume.id)]: next } } });
-      rebuildNow();
-      persistLocal();
-      scheduleMetaSave(1000);
-    },
-
-    loadCvCovers(volumeId, fresh) {
-      const running = coverFetches.get(volumeId);
-      if (running) return running;
-      const gen = sessionGen;
-      const job = (async () => {
-        const key = get().state.settings.comicvineKey;
-        if (!key || !get().meta.cv[String(volumeId)]) return 0;
-        const covers = await fetchIssueCovers(key, volumeId, fresh);
-        const vol = get().meta.cv[String(volumeId)];
-        if (!vol || gen !== sessionGen) return 0;
-        get().setCvVolume({ ...vol, covers, coversAt: Date.now() });
-        return Object.keys(covers).length;
-      })().finally(() => coverFetches.delete(volumeId));
-      coverFetches.set(volumeId, job);
-      return job;
-    },
-
-    ensureCvDetails(volumeId) {
-      const vol = get().meta.cv[String(volumeId)];
-      if (!vol || (vol.detailV ?? 0) >= CV_DETAIL_VERSION) return Promise.resolve();
-      const running = detailFetches.get(volumeId);
-      if (running) return running;
-      const gen = sessionGen;
-      const job = (async () => {
-        const key = get().state.settings.comicvineKey;
-        if (!key) return;
-        const volume = await fetchVolume(key, volumeId);
-        if (gen === sessionGen) get().setCvVolume(volume);
-      })().finally(() => detailFetches.delete(volumeId));
-      detailFetches.set(volumeId, job);
-      return job;
-    },
-
-    recordCvIssue(detail) {
-      const meta = get().meta;
-      set({ meta: { ...meta, cvIssues: { ...(meta.cvIssues ?? {}), [String(detail.id)]: detail } } });
-      rebuildSoon(400);
-      persistLocal();
-      scheduleMetaSave(10000);
-    },
-
-    addStoryline(arcId, fresh) {
-      const running = arcFetches.get(arcId);
-      if (running) return running;
-      const gen = sessionGen;
-      const job = (async () => {
-        const key = get().state.settings.comicvineKey;
-        if (!key) throw new Error('Add a ComicVine key in Settings first.');
-        const arc = await fetchArc(key, arcId, fresh);
-        if (gen !== sessionGen) return arc;
-        metaPreciousRev++;
-        const meta = get().meta;
-        set({ meta: { ...meta, arcs: { ...(meta.arcs ?? {}), [String(arc.id)]: { ...arc, hidden: false } } } });
-        rebuildNow();
-        persistLocal();
-        scheduleMetaSave(1000);
-        return arc;
-      })().finally(() => arcFetches.delete(arcId));
-      arcFetches.set(arcId, job);
-      return job;
-    },
-
-    setStorylineHidden(arcId, hidden) {
-      const meta = get().meta;
-      const arc = meta.arcs?.[String(arcId)];
-      if (!arc) return;
-      metaPreciousRev++;
-      set({ meta: { ...meta, arcs: { ...meta.arcs, [String(arcId)]: { ...arc, hidden, updatedAt: Date.now() } } } });
-      rebuildNow();
-      persistLocal();
-      scheduleMetaSave(1000);
-    },
-
-    async refreshCvVolume(volumeId) {
-      const key = get().state.settings.comicvineKey;
-      if (!key) throw new Error('Add a ComicVine key in Settings first.');
-      const gen = sessionGen;
-      const volume = await fetchVolume(key, volumeId, true);
-      if (gen !== sessionGen) return { issues: 0, covers: 0 };
-      get().setCvVolume(volume);
-      const covers = await get().loadCvCovers(volumeId, true);
-      return { issues: get().meta.cv[String(volumeId)]?.issues.length ?? 0, covers };
-    },
-
-    setIssueNotes(targets, patch) {
-      if (!targets.length) return;
-      const now = Date.now();
-      updateCollection((c) => {
-        const notes = { ...c.notes };
-        for (const t of targets) {
-          const next: IssueNote = { ...(t.current ?? notes[t.key] ?? {}), updatedAt: now };
-          if ('rating' in patch) {
-            const r = Math.round(Number(patch.rating) || 0);
-            if (r >= 1 && r <= 5) next.rating = r;
-            else delete next.rating;
-          }
-          if ('print' in patch) {
-            if (patch.print) next.print = true;
-            else delete next.print;
-          }
-          if ('read' in patch) {
-            if (patch.read) next.read = true;
-            else delete next.read;
-          }
-          if (t.fileId) next.f = t.fileId;
-          notes[t.key] = next;
-        }
-        return { ...c, notes };
-      });
-    },
-
-    toggleBookmark(fileId, page) {
-      const key = bookmarkKey(fileId, page);
-      const prev = get().collection.bookmarks[key];
-      const live = !!prev && !prev.deleted;
-      const now = Date.now();
-      const file = get().files.find((f) => f.id === fileId);
-      const next: Bookmark = live
-        ? { ...prev, deleted: true, updatedAt: now }
-        : { f: fileId, page, createdAt: now, updatedAt: now, h: file?.hash, p: file?.path };
-      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: next } }));
-      return !live;
-    },
-
-    removeBookmark(fileId, page) {
-      const key = bookmarkKey(fileId, page);
-      const prev = get().collection.bookmarks[key];
-      if (!prev || prev.deleted) return;
-      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: { ...prev, deleted: true, updatedAt: Date.now() } } }));
-    },
-
-    setBookmarkNote(fileId, page, note) {
-      const key = bookmarkKey(fileId, page);
-      const prev = get().collection.bookmarks[key];
-      if (!prev || prev.deleted) return;
-      const text = note.trim().slice(0, 200);
-      if ((prev.note ?? '') === text) return;
-      const next: Bookmark = { ...prev, updatedAt: Date.now() };
-      if (text) next.note = text;
-      else delete next.note;
-      updateCollection((c) => ({ ...c, bookmarks: { ...c.bookmarks, [key]: next } }));
+      if (taggedCvIssueId(meta.info)) cv.scheduleTagMatch();
     },
 
     async flush() {
@@ -1376,102 +1063,6 @@ export const useStore = create<Store>()((set, get) => {
 
     settleReading() {
       if (readingRebuildTimer) rebuildNow();
-    },
-
-    createList(name, items = [], source) {
-      const id = newId();
-      const now = Date.now();
-      const list: ReadingList = { name: name.trim() || 'Reading list', items: newItems(freshItems(items), null, now), createdAt: now, updatedAt: now, nameAt: now };
-      if (source) list.source = source;
-      updateLists((l) => ({ ...l, lists: { ...l.lists, [id]: list } }));
-      return id;
-    },
-
-    renameList(id, name) {
-      if (!name.trim()) return;
-      updateList(id, (list, now) => ({ ...list, name: name.trim(), nameAt: now }));
-    },
-
-    deleteList(id) {
-      updateList(id, (list, now) => ({ ...list, deleted: true, deletedAt: now }));
-    },
-
-    restoreList(id) {
-      updateList(id, (list, now) => {
-        const { deleted: _gone, ...rest } = list;
-        return { ...rest, deletedAt: now };
-      });
-    },
-
-    addToList(id, items) {
-      const list = get().lists.lists[id];
-      if (!list) return 0;
-      const fresh = freshItems(items, list.items);
-      if (fresh.length) updateList(id, (l, now) => ({ ...l, items: [...sortItems(l.items), ...newItems(fresh, l, now)] }));
-      return fresh.length;
-    },
-
-    moveListItem(id, itemId, place) {
-      updateList(id, (list, now) => ({ ...list, items: placeItem(list.items, itemId, place, now) }));
-    },
-
-    removeListItem(id, itemId) {
-      updateList(id, (list, now) =>
-        list.items.some((i) => i.id === itemId) ? { ...list, items: list.items.filter((i) => i.id !== itemId), removed: { ...list.removed, [itemId]: now } } : list,
-      );
-    },
-
-    putBackListItem(id, item) {
-      updateList(id, (list, now) => {
-        if (list.items.some((i) => i.id === item.id)) return list;
-        const { [item.id]: _gone, ...removed } = list.removed ?? {};
-        const next: ReadingList = { ...list, items: sortItems([...list.items, { ...item, at: now }]) };
-        if (Object.keys(removed).length) next.removed = removed;
-        else delete next.removed;
-        return next;
-      });
-    },
-
-    matchSeries(seriesKey, volume) {
-      linkVolume(seriesKey, volume);
-    },
-
-    matchTagged(opts) {
-      if (tagMatching) return tagMatching;
-      const key = get().state.settings.comicvineKey;
-      if (!key) return Promise.resolve({ matched: [], failed: 0, limitedUntil: null });
-      const gen = sessionGen;
-      tagMatching = matchTaggedSeries(
-        {
-          library: () => get().library,
-          skip: tagMisses,
-          issueDetail: (id) => get().meta.cvIssues?.[String(id)],
-          lookUpIssue: (id) => {
-            // The rest of the hour's issue lookups stay for the issue cards you open.
-            const budget = lookupBudget();
-            if (budget.used >= 150 && budget.freesAt) return Promise.reject(new LookupLimitError(budget.freesAt));
-            return lookUpIssue(id);
-          },
-          volume: (id) => get().meta.cv[String(id)],
-          fetchVolume: (id) => fetchVolume(key, id),
-          match: (seriesKey, volume) => {
-            // Matched (or unmatched) by hand while this ran: that choice stands.
-            const own = get().state.seriesOverrides[seriesKey];
-            if (gen !== sessionGen || own?.cvId || own?.noAutoMatch) return false;
-            linkVolume(seriesKey, volume);
-            return true;
-          },
-        },
-        { stop: () => gen !== sessionGen || opts?.stop?.() === true, onStep: opts?.onStep },
-      ).finally(() => {
-        tagMatching = null;
-        if (gen === sessionGen) rebuildNow();
-      });
-      return tagMatching;
-    },
-
-    setStorylineOrder(key, keys) {
-      updateLists((l) => ({ ...l, orders: { ...l.orders, [key]: { keys: keys ?? [], updatedAt: Date.now() } } }));
     },
 
     async saveNow() {

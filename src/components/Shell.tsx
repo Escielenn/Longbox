@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { reloadSafely, subscribeUpdate, updatePending } from '../lib/appUpdate';
 import { ago } from '../lib/format';
+import { isTextEntry } from '../lib/focus';
 import { APP_VERSION, versionLabel } from '../lib/version';
 import { justUpdated } from '../lib/whatsNew';
 import { navigate, routeHref, useLocation, type Route } from '../router';
 import { storeEvents, useStore } from '../store/store';
 import { Icon, Mark, type IconName } from './Icon';
-import { openWhatsNew } from './IssueSheet';
+import { openShortcuts, openWhatsNew } from './IssueSheet';
 import { toast } from './Toast';
 
 const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['name'][] }> = [
@@ -60,11 +61,16 @@ function SearchBox() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const typing = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-      if (e.key === '/' && !typing && !new URLSearchParams(window.location.hash.split('?')[1]).get('read')) {
+      const reading = !!new URLSearchParams(window.location.hash.split('?')[1]).get('read');
+      // Not while typing, reading (the reader has its own keys) or in a dialog.
+      if (isTextEntry(e.target) || reading || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '/') {
         e.preventDefault();
         input.current?.focus();
+      } else if (e.key === '?') {
+        // The reader has its own list of keys.
+        e.preventDefault();
+        openShortcuts();
       }
     };
     window.addEventListener('keydown', onKey);

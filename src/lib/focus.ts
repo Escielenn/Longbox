@@ -47,6 +47,16 @@ export function initialFocus(root: HTMLElement, content: HTMLElement | null): HT
   return null;
 }
 
+/** Whether keys typed here go into a field: a text box, a text area, a list to pick from, editable text. */
+export function isTextEntry(target: EventTarget | null): boolean {
+  const el = target instanceof HTMLElement ? target : null;
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable) return true;
+  if (el.tagName !== 'INPUT') return false;
+  const type = (el as HTMLInputElement).type;
+  return type !== 'checkbox' && type !== 'radio' && type !== 'range';
+}
+
 const PRESSABLE_ROLES = new Set(['button', 'radio', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'checkbox', 'switch', 'tab', 'option', 'link']);
 const ARROW_ROLES = new Set(['radio', 'slider', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'tab', 'option', 'spinbutton']);
 

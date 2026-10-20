@@ -40,6 +40,7 @@ interface DialogState {
   duplicates: boolean;
   names: boolean;
   whatsNew: boolean;
+  shortcuts: boolean;
   /** Issues on their way to a reading list, and what to call them. */
   addToList: { items: NewListItem[]; what: string } | null;
 }
@@ -53,6 +54,7 @@ const useDialogs = create<DialogState>(() => ({
   duplicates: false,
   names: false,
   whatsNew: false,
+  shortcuts: false,
   addToList: null,
 }));
 
@@ -64,6 +66,7 @@ export const openPublishers = () => useDialogs.setState({ publishers: true });
 export const openDuplicates = () => useDialogs.setState({ duplicates: true });
 export const openNameCleanup = () => useDialogs.setState({ names: true });
 export const openWhatsNew = () => useDialogs.setState({ whatsNew: true });
+export const openShortcuts = () => useDialogs.setState({ shortcuts: true });
 /** Add some of your comics to a reading list; `what` names them ("Saga No. 4", "Saga"). */
 export const openAddToList = (comics: Comic[], what: string) =>
   useDialogs.setState({ sheet: null, addToList: { items: listItemsForComics(comics, useStore.getState().library.seriesByKey), what } });
@@ -75,9 +78,10 @@ const DuplicatesDialog = lazy(() => import('./DuplicatesDialog').then((m) => ({ 
 const NamesDialog = lazy(() => import('./NamesDialog').then((m) => ({ default: m.NamesDialog })));
 const WhatsNewDialog = lazy(() => import('./WhatsNewDialog').then((m) => ({ default: m.WhatsNewDialog })));
 const AddToListDialog = lazy(() => import('./AddToListDialog').then((m) => ({ default: m.AddToListDialog })));
+const ShortcutsDialog = lazy(() => import('./ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })));
 
 export function DialogHost() {
-  const { sheet, editing, print, move, publishers, duplicates, names, whatsNew, addToList } = useDialogs();
+  const { sheet, editing, print, move, publishers, duplicates, names, whatsNew, shortcuts, addToList } = useDialogs();
   const library = useStore((s) => s.library);
   const editComic = editing ? library.byId.get(editing) : undefined;
   const printSeries = print ? library.seriesByKey.get(print.seriesKey) : undefined;
@@ -92,6 +96,7 @@ export function DialogHost() {
         {duplicates ? <DuplicatesDialog onClose={() => useDialogs.setState({ duplicates: false })} /> : null}
         {names ? <NamesDialog onClose={() => useDialogs.setState({ names: false })} /> : null}
         {whatsNew ? <WhatsNewDialog onClose={() => useDialogs.setState({ whatsNew: false })} /> : null}
+        {shortcuts ? <ShortcutsDialog onClose={() => useDialogs.setState({ shortcuts: false })} /> : null}
         {addToList ? <AddToListDialog items={addToList.items} what={addToList.what} onClose={() => useDialogs.setState({ addToList: null })} /> : null}
       </Suspense>
     </>

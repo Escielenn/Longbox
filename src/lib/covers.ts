@@ -16,126 +16,43 @@
  * can't give a cover at all (password-protected, not a comic) is noted in the
  * synced metadata so no device tries it again.
  */
-import { ArchiveClient, ArchiveWorkerError, backgroundArchive } from './archive/client';
 import { RangedSource } from './archive/bytes';
+import { ArchiveClient, ArchiveWorkerError, backgroundArchive } from './archive/client';
 import { ArchiveError, formatError } from './archive/errors';
 import type { PeekResult } from './archive/peek';
 import { parseComicInfo, type ComicInfo } from './comicInfo';
-import { AuthError } from './dropbox/auth';
+import { JobQueue, type Job } from './covers/jobQueue';
+import { makeThumbnail } from './covers/thumbnail';
 import { dropbox, DropboxError } from './dropbox/api';
+import { AuthError } from './dropbox/auth';
 import { bytes as formatBytes } from './format';
 import { getCachedArchive, getCoverBlob, kvGet, kvSet, listCoverHashes, putCoverBlob, removeCoverBlob } from './storage';
 import type { ComicMeta, FileEntry } from './types';
 
+export { JobQueue } from './covers/jobQueue';
+
 export const META_VERSION = 1;
+
 /** Version of the cover-making code. Bump it to retry files earlier code gave up on. */
 export const COVER_VERSION = 2;
-const THUMB_WIDTH = 360;
+
 const MAX_ACTIVE = 3;
+
 /** Whole files bigger than this aren't downloaded just for a cover. */
 const WHOLE_FILE_LIMIT = 200 * 1024 * 1024;
+
 /** Whole-file downloads made while browsing, per session. "Find missing covers" isn't limited. */
 const AUTO_WHOLE_BUDGET = 1536 * 1024 * 1024;
+
 const RETRY_DELAYS = [15_000, 60_000];
+
 /** Errors from the start of a file that the whole file wouldn't change. */
 const DEFINITE = new Set(['encrypted', 'unsupported-format', 'not-archive', 'empty']);
+
 /** Errors from the whole file that are the file's own problem. */
 const PERMANENT = new Set(['encrypted', 'unsupported-format', 'not-archive', 'empty', 'corrupt', 'unsupported-compression']);
 
 type Listener = (url: string | null) => void;
-
-interface Job {
-  file: FileEntry;
-  priority: number;
-  seq: number;
-  /** Asked for from Settings ("Find missing covers") rather than by a cover coming into view. */
-  manual: boolean;
-  attempts: number;
-}
-
-/**
- * Jobs waiting their turn, by file. A heap hands out the most urgent first
- * (highest priority, then the latest request: what's on screen now), so
- * queueing 30,000 covers costs a moment rather than seconds of frozen screen.
- * A bumped or cancelled job leaves a stale heap entry behind, skipped when it
- * comes up.
- */
-export class JobQueue {
-  private heap: Array<{ job: Job; seq: number }> = [];
-  private jobs = new Map<string, Job>();
-
-  get size(): number {
-    return this.jobs.size;
-  }
-
-  get(hash: string): Job | undefined {
-    return this.jobs.get(hash);
-  }
-
-  has(hash: string): boolean {
-    return this.jobs.has(hash);
-  }
-
-  values(): IterableIterator<Job> {
-    return this.jobs.values();
-  }
-
-  /** Add a job, or re-file one whose priority or seq changed. */
-  put(job: Job): void {
-    this.jobs.set(job.file.hash, job);
-    this.heap.push({ job, seq: job.seq });
-    this.up(this.heap.length - 1);
-  }
-
-  delete(hash: string): void {
-    this.jobs.delete(hash);
-    if (!this.jobs.size) this.heap = [];
-  }
-
-  take(): Job | undefined {
-    while (this.heap.length) {
-      const top = this.heap[0];
-      const last = this.heap.pop()!;
-      if (this.heap.length) {
-        this.heap[0] = last;
-        this.down(0);
-      }
-      const job = top.job;
-      if (this.jobs.get(job.file.hash) !== job || job.seq !== top.seq) continue; // stale
-      this.jobs.delete(job.file.hash);
-      return job;
-    }
-    return undefined;
-  }
-
-  private before(a: { job: Job; seq: number }, b: { job: Job; seq: number }): boolean {
-    return a.job.priority > b.job.priority || (a.job.priority === b.job.priority && a.seq > b.seq);
-  }
-
-  private up(i: number): void {
-    const h = this.heap;
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (!this.before(h[i], h[parent])) break;
-      [h[i], h[parent]] = [h[parent], h[i]];
-      i = parent;
-    }
-  }
-
-  private down(i: number): void {
-    const h = this.heap;
-    for (;;) {
-      const l = 2 * i + 1;
-      const r = l + 1;
-      let best = i;
-      if (l < h.length && this.before(h[l], h[best])) best = l;
-      if (r < h.length && this.before(h[r], h[best])) best = r;
-      if (best === i) return;
-      [h[i], h[best]] = [h[best], h[i]];
-      i = best;
-    }
-  }
-}
 
 interface CoverConfig {
   coversDir: string;
@@ -146,26 +63,44 @@ interface CoverConfig {
 }
 
 let config: CoverConfig | null = null;
+
 const urls = new Map<string, string>();
+
 const listeners = new Map<string, Set<Listener>>();
+
 const failed = new Set<string>();
+
 /** Why a cover couldn't be made, for Settings. */
 const reasons = new Map<string, string>();
+
 /** Covers being found or made from the start of the file. */
 const inflight = new Set<string>();
+
 /** Covers being made from a whole-file download, kept apart: the quick job that handed one over mustn't clear its mark. */
 const wholeInflight = new Set<string>();
+
 const queue = new JobQueue();
+
 const wholeQueue = new JobQueue();
+
 let active = 0;
+
 let wholeActive = 0;
+
 let seq = 0;
+
 let autoWholeBytes = 0;
+
 let remoteIndex: Set<string> | null = null;
+
 let remoteIndexLoading: Promise<void> | null = null;
+
 const uploadQueue: Array<{ hash: string; blob: Blob }> = [];
+
 let uploading = false;
+
 let batchTimer: ReturnType<typeof setTimeout> | null = null;
+
 const remoteBatch: Array<{ file: FileEntry; resolve: (blob: Blob | null) => void }> = [];
 
 export function configureCovers(c: CoverConfig) {
@@ -263,12 +198,16 @@ async function run(job: Job): Promise<void> {
   const { file } = job;
   if (await showCustomCover(file)) return;
   const local = await getCoverBlob(file.hash);
-  if (local) {
+  // Put right on another device since this one made or fetched its copy: the new one is shared.
+  const fixedAt = config?.getMeta(file.hash)?.coverAt;
+  const stale = !!local && !!fixedAt && (await fixedStamps()).get(file.hash) !== fixedAt;
+  if (local && !stale) {
     publish(file.hash, local);
     return;
   }
   if (navigator.onLine === false) {
-    if (job.manual) giveUp(file, 'Offline. Try again when you’re connected.', false);
+    if (local) publish(file.hash, local);
+    else if (job.manual) giveUp(file, 'Offline. Try again when you’re connected.', false);
     return;
   }
   await loadRemoteIndex();
@@ -276,9 +215,15 @@ async function run(job: Job): Promise<void> {
     const blob = await fetchRemoteCover(file);
     if (blob) {
       await putCoverBlob(file.hash, blob);
+      if (fixedAt) await setFixedStamp(file.hash, fixedAt);
       publish(file.hash, blob);
       return;
     }
+  }
+  // The new one couldn't be fetched: the old one does for now.
+  if (local) {
+    publish(file.hash, local);
+    return;
   }
   const known = config?.getMeta(file.hash);
   if (known?.noCover && known.noCover.v >= COVER_VERSION) {
@@ -305,9 +250,10 @@ async function coverFromStart(file: FileEntry): Promise<'done' | 'whole'> {
     if (err instanceof ArchiveError || err instanceof ArchiveWorkerError) return 'whole'; // the whole file may still open
     throw err;
   }
-  if (config && (peek.comicInfoXml || peek.pageCount)) {
+  if (config && (peek.comicInfoXml || peek.pageCount || peek.cover)) {
     const info: ComicInfo | null = peek.comicInfoXml ? parseComicInfo(peek.comicInfoXml) : null;
-    config.onMeta(file.hash, { v: META_VERSION, info, pages: peek.pageCount ?? undefined, scannedAt: Date.now() });
+    // The page the cover comes from, so opening the comic can tell whether it was the first one.
+    config.onMeta(file.hash, { v: META_VERSION, info, pages: peek.pageCount ?? undefined, scannedAt: Date.now(), coverFrom: peek.cover?.name });
   }
   if (peek.cover) {
     await storeCover(file.hash, peek.cover.bytes, peek.cover.mime);
@@ -345,6 +291,7 @@ function queueWhole(job: Job) {
 }
 
 let wholeWorker: ArchiveClient | null = null;
+
 let wholeIdle: ReturnType<typeof setTimeout> | null = null;
 
 /** A worker of its own, so a long unpack never holds up the quick covers, closed when idle to free memory. */
@@ -393,6 +340,7 @@ async function coverFromWholeFile(job: Job): Promise<void> {
     info: result.comicInfoXml ? parseComicInfo(result.comicInfoXml) : null,
     pages: result.pages,
     scannedAt: Date.now(),
+    coverFrom: result.name,
   });
   await storeCover(file.hash, result.bytes, result.mime);
 }
@@ -488,21 +436,92 @@ export async function clearCustomCover(file: FileEntry): Promise<void> {
   enqueue(file, 20, false);
 }
 
-/** Forget which custom covers this device has (another Dropbox account connected). */
+/** Forget which custom covers (and covers put right) this device has (another Dropbox account connected). */
 export function forgetCustomCovers(): void {
   customShown = null;
+  fixedShown = null;
 }
 
-/** After syncing: pick up cover images chosen (or dropped) on another device for covers already on screen. */
+/**
+ * After syncing: pick up cover images chosen (or dropped) on another device,
+ * and covers put right on another device, for covers already on screen.
+ */
 export async function refreshCustomCovers(files: FileEntry[]): Promise<void> {
   const stamps = await customStamps();
+  const fixed = await fixedStamps();
   for (const f of files) {
-    const at = config?.getMeta(f.hash)?.customCover;
-    if ((at ?? null) === (stamps.get(f.hash) ?? null) || !urls.has(f.hash)) continue;
+    if (!urls.has(f.hash)) continue;
+    const meta = config?.getMeta(f.hash);
+    const custom = (meta?.customCover ?? null) !== (stamps.get(f.hash) ?? null);
+    const putRight = !meta?.customCover && !!meta?.coverAt && fixed.get(f.hash) !== meta.coverAt;
+    if (!custom && !putRight) continue;
     urls.delete(f.hash);
     failed.delete(f.hash);
     enqueue(f, 5, false);
   }
+}
+
+// --- Covers put right on opening ---------------------------------------------
+
+let fixedShown: Map<string, number> | null = null;
+
+/** Which put-right cover (by when it was put right) this device has for each comic. */
+async function fixedStamps(): Promise<Map<string, number>> {
+  fixedShown ??= new Map(Object.entries((await kvGet<Record<string, number>>('fixedCovers')) ?? {}));
+  return fixedShown;
+}
+
+async function setFixedStamp(hash: string, at: number): Promise<void> {
+  const m = await fixedStamps();
+  m.set(hash, at);
+  await kvSet('fixedCovers', Object.fromEntries(m));
+}
+
+/** Whether a comic's cover may have come from another page than its first, now that the first is known. */
+export function coverNeedsFixing(hash: string, format: string, firstPage: string): boolean {
+  const meta = config?.getMeta(hash);
+  if (!config || meta?.customCover) return false;
+  // Noted: compare. Not noted: only a CBR's quick cover can have come from another page.
+  return meta?.coverFrom != null ? meta.coverFrom !== firstPage : format === 'rar4' || format === 'rar5';
+}
+
+/**
+ * The reader has a comic's first page. A cover made from another page (a CBR
+ * that keeps its cover after its pages, say) is made again from this one,
+ * here and for your other devices; a comic with no cover yet gets this one.
+ * A cover you chose stays.
+ */
+export async function settleCover(file: FileEntry, page: { name: string; blob: Blob; mime: string }, format: string): Promise<void> {
+  if (!config || config.getMeta(file.hash)?.customCover) return;
+  if (!coverNeedsFixing(file.hash, format, page.name)) {
+    if ((failed.has(file.hash) || !urls.has(file.hash)) && !(await getCoverBlob(file.hash))) {
+      await storeCover(file.hash, new Uint8Array(await page.blob.arrayBuffer()), page.mime);
+    }
+    return;
+  }
+  const blob = await makeThumbnail(new Uint8Array(await page.blob.arrayBuffer()), page.mime);
+  await putCoverBlob(file.hash, blob);
+  failed.delete(file.hash);
+  reasons.delete(file.hash);
+  publish(file.hash, blob);
+  const at = Date.now();
+  const meta = config.getMeta(file.hash);
+  // scannedAt moves too, because Longbox 1.5 merges the record on it.
+  const noted: ComicMeta = { ...(meta ?? { v: META_VERSION, info: null }), scannedAt: at, coverFrom: page.name };
+  if (!config.shareCovers()) {
+    // Right on this device; the others put theirs right when the comic opens there.
+    config.onMeta(file.hash, noted);
+    return;
+  }
+  try {
+    // Shared before it's noted, so a device that sees the note finds the new cover.
+    await dropbox.upload(remotePath(file.hash), blob, 'overwrite');
+    remoteIndex?.add(file.hash);
+  } catch {
+    return; // not shared yet: the next time the comic opens tries again
+  }
+  await setFixedStamp(file.hash, at);
+  config.onMeta(file.hash, { ...noted, coverAt: at });
 }
 
 // --- Failures ---------------------------------------------------------------
@@ -567,40 +586,6 @@ export async function storeCover(hash: string, bytes: Uint8Array, mime: string):
 export async function hasLocalCover(hash: string): Promise<boolean> {
   return urls.has(hash) || !!(await getCoverBlob(hash));
 }
-
-async function makeThumbnail(bytes: Uint8Array, mime: string): Promise<Blob> {
-  try {
-    return (await backgroundArchive.thumb(bytes, mime, THUMB_WIDTH)).blob;
-  } catch (err) {
-    if ((err as Error).message !== 'no-offscreen') throw err;
-    return thumbnailOnMainThread(bytes, mime);
-  }
-}
-
-async function thumbnailOnMainThread(bytes: Uint8Array, mime: string): Promise<Blob> {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
-  try {
-    const img = new Image();
-    img.decoding = 'async';
-    img.src = url;
-    await img.decode();
-    const wrap = img.naturalWidth > img.naturalHeight * 1.15;
-    const sx = wrap ? Math.floor(img.naturalWidth / 2) : 0;
-    const sw = img.naturalWidth - sx;
-    const scale = Math.min(1, THUMB_WIDTH / sw);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(sw * scale);
-    canvas.height = Math.round(img.naturalHeight * scale);
-    const g = canvas.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(img, sx, 0, sw, img.naturalHeight, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Thumbnail failed'))), 'image/jpeg', 0.82));
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-// --- Shared cover cache in Dropbox ------------------------------------------
 
 function remotePath(hash: string) {
   return `${config?.coversDir ?? '/Apps/Longbox/covers'}/${hash}.jpg`;
@@ -680,9 +665,13 @@ export function forgetCovers(): void {
 
 /** Load every locally cached cover for the given hashes into memory right away. */
 export async function warmCovers(hashes: string[]): Promise<void> {
+  const fixed = await fixedStamps();
   await Promise.all(
     hashes.map(async (h) => {
       if (urls.has(h)) return;
+      // Put right on another device since: left to the queue, which fetches the new one.
+      const at = config?.getMeta(h)?.coverAt;
+      if (at && fixed.get(h) !== at) return;
       const blob = await getCoverBlob(h);
       if (blob) publish(h, blob);
     }),
@@ -711,6 +700,7 @@ interface Bulk extends BulkProgress {
 }
 
 let bulk: Bulk | null = null;
+
 const bulkListeners = new Set<(p: BulkProgress | null) => void>();
 
 function bulkSnapshot(): BulkProgress | null {

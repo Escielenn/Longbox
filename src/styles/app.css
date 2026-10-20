@@ -2891,6 +2891,11 @@ ul.sheet-bookmarks,
   overflow-y: auto;
 }
 
+/* A dialog with only text in it (Keyboard shortcuts) takes focus to scroll: its ring sits inside. */
+.modal-content:focus-visible {
+  outline-offset: -3px;
+}
+
 .modal-foot {
   display: flex;
   align-items: center;
@@ -3653,6 +3658,29 @@ body.reading .toast-host {
 
 .reader-keys kbd {
   border-color: rgba(255, 255, 255, 0.35);
+}
+
+.reader-shortcuts .key-row dd {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.reader-shortcuts kbd {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.reader-goto {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  background: rgba(22, 24, 30, 0.95);
+  color: #f1eee6;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 14px;
+  pointer-events: none;
 }
 
 .reader-grid {
@@ -5340,4 +5368,56 @@ a.order-title:hover {
 .whats-new-earlier h3 {
   margin: 14px 0 8px;
   font-size: 15px;
+}
+
+.whats-new-group + .whats-new-group {
+  margin-top: 14px;
+}
+
+.whats-new-heading {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.whats-new-earlier .whats-new-heading {
+  font-size: 12px;
+}
+
+/* ---------- Keyboard shortcuts ---------- */
+
+.key-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.key-row {
+  display: grid;
+  grid-template-columns: minmax(8em, max-content) 1fr;
+  gap: 4px 16px;
+  align-items: baseline;
+}
+
+.key-row dt {
+  white-space: nowrap;
+}
+
+.key-row dd {
+  margin: 0;
+}
+
+.key-or {
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.shortcuts h3 {
+  margin: 20px 0 10px;
+  font-size: 15px;
+}
+
+.shortcuts h3:first-of-type {
+  margin-top: 0;
 }

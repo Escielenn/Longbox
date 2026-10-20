@@ -1,304 +1,27 @@
-import { useEffect, useState } from 'react';
 import { FolderPicker } from '../components/FolderPicker';
-import { openDuplicates, openNameCleanup, openPublishers, openWhatsNew } from '../components/IssueSheet';
 import { Icon } from '../components/Icon';
+import { openDuplicates, openNameCleanup, openPublishers, openShortcuts, openWhatsNew } from '../components/IssueSheet';
 import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
-import { runComicVineSelfTest, selfTestReport, type CheckStatus, type SelfTestCheck } from '../lib/cvSelfTest';
-import { clearLookupProgress, lookupBudget, lookUpIssues, stopLookups } from '../lib/cvDetails';
-import { diagnosticsReport, namesToScrub } from '../lib/diagnosticsReport';
-import { pausedText, useLookupProgress } from '../hooks/useLookups';
-import { bulkProgress, countCovers, findMissingCovers, forgetCovers, stopFindingCovers, subscribeBulk, type BulkProgress } from '../lib/covers';
 import { configuredAppKey } from '../lib/dropbox/auth';
 import { ago, bytes, plural } from '../lib/format';
 import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
-import { clearOffline, offlineUsage, removeOffline, stopOfflineDownloads, subscribeOfflineChanges, type OfflineUsage } from '../lib/offline';
-import { archiveCacheUsage, clearArchives, clearCovers } from '../lib/storage';
-import { useOfflineProgress } from '../components/OfflineControls';
+import { archiveCacheUsage, clearArchives } from '../lib/storage';
 import type { ThemeChoice } from '../lib/types';
 import { APP_VERSION, versionLabel } from '../lib/version';
 import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
+import { ComicVineSelfTest } from './settings/ComicVineSelfTest';
+import { CoversSection } from './settings/CoversSection';
+import { IssueDetails } from './settings/IssueDetails';
+import { OfflineSection } from './settings/OfflineSection';
+import { SyncedFiles } from './settings/SyncedFiles';
+import { Choice, Section } from './settings/common';
+import { copyDiagnostics } from './settings/diagnostics';
+import { useEffect, useState } from 'react';
 
-function Section({ title, children, description }: { title: string; description?: string; children: React.ReactNode }) {
-  return (
-    <section className="settings-section">
-      <div className="settings-label">
-        <h2>{title}</h2>
-        {description ? <p className="muted">{description}</p> : null}
-      </div>
-      <div className="settings-body">{children}</div>
-    </section>
-  );
-}
-
-function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; label: string }) {
-  return (
-    <div className="segmented" role="radiogroup" aria-label={label}>
-      {options.map(([v, text]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} className={value === v ? 'is-on' : ''} onClick={() => onChange(v)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-const PROBLEMS_SHOWN = 40;
-
-/** Comics downloaded for offline reading: the space they may use, what's kept, and the download under way. */
-function OfflineSection() {
-  const budget = useStore((s) => s.local.offlineMB);
-  const setLocal = useStore((s) => s.setLocal);
-  const progress = useOfflineProgress();
-  const [usage, setUsage] = useState<OfflineUsage | null>(null);
-  useEffect(() => {
-    let live = true;
-    const refresh = () => void offlineUsage().then((u) => live && setUsage(u));
-    refresh();
-    const off = subscribeOfflineChanges(refresh);
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-  const options = [500, 1000, 2000, 4000, 8000];
-  if (!options.includes(budget)) options.push(budget);
-  return (
-    <Section
-      title="Offline reading"
-      description="Series, storylines and reading lists you download (from their ⋯ menus) stay on this device until you remove them, for reading with no connection."
-    >
-      <label className="field">
-        <span>Space for offline reading</span>
-        <select className="select" value={budget} onChange={(e) => setLocal({ offlineMB: parseInt(e.target.value, 10) })}>
-          {options
-            .sort((a, b) => a - b)
-            .map((mb) => (
-              <option key={mb} value={mb}>
-                Up to {mb < 1000 ? `${mb} MB` : `${+(mb / 1000).toFixed(1)} GB`}
-              </option>
-            ))}
-        </select>
-      </label>
-      {progress ? (
-        <div className="settings-row">
-          <div>
-            {/* Read out as it changes: so only what's worth hearing, not every percent. */}
-            <div role="status">
-              <strong>{progress.paused ? 'Waiting for a connection' : `Downloading${progress.label ? ` ${progress.label}` : ''}`}</strong>
-              <div className="muted">
-                {plural(progress.waiting, 'issue')} to go
-                {progress.error ? `. One couldn’t be downloaded: ${progress.error}` : ''}
-              </div>
-            </div>
-            {progress.total && !progress.paused ? (
-              <span className="storyline-bar" aria-hidden="true">
-                <span style={{ width: `${Math.round((progress.loaded / progress.total) * 100)}%` }} />
-              </span>
-            ) : null}
-          </div>
-          <button type="button" className="button" onClick={stopOfflineDownloads}>
-            Stop
-          </button>
-        </div>
-      ) : null}
-      {usage?.groups.length ? (
-        <ul className="offline-groups">
-          {usage.groups.map((g) => (
-            <li key={g.key} className="settings-row">
-              <div>
-                <strong>{g.label}</strong>
-                <div className="muted">
-                  {g.key.startsWith('series:') ? 'Series' : g.key.startsWith('storyline:') ? 'Storyline' : 'Reading list'} · {plural(g.count, 'issue')}, {bytes(g.bytes)}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="button button-small"
-                aria-label={`Remove ${g.label} from this device`}
-                onClick={() => void removeOffline(g.key).then(() => toast(`${g.label} taken off this device`))}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">Nothing downloaded for offline reading yet.</p>
-      )}
-      {usage?.count ? (
-        <>
-          <p className="muted">
-            {plural(usage.count, 'comic')} kept, {bytes(usage.bytes)} of {budget < 1000 ? `${budget} MB` : `${+(budget / 1000).toFixed(1)} GB`}.
-          </p>
-          <div className="button-row">
-            <button
-              type="button"
-              className="button"
-              onClick={() => void clearOffline().then(() => toast('Offline copies removed from this device'))}
-            >
-              Remove all offline copies
-            </button>
-          </div>
-        </>
-      ) : null}
-    </Section>
-  );
-}
-
-/** Put the diagnostics report on the clipboard. */
-async function copyDiagnostics(): Promise<void> {
-  const st = useStore.getState();
-  const lib = st.library;
-  const usage = await archiveCacheUsage().catch(() => ({ count: 0, bytes: 0 }));
-  const covers = await countCovers(st.files).catch(() => null);
-  const text = await diagnosticsReport({
-    version: APP_VERSION,
-    phase: st.phase,
-    library: {
-      files: st.files.length,
-      comics: lib.comics.length,
-      series: lib.series.length,
-      matchedSeries: lib.series.filter((s) => s.cvId).length,
-      storylines: lib.storylines.length,
-      characters: lib.characters.length,
-      bookmarks: Object.values(st.collection.bookmarks).filter((b) => !b.deleted).length,
-    },
-    folders: st.state.settings.roots.length,
-    sync: st.sync,
-    scan: { running: st.scan.running, error: st.scan.error, lastScan: st.scan.lastScan },
-    comicvine: { hasKey: !!st.state.settings.comicvineKey, issueDetails: Object.keys(st.meta.cvIssues ?? {}).length, lookupsThisHour: lookupBudget().used },
-    cache: { archives: usage.count, archiveBytes: usage.bytes, archiveBudgetMB: st.local.archiveCacheMB, coversHave: covers?.have ?? null, coversTotal: covers?.total ?? null },
-    knownNames: namesToScrub(st.files, st.state.settings.roots),
-  });
-  try {
-    await navigator.clipboard.writeText(text);
-    toast('Diagnostics copied');
-  } catch {
-    toast('Couldn’t reach the clipboard here', 'error');
-  }
-}
-
-function CoversSection() {
-  const files = useStore((s) => s.files);
-  const shareCovers = useStore((s) => s.local.shareCovers);
-  const setLocal = useStore((s) => s.setLocal);
-  const [counts, setCounts] = useState<{ have: number; total: number } | null>(null);
-  const [progress, setProgress] = useState<BulkProgress | null>(() => bulkProgress());
-  const [cleared, setCleared] = useState(0);
-
-  // Progress shows once a second at most (and at once when the run ends): a run over thousands of
-  // comics would otherwise redraw this section, and recount covers, for every cover made.
-  useEffect(() => {
-    let last = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let latest: BulkProgress | null = null;
-    const flush = () => {
-      timer = null;
-      last = Date.now();
-      setProgress(latest);
-    };
-    const unsubscribe = subscribeBulk((p) => {
-      latest = p;
-      if (!p?.running) {
-        if (timer) clearTimeout(timer);
-        flush();
-      } else if (Date.now() - last >= 1000) flush();
-      else if (!timer) timer = setTimeout(flush, 1000 - (Date.now() - last));
-    });
-    return () => {
-      unsubscribe();
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
-  useEffect(() => {
-    let live = true;
-    void countCovers(files).then((c) => live && setCounts(c));
-    return () => {
-      live = false;
-    };
-  }, [files, progress?.done, progress?.running, cleared]);
-
-  const running = !!progress?.running;
-  const missing = counts ? counts.total - counts.have : 0;
-  const problems = progress?.problems ?? [];
-
-  return (
-    <Section title="Covers" description="A comic’s cover is its first page. Covers are made as you browse and kept on this device.">
-      <p>
-        {counts
-          ? counts.total === 0
-            ? 'No comics yet.'
-            : missing
-              ? `${counts.have.toLocaleString()} of ${plural(counts.total, 'comic')} have covers on this device.`
-              : `All ${plural(counts.total, 'comic')} have covers on this device.`
-          : 'Counting covers'}
-      </p>
-      {running && progress ? (
-        <div className="cover-run" role="status">
-          <div className="meter" role="progressbar" aria-label="Covers made" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
-            <span style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` }} />
-          </div>
-          <p className="muted">
-            Making covers: {progress.done.toLocaleString()} of {progress.total.toLocaleString()}. You can leave this page; it carries on.
-          </p>
-          <div className="button-row">
-            <button type="button" className="button" onClick={stopFindingCovers}>
-              Stop
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="button-row">
-            <button type="button" className="button" disabled={!missing} onClick={() => void findMissingCovers(files)}>
-              <Icon name="sync" size={18} /> Find missing covers
-            </button>
-            <button
-              type="button"
-              className="button"
-              onClick={async () => {
-                await clearCovers();
-                forgetCovers();
-                setCleared((n) => n + 1);
-                toast('Cover thumbnails cleared. They’ll reload as you browse.');
-              }}
-            >
-              Clear covers
-            </button>
-          </div>
-          {missing && !progress ? (
-            <p className="muted">Finds or makes the rest, behind whatever you’re looking at. A few comics need downloading in full; they go one at a time.</p>
-          ) : null}
-          {progress && progress.total > 0 ? (
-            <p className="muted">
-              Made {plural(progress.made, 'cover')}
-              {problems.length ? `. ${plural(problems.length, 'comic')} couldn’t give one:` : '.'}
-            </p>
-          ) : null}
-        </>
-      )}
-      {problems.length ? (
-        <ul className="cover-problems">
-          {problems.slice(0, PROBLEMS_SHOWN).map((p) => (
-            <li key={p.hash}>
-              <strong title={p.path}>{p.name}</strong>
-              <span>{p.reason}</span>
-            </li>
-          ))}
-          {problems.length > PROBLEMS_SHOWN ? <li className="muted">and {plural(problems.length - PROBLEMS_SHOWN, 'more')}</li> : null}
-        </ul>
-      ) : null}
-      <label className="check">
-        <input type="checkbox" checked={shareCovers} onChange={(e) => setLocal({ shareCovers: e.target.checked })} />
-        <span>Save cover thumbnails to Dropbox so other devices skip making them</span>
-      </label>
-    </Section>
-  );
-}
-
+/** Settings: folders, look, reader, covers, offline reading, ComicVine, sync and about. */
 export function SettingsView() {
   const s = useStore();
   const [picking, setPicking] = useState(false);
@@ -343,6 +66,7 @@ export function SettingsView() {
           Reading progress, corrections and run settings are saved to <code>{STATE_DIR}</code> so every device you use shares them. Last saved{' '}
           {ago(s.sync.lastSaved)}. Disconnecting clears this account’s library from this device; it stays in your Dropbox.
         </p>
+        <SyncedFiles />
         {s.sync.status === 'error' && s.sync.error ? (
           <p className="notice notice-error" role="alert">
             <Icon name="alert" size={18} /> Couldn’t save to Dropbox: {s.sync.error}
@@ -604,6 +328,15 @@ export function SettingsView() {
         </div>
         <div className="settings-row">
           <div>
+            <strong>Keyboard shortcuts</strong>
+            <div className="muted">Every key, in Longbox and in the reader. Press ? anywhere to see them.</div>
+          </div>
+          <button type="button" className="button" onClick={openShortcuts}>
+            Shortcuts
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
             <strong>Diagnostics</strong>
             <div className="muted">
               How Longbox is doing on this device: sizes, syncing and recent problems, with file and folder names, keys and email addresses taken out. Paste it
@@ -615,9 +348,8 @@ export function SettingsView() {
           </button>
         </div>
         <p className="muted">
-          Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search. In the
-          reader, arrow keys turn pages, <kbd>Esc</kbd> brings back the controls (press it again to leave full screen), <kbd>F</kbd> goes full screen,{' '}
-          <kbd>D</kbd> switches one or two pages, and <kbd>M</kbd> flips reading direction.
+          Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search, and{' '}
+          <kbd>?</kbd> for every keyboard shortcut.
         </p>
         {!configuredAppKey() ? (
           <button type="button" className="button button-quiet" onClick={() => useStore.setState({ phase: 'setup' })}>
@@ -660,139 +392,6 @@ export function SettingsView() {
           }
         />
       </Modal>
-    </div>
-  );
-}
-
-/** Look up every matched issue on ComicVine, within its hourly limit. */
-function IssueDetails() {
-  const comics = useStore((s) => s.library.comics);
-  const cvKey = useStore((s) => s.state.settings.comicvineKey);
-  const progress = useLookupProgress();
-  const matched = comics.filter((c) => c.cvIssueId);
-  const todo = matched.filter((c) => !c.cvDetail);
-  if (!cvKey) return <p className="muted">Add a ComicVine key above first.</p>;
-  if (!matched.length) return <p className="muted">Match a series on ComicVine (from its page’s menu) and its issues can be looked up here.</p>;
-  return (
-    <div className="settings-stack">
-      <p>
-        {(matched.length - todo.length).toLocaleString()} of {plural(matched.length, 'issue')} in matched series have their details.
-      </p>
-      {progress?.running ? (
-        <div className="cover-run" role="status">
-          <span>
-            Looking up {progress.done.toLocaleString()} of {progress.total.toLocaleString()}
-            {progress.failed ? `, ${progress.failed} failed` : ''}
-            {progress.pausedUntil ? `. ${pausedText(progress)}.` : ''}
-          </span>
-          <button type="button" className="button button-small" onClick={stopLookups}>
-            Stop
-          </button>
-        </div>
-      ) : (
-        <div className="button-row">
-          {todo.length ? (
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                clearLookupProgress();
-                lookUpIssues(todo.map((c) => c.cvIssueId!));
-              }}
-            >
-              Look up {plural(todo.length, 'issue')}
-            </button>
-          ) : null}
-          {progress && !progress.running ? (
-            <span className="muted">
-              {progress.error ? progress.error : `Looked up ${progress.done.toLocaleString()}${progress.failed ? `, ${progress.failed} failed` : ''}.`}
-            </span>
-          ) : null}
-        </div>
-      )}
-      <p className="muted">
-        ComicVine allows about 200 issue lookups an hour, so a big library fills in over a few hours while Longbox is open. The issue cards you open
-        are looked up first.
-      </p>
-    </div>
-  );
-}
-
-const STATUS_WORDS: Record<CheckStatus, string> = { running: 'Checking', ok: 'Works', problem: 'Problem', info: 'Result', skipped: 'Skipped' };
-
-/** Runs the ComicVine checks with your key and shows what came back, ready to copy. */
-function ComicVineSelfTest() {
-  const key = useStore((s) => s.state.settings.comicvineKey);
-  const cv = useStore((s) => s.meta.cv);
-  const arcs = useStore((s) => s.meta.arcs);
-  const [checks, setChecks] = useState<SelfTestCheck[] | null>(null);
-  const [running, setRunning] = useState(false);
-  if (!key) return null;
-
-  const run = async () => {
-    setRunning(true);
-    // Your own biggest matched series and a storyline you've added, when there are any.
-    const volume = Object.values(cv).sort((a, b) => b.issues.length - a.issues.length)[0];
-    const arc = Object.values(arcs ?? {}).find((a) => !a.hidden);
-    try {
-      await runComicVineSelfTest(key, { volumeId: volume?.id, arcId: arc?.id }, setChecks);
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  const copy = async () => {
-    if (!checks) return;
-    try {
-      await navigator.clipboard.writeText(selfTestReport(checks, APP_VERSION));
-      toast('Results copied');
-    } catch {
-      toast('Couldn’t copy. Select the results and copy them instead.', 'error');
-    }
-  };
-
-  return (
-    <div className="self-test">
-      <div className="button-row">
-        <button type="button" className="button" disabled={running} onClick={() => void run()}>
-          <Icon name="sync" size={18} /> {running ? 'Testing ComicVine' : checks ? 'Test again' : 'Test ComicVine'}
-        </button>
-        {checks && !running ? (
-          <button type="button" className="button" onClick={() => void copy()}>
-            <Icon name="copy" size={18} /> Copy results
-          </button>
-        ) : null}
-      </div>
-      {checks ? (
-        <ol className="self-test-list" aria-live="polite">
-          {checks.map((c) => (
-            <li key={c.id} className={`self-test-item is-${c.status}`}>
-              <span className="self-test-mark" aria-hidden="true">
-                {c.status === 'ok' ? <Icon name="check" size={16} strokeWidth={2.4} /> : c.status === 'problem' ? <Icon name="alert" size={16} /> : c.status === 'running' ? <Icon name="sync" size={16} /> : <Icon name="more" size={16} />}
-              </span>
-              <div>
-                <strong>{c.label}</strong>
-                <span className="visually-hidden">: {STATUS_WORDS[c.status]}.</span>
-                <p>{c.summary}</p>
-                {c.details.length ? (
-                  <details>
-                    <summary>What came back</summary>
-                    <ul>
-                      {c.details.map((d) => (
-                        <li key={d}>
-                          <code>{d}</code>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="muted">Checks the ComicVine lookups Longbox depends on, with your key. It uses about eight of ComicVine’s hourly lookups.</p>
-      )}
     </div>
   );
 }

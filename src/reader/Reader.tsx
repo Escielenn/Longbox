@@ -1,60 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StarInput, ratingText } from '../components/Collection';
+import { ratingText, StarInput } from '../components/Collection';
 import { Icon } from '../components/Icon';
 import { toast, ToastHost } from '../components/Toast';
 import { coverUrl } from '../lib/covers';
-import { keyBelongsToControl, rememberFocus } from '../lib/focus';
-import { bytes, issueLabel } from '../lib/format';
+import { isTextEntry, keyBelongsToControl } from '../lib/focus';
+import { issueLabel } from '../lib/format';
 import { gapLabel, nextInStoryline, type Comic, type Series } from '../lib/library';
 import { clearReaderPage, closeReader, readerOpenedFrom, replaceReader, routeHref, useLocation } from '../router';
-import { useStore, type FitMode, type LayoutMode, type ReaderPrefs } from '../store/store';
+import { useStore, type FitMode } from '../store/store';
 import { computeViews, viewIndexOf, type PageDims } from './layout';
+import { PageGrid } from './parts/PageGrid';
+import { ReaderLoading } from './parts/ReaderLoading';
+import { ReaderSettings } from './parts/ReaderSettings';
+import { useViewport, useWakeLock } from './parts/hooks';
+import { ContinuousPages, MAX_ZOOM, NO_ZOOM, PageImage, type Zoom } from './parts/pages';
 import { cancelPrefetches, prefetchComic } from './prefetch';
-import { useComicArchive, type LoadedPage } from './useComicArchive';
+import { readerAction } from './keys';
+import { ReaderKeys } from './parts/ReaderKeys';
+import { useComicArchive } from './useComicArchive';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-const MAX_ZOOM = 5;
 
-interface Zoom {
-  s: number;
-  x: number;
-  y: number;
-}
-const NO_ZOOM: Zoom = { s: 1, x: 0, y: 0 };
-
-function useViewport() {
-  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
-  useEffect(() => {
-    const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
-  }, []);
-  return size;
-}
-
-function useWakeLock(active: boolean) {
-  useEffect(() => {
-    if (!active || !('wakeLock' in navigator)) return;
-    let lock: WakeLockSentinel | null = null;
-    let cancelled = false;
-    const acquire = () => {
-      navigator.wakeLock
-        .request('screen')
-        .then((l) => {
-          if (cancelled) void l.release();
-          else lock = l;
-        })
-        .catch(() => undefined);
-    };
-    acquire();
-    const onVis = () => document.visibilityState === 'visible' && acquire();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onVis);
-      void lock?.release().catch(() => undefined);
-    };
-  }, [active]);
-}
 
 function nextInSeries(series: Series | undefined, comic: Comic): { next: Comic | null; skipped: string[] } {
   if (!series) return { next: null, skipped: [] };
@@ -110,7 +75,9 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const [page, setPage] = useState(startPage);
   const [ended, setEnded] = useState(false);
   const [chrome, setChrome] = useState(true);
-  const [panel, setPanel] = useState<'settings' | 'grid' | null>(null);
+  const [panel, setPanel] = useState<'settings' | 'grid' | 'keys' | null>(null);
+  /** A page number being typed, to go to on Enter. */
+  const [typed, setTyped] = useState<string | null>(null);
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   const [fullscreen, setFullscreen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -348,9 +315,40 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // A page number being typed: Enter goes there, Backspace takes a digit off, Escape
+      // lets it go. Ahead of the focused control, so Enter doesn't press the button
+      // that happens to have focus.
+      if (typed != null && !isTextEntry(e.target)) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const n = parseInt(typed, 10);
+          if (n >= 1 && n <= pageCount) {
+            goTo(n - 1);
+            conceal();
+            setTyped(null);
+          }
+          return;
+        }
+        if (e.key === 'Backspace') {
+          e.preventDefault();
+          setTyped((t) => (t && t.length > 1 ? t.slice(0, -1) : null));
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setTyped(null);
+          return;
+        }
+      }
       // Space on a button, arrows in the options or on the page slider, typing in a field:
       // those keys belong to the control, not to turning pages.
       if (keyBelongsToControl(e)) return;
+      // Digits start (or add to) a page number to go to.
+      if (/^[0-9]$/.test(e.key) && ready && pageCount > 1) {
+        e.preventDefault();
+        setTyped((t) => `${t ?? ''}${e.key}`.replace(/^0+/, '').slice(0, 4) || (t ?? null));
+        return;
+      }
       // Turning pages keeps the controls hidden (and puts them away if they were up).
       const next = () => {
         go(1);
@@ -360,23 +358,22 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
         go(-1);
         conceal();
       };
-      switch (e.key) {
-        case 'ArrowRight':
+      switch (readerAction(e.key)) {
+        case 'right':
           if (!continuous) {
             e.preventDefault();
             if (rtl) prev();
             else next();
           }
           break;
-        case 'ArrowLeft':
+        case 'left':
           if (!continuous) {
             e.preventDefault();
             if (rtl) next();
             else prev();
           }
           break;
-        case 'PageDown':
-        case ' ': {
+        case 'forward': {
           if (continuous) break;
           const st = stageRef.current;
           if (st && st.scrollHeight - st.clientHeight - st.scrollTop > 8 && !e.shiftKey) {
@@ -392,49 +389,45 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           }
           break;
         }
-        case 'PageUp':
+        case 'back':
           if (!continuous) {
             e.preventDefault();
             prev();
           }
           break;
-        case 'Home':
+        case 'first':
           e.preventDefault();
           goTo(0);
           conceal();
           break;
-        case 'End':
+        case 'last':
           e.preventDefault();
           goTo(Math.max(0, pageCount - 1));
           conceal();
           break;
-        case 'f':
-        case 'F':
+        case 'fullscreen':
           toggleFullscreen();
           break;
-        case 'd':
-        case 'D':
+        case 'spread':
           setReaderPrefs({ layout: double ? 'single' : 'double', continuous: false });
           break;
-        case 'm':
-        case 'M':
+        case 'direction':
           toggleDirection();
           break;
-        case 'z':
-        case 'Z':
-        case 'w':
-        case 'W':
+        case 'fit':
           cycleFit();
           break;
-        case 'g':
-        case 'G':
+        case 'pages':
           setPanel((p) => (p === 'grid' ? null : 'grid'));
           break;
-        case 'b':
-        case 'B':
+        case 'bookmark':
           if (ready) toggleMark();
           break;
-        case 'Escape':
+        case 'help':
+          e.preventDefault();
+          setPanel((p) => (p === 'keys' ? null : 'keys'));
+          break;
+        case 'escape':
           // One step back each time: close a panel, undo zoom, show the controls,
           // leave full screen, then close the reader.
           if (e.repeat) return; // held down: the browser takes it out of full screen
@@ -453,7 +446,14 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark]);
+  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark, typed]);
+
+  // A typed page number that goes nowhere for a few seconds is let go.
+  useEffect(() => {
+    if (typed == null) return;
+    const t = setTimeout(() => setTyped(null), 4000);
+    return () => clearTimeout(t);
+  }, [typed]);
 
   // Touch, pen and mouse: taps on the edges turn pages, the middle shows the controls,
   // swipes turn pages, pinch and double-tap zoom.
@@ -780,6 +780,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
         />
       ) : null}
 
+      {panel === 'keys' ? <ReaderKeys onClose={() => setPanel(null)} /> : null}
+
       {panel === 'grid' && ready ? (
         <PageGrid
           pageCount={pageCount}
@@ -793,6 +795,20 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           }}
           onClose={() => setPanel(null)}
         />
+      ) : null}
+
+      {typed != null ? (
+        <div className="reader-goto" role="status">
+          {Number(typed) >= 1 && Number(typed) <= pageCount ? (
+            <>
+              Page <strong>{typed}</strong> of {pageCount}: Enter to go there
+            </>
+          ) : (
+            <>
+              No page {typed}: this issue has {pageCount}
+            </>
+          )}
+        </div>
       ) : null}
 
       {/* Full screen shows only the reader, so it needs its own toasts (a bookmark, say). */}
@@ -871,379 +887,6 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           </div>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-function PageImage({ page, index, pageCount, extract }: { page: LoadedPage | null; index: number; pageCount: number; extract: { done: number; total: number } | null }) {
-  if (!page) {
-    return (
-      <div className="page-wait" aria-label={`Page ${index + 1} loading`}>
-        <span className="spinner" aria-hidden="true" />
-        {extract && extract.done < extract.total ? (
-          <span className="page-wait-text">
-            Unpacking {extract.done} of {extract.total}
-          </span>
-        ) : null}
-      </div>
-    );
-  }
-  const wide = page.width > page.height * 1.05;
-  return (
-    <img
-      className={`page-img${wide ? ' is-wide' : ''}`}
-      src={page.url}
-      alt={`Page ${index + 1} of ${pageCount}`}
-      draggable={false}
-      decoding="async"
-      width={page.width || undefined}
-      height={page.height || undefined}
-    />
-  );
-}
-
-function ReaderLoading({
-  status,
-  cover,
-  title,
-  fileSize,
-  onConfirm,
-}: {
-  status: ReturnType<typeof useComicArchive>['status'];
-  cover: string | undefined;
-  title: string;
-  fileSize: number;
-  onConfirm: () => void;
-}) {
-  return (
-    <div className="reader-loading">
-      {cover ? <img className="reader-loading-cover" src={cover} alt="" /> : null}
-      <div className="reader-message" role="status">
-        <h2>{title}</h2>
-        {status.phase === 'downloading' ? (
-          <>
-            <div className="meter meter-light" role="progressbar" aria-valuemin={0} aria-valuemax={status.total || fileSize} aria-valuenow={status.loaded}>
-              <span style={{ width: `${Math.round((status.loaded / Math.max(1, status.total || fileSize)) * 100)}%` }} />
-            </div>
-            <p>
-              Downloading {bytes(status.loaded)} of {bytes(status.total || fileSize)}
-            </p>
-          </>
-        ) : status.phase === 'confirm' ? (
-          <>
-            <p>
-              This comic is {bytes(status.size)}. Opening a file this big can take more memory than a phone browser allows, which may close the tab. It’s
-              safer on a computer.
-            </p>
-            <div className="button-row">
-              <button type="button" className="button button-primary" onClick={onConfirm} autoFocus>
-                Open anyway
-              </button>
-              <button type="button" className="button" onClick={closeReader}>
-                Cancel
-              </button>
-            </div>
-          </>
-        ) : status.phase === 'error' ? (
-          <>
-            <p className="reader-error">{status.message}</p>
-            <div className="button-row">
-              <button type="button" className="button" onClick={() => window.location.reload()}>
-                Try again
-              </button>
-              <button type="button" className="button" onClick={closeReader}>
-                Close
-              </button>
-            </div>
-          </>
-        ) : (
-          <p>Opening</p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** A reader panel takes focus when it opens and hands it back to its button when it closes. */
-function usePanelFocus(ref: React.RefObject<HTMLDivElement | null>, first: string) {
-  useEffect(() => {
-    const restore = rememberFocus();
-    const panel = ref.current;
-    (panel?.querySelector<HTMLElement>(first) ?? panel?.querySelector<HTMLElement>('button'))?.focus();
-    return () => {
-      setTimeout(restore, 0);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-}
-
-function ReaderSettings({
-  prefs,
-  rtl,
-  onPrefs,
-  onDirection,
-  onClose,
-}: {
-  prefs: ReaderPrefs;
-  rtl: boolean;
-  onPrefs: (p: Partial<ReaderPrefs>) => void;
-  onDirection: () => void;
-  onClose: () => void;
-}) {
-  const layouts: Array<[LayoutMode | 'continuous', string]> = [
-    ['auto', 'Auto'],
-    ['single', 'One page'],
-    ['double', 'Two pages'],
-    ['continuous', 'Scroll'],
-  ];
-  const fits: Array<[FitMode, string]> = [
-    ['page', 'Page'],
-    ['width', 'Width'],
-    ['height', 'Height'],
-    ['original', 'Actual'],
-  ];
-  const activeLayout = prefs.continuous ? 'continuous' : prefs.layout;
-  const ref = useRef<HTMLDivElement>(null);
-  usePanelFocus(ref, '[role="radio"][aria-checked="true"]');
-  return (
-    <div ref={ref} className="reader-panel" role="dialog" aria-label="Reading options">
-      <div className="reader-panel-head">
-        <h2>Reading options</h2>
-        <button type="button" className="reader-btn" onClick={onClose} aria-label="Close options">
-          <Icon name="close" />
-        </button>
-      </div>
-      <div className="reader-option">
-        <span>Layout</span>
-        <div className="segmented segmented-dark" role="radiogroup" aria-label="Layout">
-          {layouts.map(([v, t]) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={activeLayout === v}
-              className={activeLayout === v ? 'is-on' : ''}
-              onClick={() => onPrefs(v === 'continuous' ? { continuous: true } : { layout: v, continuous: false })}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="reader-option">
-        <span>Fit</span>
-        <div className="segmented segmented-dark" role="radiogroup" aria-label="Fit">
-          {fits.map(([v, t]) => (
-            <button key={v} type="button" role="radio" aria-checked={prefs.fit === v} className={prefs.fit === v ? 'is-on' : ''} disabled={prefs.continuous} onClick={() => onPrefs({ fit: v })}>
-              {t}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="reader-option">
-        <span>Direction</span>
-        <div className="segmented segmented-dark" role="radiogroup" aria-label="Reading direction">
-          <button type="button" role="radio" aria-checked={!rtl} className={!rtl ? 'is-on' : ''} onClick={() => rtl && onDirection()}>
-            Left to right
-          </button>
-          <button type="button" role="radio" aria-checked={rtl} className={rtl ? 'is-on' : ''} onClick={() => !rtl && onDirection()}>
-            Right to left
-          </button>
-        </div>
-      </div>
-      <div className="reader-option">
-        <span>Background</span>
-        <div className="segmented segmented-dark" role="radiogroup" aria-label="Background">
-          {(
-            [
-              ['ink', 'Black'],
-              ['slate', 'Grey'],
-              ['paper', 'White'],
-            ] as const
-          ).map(([v, t]) => (
-            <button key={v} type="button" role="radio" aria-checked={prefs.background === v} className={prefs.background === v ? 'is-on' : ''} onClick={() => onPrefs({ background: v })}>
-              {t}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p className="reader-keys">
-        Keys: <kbd>←</kbd> <kbd>→</kbd> turn, <kbd>Esc</kbd> controls (twice leaves full screen), <kbd>B</kbd> bookmark, <kbd>G</kbd> all pages, <kbd>F</kbd> full screen, <kbd>D</kbd> pages,{' '}
-        <kbd>Z</kbd> fit, <kbd>M</kbd> direction
-      </p>
-    </div>
-  );
-}
-
-function PageThumb({
-  index,
-  page,
-  requestPage,
-  active,
-  marked,
-  onPick,
-}: {
-  index: number;
-  page: LoadedPage | null;
-  requestPage: (i: number) => Promise<LoadedPage> | null;
-  active: boolean;
-  marked: boolean;
-  onPick: () => void;
-}) {
-  const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (page || !ref.current) return;
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) {
-        void requestPage(index)?.catch(() => undefined);
-        io.disconnect();
-      }
-    });
-    io.observe(ref.current);
-    return () => io.disconnect();
-  }, [page, index, requestPage]);
-  return (
-    <button
-      ref={ref}
-      type="button"
-      className={`page-thumb${active ? ' is-current' : ''}${marked ? ' is-marked' : ''}`}
-      onClick={onPick}
-      aria-label={`Page ${index + 1}${marked ? ', bookmarked' : ''}`}
-      aria-current={active ? 'page' : undefined}
-    >
-      {page ? <img src={page.url} alt="" loading="lazy" decoding="async" /> : <span className="page-thumb-wait" />}
-      {marked ? <span className="ribbon" aria-hidden="true" /> : null}
-      <span className="page-thumb-num">{index + 1}</span>
-    </button>
-  );
-}
-
-function PageGrid({
-  pageCount,
-  pages,
-  requestPage,
-  current,
-  marked,
-  onPick,
-  onClose,
-}: {
-  pageCount: number;
-  pages: Array<LoadedPage | null>;
-  requestPage: (i: number) => Promise<LoadedPage> | null;
-  current: number[];
-  marked: Set<number>;
-  onPick: (p: number) => void;
-  onClose: () => void;
-}) {
-  const marks = [...marked].filter((p) => p < pageCount).sort((a, b) => a - b);
-  const ref = useRef<HTMLDivElement>(null);
-  usePanelFocus(ref, '.page-thumb.is-current');
-  return (
-    <div ref={ref} className="reader-panel reader-grid" role="dialog" aria-label="All pages">
-      <div className="reader-panel-head">
-        <h2>{pageCount} pages</h2>
-        <button type="button" className="reader-btn" onClick={onClose} aria-label="Close page list">
-          <Icon name="close" />
-        </button>
-      </div>
-      {marks.length ? (
-        <div className="reader-marks" role="group" aria-label="Bookmarks">
-          <span className="reader-marks-label">Bookmarks</span>
-          {marks.map((p) => (
-            <button key={p} type="button" className="chip chip-dark" onClick={() => onPick(p)}>
-              Page {p + 1}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div className="page-thumbs">
-        {Array.from({ length: pageCount }, (_, i) => (
-          <PageThumb key={i} index={i} page={pages[i] ?? null} requestPage={requestPage} active={current.includes(i)} marked={marked.has(i)} onPick={() => onPick(i)} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ContinuousPages({
-  pageCount,
-  pages,
-  dims,
-  requestPage,
-  startPage,
-  onPage,
-  onTap,
-  onEnd,
-}: {
-  pageCount: number;
-  pages: Array<LoadedPage | null>;
-  dims: Array<PageDims | null>;
-  requestPage: (i: number) => Promise<LoadedPage> | null;
-  startPage: number;
-  onPage: (p: number) => void;
-  onTap: () => void;
-  onEnd: () => void;
-}) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const reported = useRef(startPage);
-  const onPageRef = useRef(onPage);
-  onPageRef.current = onPage;
-
-  useEffect(() => {
-    const root = scroller.current;
-    if (!root) return;
-    const loader = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) if (e.isIntersecting) void requestPage(Number((e.target as HTMLElement).dataset.index))?.catch(() => undefined);
-      },
-      { root, rootMargin: '1600px 0px' },
-    );
-    const tracker = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) {
-            const i = Number((e.target as HTMLElement).dataset.index);
-            if (i !== reported.current) {
-              reported.current = i;
-              onPageRef.current(i);
-            }
-          }
-        }
-      },
-      { root, rootMargin: '-45% 0px -45% 0px' },
-    );
-    root.querySelectorAll('[data-index]').forEach((el) => {
-      loader.observe(el);
-      tracker.observe(el);
-    });
-    root.querySelector<HTMLElement>(`[data-index="${startPage}"]`)?.scrollIntoView({ block: 'start' });
-    return () => {
-      loader.disconnect();
-      tracker.disconnect();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageCount, requestPage]);
-
-  return (
-    <div
-      ref={scroller}
-      className="continuous"
-      onClick={(e) => {
-        if (!(e.target as HTMLElement).closest('button')) onTap();
-      }}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) onEnd();
-      }}
-    >
-      {Array.from({ length: pageCount }, (_, i) => {
-        const p = pages[i];
-        const d = dims[i];
-        return (
-          <div key={i} className="continuous-page" data-index={i} style={{ aspectRatio: d && d.width ? `${d.width} / ${d.height}` : '2 / 3' }}>
-            {p ? <img src={p.url} alt={`Page ${i + 1} of ${pageCount}`} draggable={false} decoding="async" /> : <span className="spinner" aria-hidden="true" />}
-          </div>
-        );
-      })}
     </div>
   );
 }

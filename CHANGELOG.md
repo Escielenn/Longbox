@@ -3,6 +3,24 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.6.0-beta.1 (2026-10-19)
+
+### Keyboard
+
+- Press ? for every keyboard shortcut, in the library and in the reader. In the reader, type a page number and press Enter to go straight to it.
+
+### Covers and file names
+
+- A CBR that keeps its cover after its pages gets the right cover once you open it: the first page replaces a quick cover made from another one, on your other devices too. A cover you chose stays.
+- A file named like "Saga 054.jpg.cbz" files as Saga #54: an image or archive ending left inside a name is dropped.
+
+### Settings and Dropbox
+
+- metadata.json no longer grows forever: what Longbox learned about a comic (its tags, page count and any cover you chose) goes a month after the file leaves your folders. A file that comes back sooner keeps all of it.
+- Settings, Dropbox says how big Longbox's files there are, and warns long before metadata.json nears the 150 MB Dropbox takes from Longbox.
+- Copy diagnostics also counts reading lists and offline downloads, and gives the size of each of Longbox's files in Dropbox.
+- What's new puts a big release's notes under a few headings, like these.
+
 ## 1.5.2 (2026-10-19)
 
 - Finding a storyline is quicker: Longbox looks in ComicVine's list of storylines first, since ComicVine's search doesn't give storylines back, and tries the search only when the list has none by that name.
@@ -18,22 +36,39 @@ Reading lists, your own storyline order, offline downloads and automatic
 ComicVine matching, on a Longbox that starts faster, works from the keyboard
 and syncs more safely. It shipped after four betas on October 18 and 19.
 
+### Reading lists and storylines
+
 - Reading lists: import community reading orders as CBL files (the format ComicRack, Kavita and Komga use), make your own from any issue's or series' ⋯ menu, or save a storyline as a list. Put the issues in the order you want, read on with Next in, and save a list back out as a CBL file. Lists sync to your other devices, and changes made on two devices before they synced are all kept.
 - Put a storyline in your own order with Change order on its page. Your order syncs, and Use ComicVine's order puts it back.
+- The Gaps page, its want list and its CSV include the issues your storylines and reading lists are missing, and Home shows what's next in the storylines and lists you're partway through.
+
+### Offline and speed
+
 - Download a series, storyline or reading list for offline reading from its ⋯ menu. Downloads stay on the device until you remove them, within the space you choose under Settings, Offline reading (1 GB on a phone and 2 GB on a computer to start).
 - Near the end of an issue, the next one downloads quietly so it opens at once, unless your device is set to save data.
-- The Gaps page, its want list and its CSV include the issues your storylines and reading lists are missing, and Home shows what's next in the storylines and lists you're partway through.
-- Series whose files ComicTagger or Mylar tagged match on ComicVine by themselves, and never in place of a match you made yourself. Match series, on the Series page and in Settings, suggests matches for the rest and uses the sure ones in one go.
-- Issues numbered like 1.LR, 001.BEY or 5.NOW keep their numbers and match ComicVine's, and CBRs whose pages are stored out of order get the right quick cover.
 - Longbox starts faster: the first load is about a quarter smaller, and each screen but Home loads when you first open it. Big libraries rebuild more than twice as fast, search keeps up with new comics instead of starting over, and long series show their first issues at once.
 - Coming back to the tab checks Dropbox for changes without downloading everything again.
+
+### Matching on ComicVine
+
+- Series whose files ComicTagger or Mylar tagged match on ComicVine by themselves, and never in place of a match you made yourself. Match series, on the Series page and in Settings, suggests matches for the rest and uses the sure ones in one go.
+- Issues numbered like 1.LR, 001.BEY or 5.NOW keep their numbers and match ComicVine's, and CBRs whose pages are stored out of order get the right quick cover.
+
+### Keyboard and screen readers
+
 - Everything works from the keyboard: a Skip to content link, menus you move through with the arrow keys, dialogs that put you back where you were, reading orders you rearrange with the arrow keys, and Ctrl+Z (⌘Z on a Mac) to undo from a notice. The reader takes focus when it opens and hands it back when it closes.
 - Screen readers hear each page's title, how many search results there are, and issue names as you see them ("Read Saga No. 4"). Buttons and fields have darker outlines, small controls are easier to tap, and notices with an Undo button stay up for ten seconds.
+
+### Syncing safely
+
 - A cover you chose stays put: opening the comic no longer puts its first page back on every device.
 - Settings changed on two devices merge one by one, two tabs on one device no longer undo each other's reading progress, and a change made just before you close or reload is kept.
 - Disconnecting Dropbox clears that account's library from this device, and connecting a different account starts from its own library. Disconnect asks first if a cover you chose or a storyline you added hasn't reached Dropbox yet.
 - Longbox won't save over files written by a newer version of itself on another device, and asks you to reload instead.
 - Editing an issue keeps it in the series you moved it to and saves only what you changed, and a comic you delete and upload again keeps its corrections and reading progress. Changing folders during a scan scans the folders you chose, and the whole Dropbox plus a folder inside it no longer counts every comic twice.
+
+### Settings, help and the lock
+
 - If part of Longbox fails, you get a Reload button instead of a blank page. On a phone, a comic over 200 MB asks before opening, and Home fits the window on phones, tablets and computers.
 - The version shows in small type under the Longbox logo. Settings has What's new, a ComicVine self-test that checks the lookups Longbox depends on with your key, and Copy diagnostics: how Longbox is doing on this device, to paste into a message when something goes wrong, with file names and keys taken out.
 - The password lock slows down repeated wrong passwords, turns an address away for ten minutes after 15 wrong ones, and can sign devices in with a secret of its own. A ComicVine lookup that takes longer than 15 seconds is given up instead of hanging.

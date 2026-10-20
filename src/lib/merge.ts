@@ -4,6 +4,7 @@
  * that were both used offline end up with everything either of them did.
  */
 import { sortItems } from './lists';
+import { settlePruned } from './metaPrune';
 import type {
   ComicMeta,
   CvArc,
@@ -332,6 +333,13 @@ export function mergeComicMeta(a: ComicMeta | undefined, b: ComicMeta): ComicMet
   if (cover.customCover) out.customCover = cover.customCover;
   const at = coverStamp(cover);
   if (at) out.customCoverAt = at;
+  // The page the cover came from: a cover put right on opening beats any quick one made since.
+  const fixed = (b.coverAt ?? 0) > (a.coverAt ?? 0) ? b : a;
+  if (fixed.coverAt) {
+    out.coverAt = fixed.coverAt;
+    out.coverFrom = fixed.coverFrom;
+  } else if (out.coverFrom == null && other.coverFrom != null) out.coverFrom = other.coverFrom;
+  if (out.coverFrom == null) delete out.coverFrom;
   return out;
 }
 
@@ -362,11 +370,14 @@ function mergeIssueDetails(a: Record<string, CvIssueDetail> = {}, b: Record<stri
 }
 
 export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
-  const comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
+  let comics: Record<string, ComicMeta> = { ...(local.comics ?? {}) };
   for (const [k, v] of Object.entries(remote.comics ?? {})) comics[k] = mergeComicMeta(comics[k], v);
   const cv: Record<string, CvVolume> = { ...(local.cv ?? {}) };
   for (const [k, v] of Object.entries(remote.cv ?? {})) cv[k] = mergeVolume(cv[k], v);
-  return {
+  // Records dropped on another device for files long gone go here too.
+  let pruned = mergePruned(local.pruned, remote.pruned);
+  if (Object.keys(pruned).length) ({ comics, pruned } = settlePruned(comics, pruned));
+  const out: SyncedMeta = {
     // Keep anything a newer version of Longbox wrote that this one doesn't know about.
     ...remote,
     ...local,
@@ -376,6 +387,9 @@ export function mergeMeta(local: SyncedMeta, remote: SyncedMeta): SyncedMeta {
     arcs: mergeArcs(local.arcs, remote.arcs),
     cvIssues: mergeIssueDetails(local.cvIssues, remote.cvIssues),
   };
+  if (Object.keys(pruned).length) out.pruned = pruned;
+  else delete out.pruned;
+  return out;
 }
 
 // --- What still needs saving ---------------------------------------------------
@@ -441,7 +455,7 @@ export function metaHasNews(local: SyncedMeta, remote: SyncedMeta | null): boole
     const r = remote.cvIssues?.[k];
     if (!r || (v.fetchedAt ?? 0) > (r.fetchedAt ?? 0)) return true;
   }
-  return false;
+  return newerPruned(local.pruned, remote.pruned);
 }
 
 // --- Reading the files ---------------------------------------------------------

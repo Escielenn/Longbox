@@ -263,3 +263,20 @@ describe('records that moved to a re-uploaded file (D9)', () => {
     expect(stateHasNews(here, { ...emptyState(), pruned: { 'id:old': 500 } })).toBe(false);
   });
 });
+
+describe('the page a cover came from (S1)', () => {
+  const rec = (scannedAt: number, extra: Partial<ComicMeta> = {}): ComicMeta => ({ v: 1, info: null, scannedAt, ...extra });
+
+  it('keeps a cover put right over a quick one made since', () => {
+    const fixed = rec(100, { coverFrom: 'p00.jpg', coverAt: 100 });
+    const quick = rec(200, { coverFrom: 'p01.jpg' });
+    expect(mergeComicMeta(fixed, quick)).toMatchObject({ coverFrom: 'p00.jpg', coverAt: 100 });
+    expect(mergeComicMeta(quick, fixed)).toMatchObject({ coverFrom: 'p00.jpg', coverAt: 100 });
+  });
+
+  it('takes the later of two put right, and fills in a page the other record lacks', () => {
+    expect(mergeComicMeta(rec(1, { coverFrom: 'a.jpg', coverAt: 5 }), rec(1, { coverFrom: 'b.jpg', coverAt: 9 }))).toMatchObject({ coverFrom: 'b.jpg', coverAt: 9 });
+    expect(mergeComicMeta(rec(5, { info: { series: 'Saga' } as ComicMeta['info'] }), rec(9, { coverFrom: 'p00.jpg' })).coverFrom).toBe('p00.jpg');
+    expect('coverFrom' in mergeComicMeta(rec(1), rec(2))).toBe(false);
+  });
+});

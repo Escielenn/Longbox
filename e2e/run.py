@@ -502,6 +502,8 @@ def main():
         def _():
             page.goto(BASE + "#/settings")
             expect(page.locator(".root-path")).to_have_text("/Comics")
+            # How big Longbox's own files in Dropbox are.
+            expect(page.locator(".synced-sizes")).to_contain_text(re.compile(r"Longbox’s files there come to [\d.]+ (KB|MB); [\d.]+ (KB|MB) of that is metadata\.json"))
             covers = page.locator(".settings-section", has=page.get_by_role("heading", name="Covers"))
             expect(covers).to_contain_text(re.compile(r"(\d+ of \d+|All \d+) comics have covers on this device"), timeout=15000)
             r.shot(page, "18-settings", full=True)
@@ -963,10 +965,12 @@ def main():
         def _():
             page.goto(BASE + "#/settings")
             about = page.locator(".settings-section", has=page.get_by_role("heading", name="About"))
-            expect(about).to_contain_text(re.compile(r"Longbox 1\.5"))
+            expect(about).to_contain_text(re.compile(r"Longbox 1\.6"))
             about.get_by_role("button", name="What’s new").click()
             news = page.get_by_role("dialog", name=re.compile(r"What’s new in Longbox"))
             expect(news.locator(".whats-new-list li").first).to_be_visible()
+            # A big release's notes come under headings.
+            expect(news.get_by_role("heading", name="Keyboard", exact=True)).to_be_visible()
             news.get_by_role("button", name="Close").click()
             expect(news).to_have_count(0)
             section = page.locator(".settings-section", has=page.get_by_role("heading", name="ComicVine"))
@@ -1191,12 +1195,51 @@ def main():
             expect(options).to_have_count(0)
             page.wait_for_timeout(100)
             assert active() == "Reading options", active()
+
+            # ? lists the reader's keys. A typed page number goes there on Enter, even with
+            # a button focused (Enter would otherwise press it).
+            page.keyboard.press("?")
+            keys = reader.get_by_role("dialog", name="Reader keys")
+            expect(keys).to_be_visible()
+            expect(keys).to_contain_text("Bookmark this page")
+            r.shot(page, "65-reader-keys")
+            page.keyboard.press("Escape")
+            expect(keys).to_have_count(0)
+            page.wait_for_timeout(100)
+            assert active() == "Reading options", active()
+            goto = reader.locator(".reader-goto")
+            page.keyboard.press("9")
+            page.keyboard.press("9")
+            expect(goto).to_contain_text("No page 99: this issue has 6")
+            page.keyboard.press("Enter")
+            expect(options).to_have_count(0)
+            page.keyboard.press("Backspace")
+            page.keyboard.press("Backspace")
+            expect(goto).to_have_count(0)
+            page.keyboard.press("4")
+            expect(goto).to_contain_text("Page 4 of 6")
+            page.keyboard.press("Enter")
+            expect(goto).to_have_count(0)
+            expect(count).to_have_text(re.compile(r"^(3–)?4(–5)?\s*/\s*6$"))
+            expect(options).to_have_count(0)
             for _i in range(4):
                 if not reader.count():
                     break
                 page.keyboard.press("Escape")
                 page.wait_for_timeout(150)
             expect(reader).to_have_count(0)
+            page.wait_for_timeout(150)
+            assert re.match(r"^(Read|Continue) Saga No\. 1$", active() or ""), active()
+
+            # ? anywhere else lists every key, the reader's too, and hands focus back.
+            page.keyboard.press("?")
+            shortcuts = page.get_by_role("dialog", name="Keyboard shortcuts")
+            expect(shortcuts).to_be_visible()
+            expect(shortcuts).to_contain_text("In the reader")
+            expect(shortcuts).to_contain_text("Type a page number")
+            r.shot(page, "66-keyboard-shortcuts")
+            page.keyboard.press("Escape")
+            expect(shortcuts).to_have_count(0)
             page.wait_for_timeout(150)
             assert re.match(r"^(Read|Continue) Saga No\. 1$", active() or ""), active()
 

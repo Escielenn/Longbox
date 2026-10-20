@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readerArchive } from '../lib/archive/client';
 import { parseComicInfo } from '../lib/comicInfo';
-import { coverFailed, coverUrl, hasLocalCover, META_VERSION, storeCover } from '../lib/covers';
+import { coverNeedsFixing, META_VERSION, settleCover } from '../lib/covers';
 import { dropbox } from '../lib/dropbox/api';
 import { cacheArchive, getCachedArchive } from '../lib/storage';
 import type { FileEntry } from '../lib/types';
@@ -41,6 +41,9 @@ export function useComicArchive(file: FileEntry | null) {
   const recordMeta = useStore((s) => s.recordMeta);
   const budgetMB = useStore((s) => s.local.archiveCacheMB);
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
+  /** The open comic's format, for telling whether its cover may have come from another page. */
+  const format = useRef<string>('');
+  const requestRef = useRef<((index: number) => Promise<LoadedPage> | null) | null>(null);
 
   useEffect(() => {
     if (!file) return;
@@ -53,6 +56,7 @@ export function useComicArchive(file: FileEntry | null) {
     const abort = new AbortController();
     loaded.current = new Map();
     pending.current = new Map();
+    format.current = '';
     setPages([]);
     setPageCount(0);
     setExtract(null);
@@ -85,6 +89,7 @@ export function useComicArchive(file: FileEntry | null) {
           { signal: abort.signal, budgetMB, live: () => live, onStep: setStatus },
         );
         if (!result) return;
+        format.current = result.format;
         setPageCount(result.pages.length);
         setPages(new Array(result.pages.length).fill(null));
         if (result.comicInfoXml) {
@@ -94,6 +99,8 @@ export function useComicArchive(file: FileEntry | null) {
           if (!meta || meta.pages !== result.pages.length) recordMeta(file.hash, { ...(meta ?? { v: META_VERSION, info: null }), pages: result.pages.length, scannedAt: Date.now() });
         }
         setStatus({ phase: 'ready' });
+        // A cover that may have come from another page: the first page puts it right, wherever you start reading.
+        if (result.pages.length && coverNeedsFixing(file.hash, result.format, result.pages[0])) void requestRef.current?.(0)?.catch(() => undefined);
       } catch (err) {
         if (live) setStatus({ phase: 'error', message: openFailure(err) });
       }
@@ -119,7 +126,7 @@ export function useComicArchive(file: FileEntry | null) {
       if (have) return Promise.resolve(have);
       const inflight = pending.current.get(index);
       if (inflight) return inflight;
-      const p = readerArchive.page(id, index).then(async (r) => {
+      const p = readerArchive.page(id, index).then((r) => {
         const url = URL.createObjectURL(r.blob);
         urls.current.push(url);
         const page: LoadedPage = { index, url, width: r.width, height: r.height };
@@ -133,9 +140,8 @@ export function useComicArchive(file: FileEntry | null) {
           });
         }
         pending.current.delete(index);
-        if (index === 0 && (coverFailed(file.hash) || !coverUrl(file.hash)) && !(await hasLocalCover(file.hash))) {
-          void r.blob.arrayBuffer().then((ab) => storeCover(file.hash, new Uint8Array(ab), r.mime)).catch(() => undefined);
-        }
+        // The first page makes the cover when there's none, and puts it right when it came from another page.
+        if (index === 0) void settleCover(file, r, format.current).catch(() => undefined);
         return page;
       });
       p.catch(() => pending.current.delete(index));
@@ -144,6 +150,8 @@ export function useComicArchive(file: FileEntry | null) {
     },
     [file],
   );
+
+  requestRef.current = requestPage;
 
   /** Open a huge comic on a phone after all. */
   const confirmOpen = useCallback(() => {

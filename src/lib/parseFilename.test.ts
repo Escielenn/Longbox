@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeIssueNumber, parseComicFilename, parseSeriesFolder, seriesKey } from './parseFilename';
+import { normalizeIssueNumber, parseComicFilename, parseSeriesFolder, seriesKey, stripExtension } from './parseFilename';
 
 function p(name: string) {
   const r = parseComicFilename(name);
@@ -119,9 +119,19 @@ describe('parseComicFilename', () => {
     expect(parseComicFilename('Avengers #5.NOW (2013).cbr').number).toBe('5.NOW');
   });
 
-  it('doesn’t take a file extension left in the name for letters', () => {
-    expect(parseComicFilename('Saga 054.jpg.cbz').number).not.toBe('54.JPG');
+  it('drops an image or archive ending left inside the name (S2)', () => {
+    expect(parseComicFilename('Saga 054.jpg.cbz')).toMatchObject({ series: 'Saga', number: '54' });
+    expect(parseComicFilename('Saga 054.JPG.cbr')).toMatchObject({ series: 'Saga', number: '54' });
+    expect(parseComicFilename('Saga 054.cbz.cbz')).toMatchObject({ series: 'Saga', number: '54' });
+    expect(parseComicFilename('Saga 054 (2018).zip.cbz')).toMatchObject({ series: 'Saga', number: '54', year: 2018 });
+    expect(parseComicFilename('Saga.054.jpg.cbz')).toMatchObject({ series: 'Saga', number: '54', title: null });
+    expect(parseComicFilename('Batman 12.rar.jpeg.cbr')).toMatchObject({ series: 'Batman', number: '12' });
     expect(normalizeIssueNumber('2.cbz')).toBeNull();
+  });
+
+  it('leaves a name with no comic ending as it is', () => {
+    expect(stripExtension('Saga 054.jpg')).toBe('Saga 054.jpg');
+    expect(stripExtension('Saga 054.jpg.cbz')).toBe('Saga 054');
   });
 
   it('keeps scanner tags out of the series', () => {

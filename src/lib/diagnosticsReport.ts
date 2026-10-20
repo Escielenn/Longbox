@@ -10,13 +10,16 @@ import { recentErrors } from './diagnostics';
 export interface DiagnosticsInput {
   version: string;
   phase: string;
-  library: { files: number; comics: number; series: number; matchedSeries: number; storylines: number; characters: number; bookmarks: number };
+  library: { files: number; comics: number; series: number; matchedSeries: number; storylines: number; characters: number; bookmarks: number; readingLists?: number };
   folders: number;
   sync: { status: string; error: string | null; lastSaved: number | null };
   scan: { running: boolean; error: string | null; lastScan: number | null };
   comicvine: { hasKey: boolean; issueDetails: number; lookupsThisHour?: number | null };
   cache: { archives: number; archiveBytes: number; archiveBudgetMB: number; coversHave?: number | null; coversTotal?: number | null };
-  syncedSizes?: { state?: number; meta?: number; collection?: number };
+  /** How big Longbox's own files in Dropbox are, in bytes (null: not known yet). */
+  syncedSizes?: { state?: number | null; meta?: number | null; collection?: number | null; lists?: number | null };
+  /** Comics downloaded for reading offline, and the series, storylines and lists they were downloaded for. */
+  offline?: { count: number; bytes: number; groups: number; budgetMB: number };
   /** File names and paths in the library, taken out of any message that quotes them. */
   knownNames?: readonly string[];
 }
@@ -78,6 +81,11 @@ function mb(bytes: number | undefined | null): string {
   return bytes == null ? '?' : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** A file's size: in KB while it's under a megabyte. */
+function size(bytes: number | undefined | null): string {
+  return bytes != null && bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : mb(bytes);
+}
+
 /** Storage this site uses on the device, when the browser says. */
 async function storageUse(): Promise<string> {
   try {
@@ -102,16 +110,20 @@ export async function diagnosticsReport(d: DiagnosticsInput, now = Date.now()): 
     `Storage: ${await storageUse()}`,
     '',
     `State: ${d.phase}`,
-    `Library: ${d.library.files} files, ${d.library.comics} comics in ${d.library.series} series (${d.library.matchedSeries} matched on ComicVine), ${d.library.storylines} storylines, ${d.library.characters} characters, ${d.library.bookmarks} bookmarks`,
+    `Library: ${d.library.files} files, ${d.library.comics} comics in ${d.library.series} series (${d.library.matchedSeries} matched on ComicVine), ${d.library.storylines} storylines, ${d.library.characters} characters, ${d.library.bookmarks} bookmarks${d.library.readingLists != null ? `, ${d.library.readingLists} reading lists` : ''}`,
     `Folders: ${d.folders}`,
     `Sync: ${d.sync.status}${d.sync.error ? ` (${clean(d.sync.error)})` : ''}; last saved ${when(d.sync.lastSaved, now)}`,
     `Scan: ${d.scan.running ? 'running' : 'idle'}${d.scan.error ? ` (${clean(d.scan.error)})` : ''}; last ${when(d.scan.lastScan, now)}`,
   ];
-  if (d.syncedSizes) lines.push(`Synced files: state ${mb(d.syncedSizes.state)}, metadata ${mb(d.syncedSizes.meta)}, collection ${mb(d.syncedSizes.collection)}`);
+  if (d.syncedSizes) {
+    const z = d.syncedSizes;
+    lines.push(`Synced files: state ${size(z.state)}, metadata ${size(z.meta)}, collection ${size(z.collection)}, lists ${size(z.lists)}`);
+  }
   lines.push(
     `ComicVine: ${d.comicvine.hasKey ? 'key saved' : 'no key'}; ${d.comicvine.issueDetails} issue details${d.comicvine.lookupsThisHour != null ? `; ${d.comicvine.lookupsThisHour} lookups this hour` : ''}`,
     `Kept comics: ${d.cache.archives} (${mb(d.cache.archiveBytes)} of ${d.cache.archiveBudgetMB} MB)${d.cache.coversTotal != null ? `; covers on this device: ${d.cache.coversHave} of ${d.cache.coversTotal}` : ''}`,
   );
+  if (d.offline) lines.push(`Offline: ${d.offline.count} comics (${mb(d.offline.bytes)} of ${d.offline.budgetMB} MB) for ${d.offline.groups} series, storylines and lists`);
   const errors = recentErrors();
   lines.push('', errors.length ? `Recent problems (${errors.length}):` : 'Recent problems: none');
   for (const e of errors.slice(-12)) lines.push(`  ${when(e.at, now)} [${e.where}] ${clean(e.message)}`);

@@ -35,6 +35,10 @@ export interface ComicMeta {
    * by looking inside the file, so opening a comic can't undo it.
    */
   customCoverAt?: number;
+  /** The page the cover was made from, when Longbox noted it: opening the comic puts the cover right when its first page is another. */
+  coverFrom?: string;
+  /** When opening the comic put its cover right: a device whose copy of the cover is older fetches the new one. */
+  coverAt?: number;
 }
 
 export interface ReadingRecord {
@@ -213,6 +217,12 @@ export interface SyncedMeta {
   arcs?: Record<string, CvArc>;
   /** Issue details fetched from ComicVine, by ComicVine issue id. */
   cvIssues?: Record<string, CvIssueDetail>;
+  /**
+   * Records dropped because their file was gone from your folders a month, by
+   * content hash, and when: so every device drops them rather than putting
+   * them back. Kept for six months.
+   */
+  pruned?: Record<string, number>;
 }
 
 /**

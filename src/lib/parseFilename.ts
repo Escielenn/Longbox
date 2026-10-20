@@ -47,8 +47,15 @@ export function isComicFile(name: string): boolean {
   return /\.(cbr|cbz)$/i.test(name);
 }
 
+/** An image or archive ending left inside a name ("Saga 054.jpg.cbz"), from a page or an earlier archive. */
+const LEFTOVER_RE = /\.(jpe?g|png|gif|webp|avif|bmp|tiff?|cbr|cbz|cb7|cbt|rar|zip|7z|tar|pdf)$/i;
+
+/** A comic's file name without its ending, or any image or archive ending left in front of it. */
 export function stripExtension(name: string): string {
-  return name.replace(EXT_RE, '');
+  let out = name.replace(EXT_RE, '');
+  if (out === name) return out;
+  while (LEFTOVER_RE.test(out)) out = out.replace(LEFTOVER_RE, '');
+  return out;
 }
 
 export function normalizeIssueNumber(raw: string | null | undefined): { number: string; value: number } | null {
@@ -145,11 +152,14 @@ function cleanSeries(text: string): string {
 }
 
 export function parseComicFilename(filename: string): ParsedComicName {
-  let base = stripExtension(filename.split('/').pop() ?? filename).trim();
+  const name = filename.split('/').pop() ?? filename;
+  let base = stripExtension(name).trim();
+  // "Saga.054.jpg.cbz" is a name with dots for spaces, though only one is left once ".jpg" goes.
+  const leftover = base.length < name.replace(EXT_RE, '').trim().length;
   const dated = splitDatePrefix(base);
   if (dated) base = dated.rest;
   base = base.replace(/_/g, ' ');
-  if (!/\s/.test(base) && (base.match(/\./g) ?? []).length >= 2) base = base.replace(/\./g, ' ');
+  if (!/\s/.test(base) && (base.match(/\./g) ?? []).length >= (leftover ? 1 : 2)) base = base.replace(/\./g, ' ');
 
   const groups: string[] = [];
   base = base.replace(/\(([^()]*)\)|\[([^[\]]*)\]|\{([^{}]*)\}/g, (_m, a, b, c) => {

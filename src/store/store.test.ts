@@ -256,3 +256,38 @@ describe('a re-uploaded comic (D9)', () => {
     expect(useStore.getState().library.byId.get('id:new')?.title).toBe('Chapter One');
   });
 });
+
+describe('metadata for files gone a month (P4a)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const setup = () => {
+    idb.set('owner', 'dbid:B');
+    idb.set('state', { version: 1, settings: { roots: ['/C'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+    idb.set('meta', { version: 1, comics: { 'hash-id:here': { v: 3, info: null, scannedAt: 1 }, gone: { v: 3, info: null, scannedAt: 1 } }, cv: {} });
+    listings.set('/C', [{ id: 'id:here', name: 'Saga 001.cbz', path: '/C/Saga 001.cbz' }]);
+  };
+
+  it('notes a file the scan didn’t find, and keeps what’s known about it for now', async () => {
+    setup();
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(idb.get('missingSince')).toEqual({ gone: expect.any(Number) }));
+    expect(useStore.getState().meta.comics.gone).toBeDefined();
+    expect(useStore.getState().meta.pruned).toBeUndefined();
+  });
+
+  it('drops it a month on, and tells the other devices', async () => {
+    setup();
+    idb.set('missingSince', { gone: Date.now() - 31 * DAY });
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await vi.waitFor(() => expect(useStore.getState().meta.comics.gone).toBeUndefined());
+    expect(useStore.getState().meta.comics['hash-id:here']).toBeDefined();
+    expect(useStore.getState().meta.pruned?.gone).toBeGreaterThan(0);
+    expect(idb.get('missingSince')).toEqual({});
+    await useStore.getState().flush();
+    const saved = uploaded('/Apps/Longbox/metadata.json');
+    expect(saved?.comics.gone).toBeUndefined();
+    expect(saved?.pruned?.gone).toBeGreaterThan(0);
+    expect(useStore.getState().sync.sizes?.meta).toBeGreaterThan(0);
+  });
+});

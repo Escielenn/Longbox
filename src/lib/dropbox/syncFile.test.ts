@@ -50,6 +50,30 @@ const { SyncedJsonFile, NewerVersionError } = await import('./syncFile');
 const { isSyncedState, mergeState } = await import('../merge');
 const { emptyState } = await import('../types');
 
+describe('SyncedJsonFile sizes', () => {
+  beforeEach(() => {
+    files.clear();
+    uploads.length = 0;
+  });
+
+  it('knows how big the Dropbox copy is after a download, a save and a look', async () => {
+    const body = JSON.stringify(emptyState());
+    files.set('/sz.json', { body, rev: 1 });
+    const file = new SyncedJsonFile('/sz.json', isSyncedState);
+    expect(file.size).toBeNull();
+    await file.fetch();
+    expect(file.size).toBe(body.length);
+    const bigger = { ...emptyState(), reading: { 'id:a': { read: true, page: 0, pages: 1, updatedAt: 1 } } };
+    await file.save(bigger, mergeState);
+    expect(file.size).toBe(JSON.stringify(bigger).length);
+    expect(await file.fetchIfChanged()).toBe('unchanged');
+    expect(file.size).toBe(JSON.stringify(bigger).length);
+    files.delete('/sz.json');
+    await file.fetch();
+    expect(file.size).toBeNull();
+  });
+});
+
 describe('SyncedJsonFile and newer versions (D7)', () => {
   beforeEach(() => {
     files.clear();
