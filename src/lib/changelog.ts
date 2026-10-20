@@ -13,6 +13,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.5.2',
+    date: '2026-10-19',
+    changes: [
+      'Finding a storyline is quicker: Longbox looks in ComicVine’s list of storylines first, since ComicVine’s search doesn’t give storylines back, and tries the search only when the list has none by that name.',
+    ],
+  },
+  {
     version: '1.5.1',
     date: '2026-10-19',
     changes: [

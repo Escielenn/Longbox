@@ -165,8 +165,8 @@ export async function runComicVineSelfTest(
     }
   }
 
-  // 4. Finding a storyline by name: ComicVine's search, and its list of storylines by name
-  //    (where Longbox looks when the search finds none).
+  // 4. Finding a storyline by name: ComicVine's list of storylines by name (where Longbox looks
+  //    first), and its search (tried when the list has none).
   let foundArc: number | null = null;
   try {
     const query = 'Secret Wars';
@@ -174,18 +174,18 @@ export async function runComicVineSelfTest(
     const byName = await cvLookup(key, { kind: 'arcsByName', query, t: String(Date.now()) });
     const fromSearch = arcsFound(search.results, query);
     const fromList = arcsFound(byName.results, query);
-    const best = fromSearch[0] ?? fromList[0];
+    const best = fromList[0] ?? fromSearch[0];
     foundArc = best?.id ?? null;
     update('arcSearch', {
       status: best ? 'ok' : 'problem',
-      summary: fromSearch.length
-        ? `Search found ${fromSearch.length} storylines for “${query}”.`
-        : fromList.length
-          ? `Search found none, but ComicVine’s list of storylines has ${fromList.length} by that name, and Longbox looks there when search comes back empty.`
-          : `Neither ComicVine’s search nor its list of storylines found “${query}”.`,
+      summary: fromList.length
+        ? `ComicVine’s list of storylines has ${fromList.length} by that name, where Longbox looks first. Its search found ${fromSearch.length || 'none'}.`
+        : fromSearch.length
+          ? `ComicVine’s list of storylines has none by that name, but its search found ${fromSearch.length}, which Longbox tries next.`
+          : `Neither ComicVine’s list of storylines nor its search found “${query}”.`,
       details: [
-        `search: ${count(search.results)}${total(search)}`,
         `by name: ${count(byName.results)}${total(byName)}`,
+        `search: ${count(search.results)}${total(search)}`,
         ...(best ? [`best: ${best.id} “${best.name}”${best.count ? `, ${best.count} issues` : ''}`] : []),
       ],
     });

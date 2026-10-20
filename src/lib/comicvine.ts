@@ -257,14 +257,15 @@ export function rankArcs(arcs: CvArcCandidate[], query: string): CvArcCandidate[
 }
 
 /**
- * Look for storylines (story arcs) by name. ComicVine's search has come back
- * empty for storylines it has, so when it finds none, its list of storylines
- * is looked through by name instead.
+ * Look for storylines (story arcs) by name. ComicVine's search doesn't give
+ * storylines back (with a real key it counted 13,764 hits for "Secret Wars"
+ * and returned none), so its list of storylines is looked through by name
+ * first, and the search is tried only when that finds none.
  */
 export async function searchArcs(key: string, query: string): Promise<CvArcCandidate[]> {
-  const found = toArcCandidates(await call<RawArc[]>(key, { kind: 'arcs', query }));
-  if (found.length) return found;
-  return rankArcs(toArcCandidates(await call<RawArc[]>(key, { kind: 'arcsByName', query })), query);
+  const named = rankArcs(toArcCandidates(await call<RawArc[]>(key, { kind: 'arcsByName', query })), query);
+  if (named.length) return named;
+  return toArcCandidates(await call<RawArc[]>(key, { kind: 'arcs', query }));
 }
 
 interface RawIssueListItem {

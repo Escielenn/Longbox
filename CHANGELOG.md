@@ -3,6 +3,10 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.5.2 (2026-10-19)
+
+- Finding a storyline is quicker: Longbox looks in ComicVine's list of storylines first, since ComicVine's search doesn't give storylines back, and tries the search only when the list has none by that name.
+
 ## 1.5.1 (2026-10-19)
 
 - Add a storyline finds storylines by name even when ComicVine's search comes back empty for them: Longbox then looks through ComicVine's list of storylines instead.

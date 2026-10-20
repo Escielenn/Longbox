@@ -187,34 +187,31 @@ describe('issue details', () => {
 });
 
 describe('storylines', () => {
-  it('finds storylines by name', async () => {
+  it('finds storylines in ComicVine’s list of them by name, the closest first, without its search', async () => {
     const calls = route({
-      arcs: () => ({
-        results: [{ id: 1, name: 'Secret Wars', publisher: { name: 'Marvel' }, count_of_issue_appearances: '12', first_appeared_in_issue: { id: 4, name: 'Secret Wars #1' }, deck: 'Heroes and villains.' }],
-      }),
-    });
-    const found = await searchArcs(KEY, 'Secret Wars');
-    expect(calls[0].get('query')).toBe('Secret Wars');
-    expect(found).toEqual([
-      { id: 1, name: 'Secret Wars', publisher: 'Marvel', deck: 'Heroes and villains.', count: 12, image: null, url: null, firstIssue: 'Secret Wars #1' },
-    ]);
-  });
-
-  it('looks through ComicVine’s list of storylines by name when its search finds none', async () => {
-    const calls = route({
-      arcs: () => ({ results: [] }),
       arcsByName: () => ({
         results: [
           { id: 7, name: 'Secret Wars II', count_of_issue_appearances: 45 },
-          { id: 8, name: 'Secret Wars', count_of_issue_appearances: 12 },
+          { id: 8, name: 'Secret Wars', publisher: { name: 'Marvel' }, count_of_issue_appearances: '12', first_appeared_in_issue: { id: 4, name: 'Secret Wars #1' }, deck: 'Heroes and villains.' },
           { id: 9, name: 'Before Secret Wars', count_of_issue_appearances: 90 },
         ],
       }),
     });
     const found = await searchArcs(KEY, 'Secret Wars');
-    expect(calls.map((c) => c.get('kind'))).toEqual(['arcs', 'arcsByName']);
+    expect(calls.map((c) => [c.get('kind'), c.get('query')])).toEqual([['arcsByName', 'Secret Wars']]);
     // The same name first, then names that start with it, then the rest by size.
     expect(found.map((a) => a.id)).toEqual([8, 7, 9]);
+    expect(found[0]).toEqual({ id: 8, name: 'Secret Wars', publisher: 'Marvel', deck: 'Heroes and villains.', count: 12, image: null, url: null, firstIssue: 'Secret Wars #1' });
+  });
+
+  it('tries ComicVine’s search when its list has none by that name', async () => {
+    const calls = route({
+      arcsByName: () => ({ results: [] }),
+      arcs: () => ({ results: [{ id: 1, name: 'Secret Wars (2015)', count_of_issue_appearances: 9 }] }),
+    });
+    const found = await searchArcs(KEY, 'secret war 2015');
+    expect(calls.map((c) => c.get('kind'))).toEqual(['arcsByName', 'arcs']);
+    expect(found.map((a) => a.id)).toEqual([1]);
   });
 
   it('looks up a storyline’s issues 100 at a time and orders them', async () => {
