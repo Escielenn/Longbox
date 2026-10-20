@@ -1,10 +1,11 @@
 /**
  * A quick check of the ComicVine lookups Longbox depends on, run with your own
- * key from Settings. It answers three questions the stand-in used for testing
+ * key from Settings. It answers the questions the stand-in used for testing
  * couldn't: which names ComicVine gives a series' cast and creators, whether
- * looking up a storyline's issues by id works, and whether ComicVine lists a
- * storyline's issues in reading order. About six lookups in all, each sent
- * on to ComicVine rather than answered from the relay's cache.
+ * looking up a storyline's issues by id works, whether storylines can be found
+ * by name (by ComicVine's search, or its list of storylines), and whether
+ * ComicVine lists a storyline's issues in reading order. About eight lookups
+ * in all, each sent on to ComicVine rather than answered from the relay's cache.
  */
 import { cvLookup, readingOrder } from './comicvine';
 import type { CvArcIssue } from './types';
@@ -12,7 +13,7 @@ import type { CvArcIssue } from './types';
 export type CheckStatus = 'running' | 'ok' | 'problem' | 'info' | 'skipped';
 
 export interface SelfTestCheck {
-  id: 'key' | 'series' | 'issues' | 'storyline';
+  id: 'key' | 'series' | 'issues' | 'arcSearch' | 'storyline';
   label: string;
   status: CheckStatus;
   /** One line on what came back. */
@@ -25,6 +26,10 @@ interface RawRef {
   id?: number;
   name?: string | null;
   issue_number?: string | null;
+}
+
+interface RawArcRef extends RawRef {
+  count_of_issue_appearances?: number | string | null;
 }
 
 interface RawIssue {
@@ -40,6 +45,7 @@ const LABELS: Record<SelfTestCheck['id'], string> = {
   key: 'Key and connection',
   series: 'A series’ cast and creators',
   issues: 'Looking up issues by id',
+  arcSearch: 'Finding a storyline by name',
   storyline: 'A storyline’s reading order',
 };
 
@@ -55,6 +61,20 @@ function listed(x: unknown): number {
   return Array.isArray(x) ? x.length : 0;
 }
 
+/** How many there are in all, when ComicVine says. */
+function total(body: { number_of_total_results?: unknown }): string {
+  return typeof body.number_of_total_results === 'number' ? ` (of ${body.number_of_total_results})` : '';
+}
+
+/** Storylines found, the one named exactly `query` with the most issues first. */
+function arcsFound(results: unknown, query: string): Array<{ id: number; name: string; count: number }> {
+  const q = query.toLowerCase();
+  return (Array.isArray(results) ? (results as RawArcRef[]) : [])
+    .filter((r): r is RawArcRef & { id: number } => typeof r?.id === 'number')
+    .map((r) => ({ id: r.id, name: (r.name ?? '').trim(), count: Number(r.count_of_issue_appearances ?? 0) || 0 }))
+    .sort((a, b) => Number(b.name.toLowerCase() === q) - Number(a.name.toLowerCase() === q) || b.count - a.count);
+}
+
 /**
  * Run every check, reporting progress as it goes. `sample` names a series and
  * a storyline you already have, so the answers are about your own library;
@@ -65,7 +85,7 @@ export async function runComicVineSelfTest(
   sample: { volumeId?: number | null; arcId?: number | null },
   onProgress: (checks: SelfTestCheck[]) => void,
 ): Promise<SelfTestCheck[]> {
-  const checks: SelfTestCheck[] = (['key', 'series', 'issues', 'storyline'] as const).map((id) => ({
+  const checks: SelfTestCheck[] = (['key', 'series', 'issues', 'arcSearch', 'storyline'] as const).map((id) => ({
     id,
     label: LABELS[id],
     status: 'running',
@@ -91,7 +111,7 @@ export async function runComicVineSelfTest(
     update('key', { status: results.length ? 'ok' : 'problem', summary: results.length ? `Found ${results.length} series for “Saga”.` : 'The search came back empty.', details: [`results: ${count(body.results)}`] });
   } catch (err) {
     update('key', { status: 'problem', summary: messageOf(err) });
-    skipRest(['series', 'issues', 'storyline'], 'Skipped: the key or connection failed.');
+    skipRest(['series', 'issues', 'arcSearch', 'storyline'], 'Skipped: the key or connection failed.');
     return checks;
   }
 
@@ -145,12 +165,47 @@ export async function runComicVineSelfTest(
     }
   }
 
-  // 4. Whether ComicVine lists a storyline's issues in reading order.
+  // 4. Finding a storyline by name: ComicVine's search, and its list of storylines by name
+  //    (where Longbox looks when the search finds none).
+  let foundArc: number | null = null;
   try {
-    let arcId = sample.arcId ?? null;
-    if (!arcId) {
-      const found = await cvLookup(key, { kind: 'arcs', query: 'Secret Wars', t: String(Date.now()) });
-      arcId = (Array.isArray(found.results) ? (found.results as RawRef[]) : []).find((r) => r?.id)?.id ?? null;
+    const query = 'Secret Wars';
+    const search = await cvLookup(key, { kind: 'arcs', query, t: String(Date.now()) });
+    const byName = await cvLookup(key, { kind: 'arcsByName', query, t: String(Date.now()) });
+    const fromSearch = arcsFound(search.results, query);
+    const fromList = arcsFound(byName.results, query);
+    const best = fromSearch[0] ?? fromList[0];
+    foundArc = best?.id ?? null;
+    update('arcSearch', {
+      status: best ? 'ok' : 'problem',
+      summary: fromSearch.length
+        ? `Search found ${fromSearch.length} storylines for “${query}”.`
+        : fromList.length
+          ? `Search found none, but ComicVine’s list of storylines has ${fromList.length} by that name, and Longbox looks there when search comes back empty.`
+          : `Neither ComicVine’s search nor its list of storylines found “${query}”.`,
+      details: [
+        `search: ${count(search.results)}${total(search)}`,
+        `by name: ${count(byName.results)}${total(byName)}`,
+        ...(best ? [`best: ${best.id} “${best.name}”${best.count ? `, ${best.count} issues` : ''}`] : []),
+      ],
+    });
+  } catch (err) {
+    update('arcSearch', { status: 'problem', summary: messageOf(err) });
+  }
+
+  // 5. Whether ComicVine lists a storyline's issues in reading order: one of yours, else the one
+  //    just found by name, else one an issue of the series above is part of.
+  try {
+    let arcId = sample.arcId ?? foundArc;
+    let from = sample.arcId ? 'one of your storylines' : foundArc ? 'found by name' : '';
+    for (const id of arcId ? [] : issueIds.slice(0, 3)) {
+      const detail = await cvLookup(key, { kind: 'issue', id: String(id), t: String(Date.now()) });
+      const arcs = ((detail.results ?? {}) as { story_arc_credits?: RawRef[] }).story_arc_credits;
+      arcId = (Array.isArray(arcs) ? arcs : []).find((a) => a?.id)?.id ?? null;
+      if (arcId) {
+        from = `from issue ${id}`;
+        break;
+      }
     }
     if (!arcId) {
       update('storyline', { status: 'skipped', summary: 'No storyline to look at.' });
@@ -160,7 +215,7 @@ export async function runComicVineSelfTest(
     const arc = (body.results ?? {}) as { name?: string; issues?: RawRef[] };
     const refs = (arc.issues ?? []).filter((r) => r?.id).slice(0, 100);
     if (!refs.length) {
-      update('storyline', { status: 'problem', summary: 'ComicVine listed no issues for it.', details: [`storyline: ${arcId} ${arc.name ? `“${arc.name}”` : ''}`.trim()] });
+      update('storyline', { status: 'problem', summary: 'ComicVine listed no issues for it.', details: [`storyline: ${arcId} ${arc.name ? `“${arc.name}”` : ''}`.trim(), `chosen: ${from}`] });
       return checks;
     }
     const page = await cvLookup(key, { kind: 'issues', ids: refs.map((r) => r.id).join('|'), t: String(Date.now()) });
@@ -184,6 +239,7 @@ export async function runComicVineSelfTest(
         : 'Its issues couldn’t be looked up by id.',
       details: [
         `storyline: ${arcId} ${arc.name ? `“${arc.name}”` : ''}`.trim(),
+        `chosen: ${from}`,
         `listed: ${refs.length}${(arc.issues?.length ?? 0) > refs.length ? ` (first 100 of ${arc.issues!.length})` : ''}; found: ${byId.size}; with dates: ${dated.length}`,
         ...inOrder.slice(0, 8).map((i, n) => `${n + 1}. ${i.volumeName ?? '?'} #${i.number ?? '?'} (${i.coverDate ?? 'no date'})`),
       ],

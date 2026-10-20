@@ -16,6 +16,7 @@ VOLUME_ID = 91234
 
 SAGA_ARC = 66001
 DOFP_ARC = 55691
+SECRET_WARS_ARC = 77015
 
 SAGA = {
     "id": VOLUME_ID,
@@ -120,6 +121,18 @@ ARCS = {
 }
 
 
+# Found only through ComicVine's list of storylines by name, as with a real key in October 2026.
+SECRET_WARS = {
+    "id": SECRET_WARS_ARC,
+    "name": "Secret Wars",
+    "publisher": {"name": "Marvel"},
+    "deck": "The multiverse ends, and Battleworld is all that's left.",
+    "count_of_issue_appearances": 2,
+    "site_detail_url": f"https://comicvine.gamespot.com/secret-wars/4045-{SECRET_WARS_ARC}/",
+    "issues": [{"id": 800141, "name": "Days of Future Past"}, {"id": 800142, "name": "Mind Out of Time!"}],
+}
+
+
 class FakeComicVine:
     def __init__(self, image_dir):
         self.image_dir = image_dir
@@ -144,8 +157,16 @@ class FakeComicVine:
             return self._json(route, 200, {"status_code": 1, "number_of_total_results": len(hits), "results": hits})
         if kind == "arcs":
             text = q.get("query", "").lower()
-            hits = [{k: v for k, v in arc.items() if k not in ("issues", "description")} for arc in ARCS.values() if any(w in arc["name"].lower() for w in text.split())]
+            # Like ComicVine's search lately: nothing for "Secret Wars", though it has storylines by that name.
+            hits = [] if "secret wars" in text else [{k: v for k, v in arc.items() if k not in ("issues", "description")} for arc in ARCS.values() if any(w in arc["name"].lower() for w in text.split())]
             return self._json(route, 200, {"status_code": 1, "number_of_total_results": len(hits), "results": hits})
+        if kind == "arcsByName":
+            text = q.get("query", "").lower()
+            named = {**ARCS, SECRET_WARS_ARC: SECRET_WARS}
+            hits = [{k: v for k, v in arc.items() if k not in ("issues", "description")} for arc in named.values() if text and text in arc["name"].lower()]
+            return self._json(route, 200, {"status_code": 1, "number_of_total_results": len(hits), "results": hits})
+        if kind == "arc" and q.get("id") == str(SECRET_WARS_ARC):
+            return self._json(route, 200, {"status_code": 1, "results": SECRET_WARS})
         if kind == "arc" and q.get("id", "").isdigit() and int(q["id"]) in ARCS:
             return self._json(route, 200, {"status_code": 1, "results": ARCS[int(q["id"])]})
         if kind == "volume" and q.get("id") == str(VOLUME_ID):

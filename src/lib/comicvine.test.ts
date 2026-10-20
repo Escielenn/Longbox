@@ -200,6 +200,23 @@ describe('storylines', () => {
     ]);
   });
 
+  it('looks through ComicVine’s list of storylines by name when its search finds none', async () => {
+    const calls = route({
+      arcs: () => ({ results: [] }),
+      arcsByName: () => ({
+        results: [
+          { id: 7, name: 'Secret Wars II', count_of_issue_appearances: 45 },
+          { id: 8, name: 'Secret Wars', count_of_issue_appearances: 12 },
+          { id: 9, name: 'Before Secret Wars', count_of_issue_appearances: 90 },
+        ],
+      }),
+    });
+    const found = await searchArcs(KEY, 'Secret Wars');
+    expect(calls.map((c) => c.get('kind'))).toEqual(['arcs', 'arcsByName']);
+    // The same name first, then names that start with it, then the rest by size.
+    expect(found.map((a) => a.id)).toEqual([8, 7, 9]);
+  });
+
   it('looks up a storyline’s issues 100 at a time and orders them', async () => {
     const ids = Array.from({ length: 130 }, (_, i) => i + 1);
     const calls = route({

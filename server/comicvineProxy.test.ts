@@ -74,6 +74,18 @@ describe('ComicVine proxy: storylines and issue details', () => {
     expect(seen[0].searchParams.get('field_list')).toContain('count_of_issue_appearances');
   });
 
+  it('looks through ComicVine’s list of story arcs by name, for when its search finds none', async () => {
+    const seen = capture();
+    expect((await ask('kind=arcsByName&query=Secret%20Wars')).status).toBe(200);
+    expect(seen[0].pathname).toBe('/api/story_arcs/');
+    expect(seen[0].searchParams.get('filter')).toBe('name:Secret Wars');
+    expect(seen[0].searchParams.get('field_list')).toContain('count_of_issue_appearances');
+    // The filter's own punctuation stays out: the longest stretch without it goes in.
+    await ask(`kind=arcsByName&query=${encodeURIComponent('Batman: The Long Halloween, Part 1')}`);
+    expect(seen[1].searchParams.get('filter')).toBe('name:The Long Halloween');
+    expect((await ask('kind=arcsByName&query=%2C%3A')).status).toBe(400);
+  });
+
   it('fetches one story arc with its issues', async () => {
     const seen = capture();
     await ask('kind=arc&id=55691');

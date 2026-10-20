@@ -5,7 +5,8 @@
  * here. The caller sends their own API key in the `x-comicvine-key` header;
  * nothing is stored server-side. Only these read-only lookups are allowed:
  * series search, one series (volume), one issue, a series' issues (with cover
- * images), issues by id, storyline (story arc) search, and one storyline.
+ * images), issues by id, storyline (story arc) search, storylines by name from
+ * ComicVine's list of them, and one storyline.
  *
  * Answers are cached only in the asking browser (never on Vercel's shared
  * cache, where they'd be handed out by address to anyone), and a lookup that
@@ -17,7 +18,8 @@ const TIMEOUT_MS = 15_000;
 const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/longbox)';
 
 // ComicVine's documentation calls a volume's credits character_credits and person_credits;
-// its answers have used characters and people. Both are asked for.
+// its answers use characters and people (the self-test confirmed it with a real key in
+// October 2026). Both are still asked for, in case that ever changes back.
 const VOLUME_FIELDS =
   'id,name,start_year,publisher,count_of_issues,issues,people,person_credits,characters,character_credits,image,site_detail_url,deck,description';
 const SEARCH_FIELDS = 'id,name,start_year,publisher,count_of_issues,image,site_detail_url,deck';
@@ -27,6 +29,18 @@ const COVER_FIELDS = 'id,issue_number,image';
 const ISSUE_LIST_FIELDS = 'id,issue_number,name,cover_date,store_date,volume,image';
 const ARC_SEARCH_FIELDS = 'id,name,deck,publisher,image,site_detail_url,count_of_issue_appearances,first_appeared_in_issue';
 const ARC_FIELDS = 'id,name,deck,description,publisher,image,site_detail_url,count_of_issue_appearances,first_appeared_in_issue,issues';
+
+/**
+ * Text for ComicVine's name filter, which treats commas, colons and bars as its
+ * own punctuation: the longest stretch of the text without them.
+ */
+function nameFilter(text: string): string {
+  return text
+    .slice(0, 120)
+    .split(/[,:|]/)
+    .map((part) => part.replace(/\s+/g, ' ').trim())
+    .reduce((best, part) => (part.length > best.length ? part : best), '');
+}
 
 function json(body: unknown, status = 200, cache = 'no-store'): Response {
   return new Response(JSON.stringify(body), {
@@ -50,6 +64,15 @@ export async function GET(request: Request): Promise<Response> {
     target.searchParams.set('resources', kind === 'arcs' ? 'story_arc' : 'volume');
     target.searchParams.set('limit', '20');
     target.searchParams.set('field_list', kind === 'arcs' ? ARC_SEARCH_FIELDS : SEARCH_FIELDS);
+  } else if (kind === 'arcsByName') {
+    // Storylines whose names contain the text, from ComicVine's list of them: what Longbox
+    // falls back on when its search finds no storylines for a name it has.
+    const query = nameFilter(url.searchParams.get('query') ?? '');
+    if (!query) return json({ error: 'Missing search text.' }, 400);
+    target = new URL(`${BASE}/story_arcs/`);
+    target.searchParams.set('filter', `name:${query}`);
+    target.searchParams.set('limit', '50');
+    target.searchParams.set('field_list', ARC_SEARCH_FIELDS);
   } else if (kind === 'volume' || kind === 'issue' || kind === 'arc') {
     const id = url.searchParams.get('id') ?? '';
     if (!/^\d{1,9}$/.test(id)) return json({ error: 'Missing or invalid id.' }, 400);

@@ -740,6 +740,10 @@ def main():
             page.goto(BASE + "#/storylines")
             page.get_by_role("button", name="Add a storyline").first.click()
             add = page.get_by_role("dialog", name="Add a storyline")
+            # ComicVine's search finds nothing for this one; its list of storylines by name does.
+            add.get_by_role("textbox", name="Storyline to look up").fill("Secret Wars")
+            add.get_by_role("button", name="Search").click()
+            expect(add.get_by_role("button", name=re.compile(r"^Secret Wars Marvel"))).to_be_visible()
             add.get_by_role("textbox", name="Storyline to look up").fill("Days of Future")
             add.get_by_role("button", name="Search").click()
             add.get_by_role("button", name=re.compile(r"^Days of Future Past")).click()
@@ -969,12 +973,14 @@ def main():
             before = len(r.cv.calls)
             section.get_by_role("button", name="Test ComicVine").click()
             items = section.locator(".self-test-item")
-            expect(items).to_have_count(4)
+            expect(items).to_have_count(5)
             expect(section.locator(".self-test-item.is-running")).to_have_count(0, timeout=15000)
-            # Key, the cast and creators (under character_credits and person_credits), and issues by id all work.
-            expect(section.locator(".self-test-item.is-ok")).to_have_count(3)
+            # Key, the cast and creators (under character_credits and person_credits), issues by id, and
+            # storylines by name (through the list, as search finds none) all work.
+            expect(section.locator(".self-test-item.is-ok")).to_have_count(4)
             expect(items.nth(1)).to_contain_text("5 characters and 2 creators came back")
-            expect(items.nth(3)).to_contain_text(re.compile(r"Longbox (keeps ComicVine’s order|sorts by cover date)"))
+            expect(items.nth(3)).to_contain_text("Search found none, but ComicVine’s list of storylines has 1 by that name")
+            expect(items.nth(4)).to_contain_text(re.compile(r"Longbox (keeps ComicVine’s order|sorts by cover date)"))
             # Every lookup went past the relay's cache.
             assert all("t" in q for _, q in r.cv.calls[before:]), r.cv.calls[before:]
             r.shot(page, "48-settings-self-test")

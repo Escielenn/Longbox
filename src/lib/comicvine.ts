@@ -228,10 +228,8 @@ interface RawArc {
   issues?: RawRef[];
 }
 
-/** Look for storylines (story arcs) by name. */
-export async function searchArcs(key: string, query: string): Promise<CvArcCandidate[]> {
-  const results = await call<RawArc[]>(key, { kind: 'arcs', query });
-  return (results ?? [])
+function toArcCandidates(results: RawArc[] | null | undefined): CvArcCandidate[] {
+  return (Array.isArray(results) ? results : [])
     .filter((a) => a?.id && a.name)
     .map((a) => ({
       id: a.id,
@@ -243,6 +241,30 @@ export async function searchArcs(key: string, query: string): Promise<CvArcCandi
       url: a.site_detail_url ?? null,
       firstIssue: a.first_appeared_in_issue?.name?.trim() || null,
     }));
+}
+
+/** Storylines by name, the closest first: the same name, then names that start with it, then the longest. */
+export function rankArcs(arcs: CvArcCandidate[], query: string): CvArcCandidate[] {
+  const q = query.trim().toLowerCase();
+  const closeness = (a: CvArcCandidate) => {
+    const name = a.name.toLowerCase();
+    return name === q ? 2 : name.startsWith(q) ? 1 : 0;
+  };
+  return arcs
+    .map((arc, at) => ({ arc, at }))
+    .sort((a, b) => closeness(b.arc) - closeness(a.arc) || b.arc.count - a.arc.count || a.at - b.at)
+    .map((x) => x.arc);
+}
+
+/**
+ * Look for storylines (story arcs) by name. ComicVine's search has come back
+ * empty for storylines it has, so when it finds none, its list of storylines
+ * is looked through by name instead.
+ */
+export async function searchArcs(key: string, query: string): Promise<CvArcCandidate[]> {
+  const found = toArcCandidates(await call<RawArc[]>(key, { kind: 'arcs', query }));
+  if (found.length) return found;
+  return rankArcs(toArcCandidates(await call<RawArc[]>(key, { kind: 'arcsByName', query })), query);
 }
 
 interface RawIssueListItem {

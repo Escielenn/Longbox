@@ -791,7 +791,7 @@ function ComicVineSelfTest() {
           ))}
         </ol>
       ) : (
-        <p className="muted">Checks the ComicVine lookups Longbox depends on, with your key. It uses about six of ComicVine’s hourly lookups.</p>
+        <p className="muted">Checks the ComicVine lookups Longbox depends on, with your key. It uses about eight of ComicVine’s hourly lookups.</p>
       )}
     </div>
   );

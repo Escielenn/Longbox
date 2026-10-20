@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.5.1',
+    date: '2026-10-19',
+    changes: [
+      'Add a storyline finds storylines by name even when ComicVine’s search comes back empty for them: Longbox then looks through ComicVine’s list of storylines instead.',
+      'The ComicVine self-test also checks finding a storyline by name, and checks a storyline’s reading order before you’ve added one of your own.',
+    ],
+  },
+  {
     version: '1.5.0',
     date: '2026-10-19',
     changes: [
