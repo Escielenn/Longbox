@@ -22,6 +22,7 @@ const CreatorsView = lazy(() => import('./views/CreatorsView').then((m) => ({ de
 const CreatorView = lazy(() => import('./views/CreatorView').then((m) => ({ default: m.CreatorView })));
 const GapsView = lazy(() => import('./views/GapsView').then((m) => ({ default: m.GapsView })));
 const BookmarksView = lazy(() => import('./views/BookmarksView').then((m) => ({ default: m.BookmarksView })));
+const StatsView = lazy(() => import('./views/StatsView').then((m) => ({ default: m.StatsView })));
 const SearchView = lazy(() => import('./views/SearchView').then((m) => ({ default: m.SearchView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })));
 const StorylinesView = lazy(() => import('./views/StorylinesView').then((m) => ({ default: m.StorylinesView })));
@@ -82,6 +83,8 @@ function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['r
       return <GapsView />;
     case 'bookmarks':
       return <BookmarksView />;
+    case 'stats':
+      return <StatsView />;
     case 'search':
       return <SearchView q={r.q} />;
     case 'settings':

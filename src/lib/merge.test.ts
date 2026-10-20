@@ -280,3 +280,18 @@ describe('the page a cover came from (S1)', () => {
     expect('coverFrom' in mergeComicMeta(rec(1), rec(2))).toBe(false);
   });
 });
+
+describe('the day-by-day reading log (F9)', () => {
+  it('adds up devices, and takes each device’s own count as far as it got', () => {
+    const phone = { ...emptyState(), days: { '2026-10-19': { phone: { pages: 10, finished: 1 } }, '2026-10-20': { phone: { pages: 3, finished: 0 } } } };
+    const laptop = { ...emptyState(), days: { '2026-10-19': { phone: { pages: 6, finished: 0 }, laptop: { pages: 20, finished: 1 } } } };
+    const merged = mergeState(phone, laptop);
+    expect(merged.days).toEqual({
+      '2026-10-19': { phone: { pages: 10, finished: 1 }, laptop: { pages: 20, finished: 1 } },
+      '2026-10-20': { phone: { pages: 3, finished: 0 } },
+    });
+    expect(mergeState(laptop, phone).days).toEqual(merged.days);
+    expect(stateHasNews(phone, laptop)).toBe(true);
+    expect(stateHasNews(laptop, merged)).toBe(false);
+  });
+});

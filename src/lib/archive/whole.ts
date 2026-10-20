@@ -5,10 +5,12 @@
  * alone, and shares its format checks with the reader.
  */
 import { BufferSource } from './bytes';
-import { detectFormat } from './detect';
+import { detectFormat, DETECT_BYTES } from './detect';
 import { sniffImage } from './imageInfo';
 import { decodeXmlBytes, findComicInfo, sortPages } from './peek';
 import { extractRar, listRar } from './rar';
+import { extract7z } from './sevenZip';
+import { listTar, tarEntryBytes } from './tar';
 import { ArchiveError, formatError } from './errors';
 import { readZipDirectory, readZipEntry } from './zip';
 
@@ -26,9 +28,36 @@ export { formatError };
 const noImages = () => new ArchiveError('empty', 'This archive has no images in it.');
 
 export async function coverFromArchive(data: ArrayBuffer): Promise<WholeCover> {
-  const format = detectFormat(new Uint8Array(data, 0, Math.min(16, data.byteLength)));
+  const format = detectFormat(new Uint8Array(data, 0, Math.min(DETECT_BYTES, data.byteLength)));
   const unreadable = formatError(format);
   if (unreadable) throw unreadable;
+  if (format === 'pdf') throw new ArchiveError('unsupported-format', 'A PDF’s cover is drawn on the page, not here.');
+
+  if (format === 'tar') {
+    const bytes = new Uint8Array(data);
+    const list = (await listTar(bytes)).filter((e) => !e.isDir);
+    const pages = sortPages(list.map((e) => e.name));
+    if (!pages.length) throw noImages();
+    const ci = findComicInfo(list.map((e) => e.name));
+    const entry = list.find((e) => e.name === pages[0])!;
+    const cover = tarEntryBytes(bytes, entry).slice();
+    const comicInfoXml = ci ? decodeXmlBytes(tarEntryBytes(bytes, list.find((e) => e.name === ci)!)) : null;
+    return { name: pages[0], bytes: cover, mime: sniffImage(cover, pages[0]).mime, pages: pages.length, comicInfoXml };
+  }
+
+  if (format === '7z') {
+    // 7-Zip unpacks it all; only the first page and ComicInfo.xml are kept.
+    let first: string | undefined;
+    const isInfo = (name: string) => /(^|\/)comicinfo\.xml$/i.test(name);
+    const { names, files } = await extract7z(data, (name, all) => {
+      first ??= sortPages(all)[0];
+      return name === first || isInfo(name);
+    });
+    const cover = files.find((f) => f.name === first);
+    if (!first || !cover) throw noImages();
+    const ci = files.find((f) => isInfo(f.name));
+    return { name: first, bytes: cover.bytes, mime: sniffImage(cover.bytes, first).mime, pages: sortPages(names).length, comicInfoXml: ci ? decodeXmlBytes(ci.bytes) : null };
+  }
 
   if (format === 'zip') {
     const src = new BufferSource(new Uint8Array(data));

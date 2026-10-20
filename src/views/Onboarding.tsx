@@ -94,7 +94,7 @@ export function WelcomeView() {
   return (
     <Frame>
       <h1>Your comics, from Dropbox, in the browser</h1>
-      <p>Read CBR and CBZ files, keep your place across devices, sort runs into series, look up creators, and see which issues are missing.</p>
+      <p>Read CBR, CBZ, CB7, CBT and PDF comics, keep your place across devices, sort runs into series, look up creators, and see which issues are missing.</p>
       {authError ? (
         <p className="notice notice-error" role="alert">
           <Icon name="alert" size={18} /> {authError}
@@ -140,7 +140,7 @@ export function FoldersView() {
     <Frame>
       <h1>Where are your comics?</h1>
       <p>
-        Choose the folders that hold your CBR and CBZ files{account ? ` in ${account.name}’s Dropbox` : ''}. Longbox looks inside every folder below them
+        Choose the folders that hold your comics{account ? ` in ${account.name}’s Dropbox` : ''}. Longbox looks inside every folder below them
         too, and checks for new files each time you open it.
       </p>
       <FolderPicker selected={selected} onToggle={toggle} />

@@ -26,6 +26,27 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0-beta.4',
+    date: '2026-10-20',
+    changes: [
+      {
+        heading: 'More kinds of comic',
+        changes: [
+          'Longbox reads CB7 (7-Zip), CBT (tar) and PDF comics as well as CBR and CBZ. They show up in your library with covers and page counts, along with the ComicInfo tags a CB7 or CBT carries, and open in the reader like any other.',
+          'PDF pages are drawn to fit your screen, sharp on a high-resolution display. A password-protected PDF or 7-Zip file says so rather than failing quietly.',
+        ],
+      },
+      {
+        heading: 'Reading stats',
+        changes: [
+          'Reading stats, from Recently finished on Home: issues and pages read, your reading streak, issues by month and pages day by day, the series, creators and characters you read most, and a look back at any year.',
+          'Stats count what you read in the reader, on every device. Issues marked read from a menu are counted apart, so ticking off a back catalog doesn’t look like a month of reading.',
+          'From this version Longbox notes how many pages you read each day. Before it, pages count each finished issue whole.',
+        ],
+      },
+    ],
+  },
+  {
     version: '1.6.0-beta.3',
     date: '2026-10-20',
     changes: [

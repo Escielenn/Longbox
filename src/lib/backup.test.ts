@@ -142,6 +142,17 @@ describe('restoring a backup (F10)', () => {
     }
   });
 
+  it('keeps the day-by-day reading log whichever way it restores', () => {
+    const old = then();
+    old.state.days = { '2026-10-01': { phone: { pages: 30, finished: 1 } } };
+    const b = makeBackup(old, '1.6.0');
+    const now = since();
+    now.state.days = { '2026-10-01': { phone: { pages: 12, finished: 0 } }, '2026-10-02': { laptop: { pages: 8, finished: 0 } } };
+    for (const mode of ['merge', 'replace'] as const) {
+      expect(restoreBackup(now, b, mode, T0 + 1000).state.days).toEqual({ '2026-10-01': { phone: { pages: 30, finished: 1 } }, '2026-10-02': { laptop: { pages: 8, finished: 0 } } });
+    }
+  });
+
   it('replacing brings back storylines and lists the backup had, and takes off the rest', () => {
     const b = makeBackup(then(), '1.6.0');
     const now = since();

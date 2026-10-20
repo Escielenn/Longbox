@@ -14,7 +14,9 @@ import { MetaFiles } from '../lib/dropbox/metaFiles';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
 import { buildLibrary, relinkBookmarks, relinkMovedFiles, type Library } from '../lib/library';
 import { collectionHasNews, isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState, listsHaveNews, mergeCollection, mergeLists, mergeMeta, mergeState, metaHasNews, seedStamps, stateHasNews } from '../lib/merge';
+import { deviceId } from '../lib/device';
 import { pruneMeta, sameMarks } from '../lib/metaPrune';
+import { dayStamp } from '../lib/saveFile';
 import { clearOffline } from '../lib/offline';
 import { kvDelMany, kvGet, kvSet, kvSetMany } from '../lib/storage';
 import { emptyCollection, emptyLists, emptyMeta, emptyState, type ComicOverride, type FileEntry, type ReadingRecord, type SeriesOverride, type SettingsStamps, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedSettings, type SyncedState } from '../lib/types';
@@ -110,6 +112,16 @@ let scanGen = 0;
 
 /** A newer Longbox wrote the copy in Dropbox; nothing is saved over it until this page updates. */
 let blockedByNewer = false;
+
+/** The furthest page reached in each issue since the reader last closed: pages past it count as read today. */
+const reached = new Map<string, number>();
+
+/** One device's reading on one day, added to. */
+function addToDay(days: SyncedState['days'], day: string, device: string, pages: number, finished: number): NonNullable<SyncedState['days']> {
+  const all = days ?? {};
+  const mine = all[day]?.[device] ?? { pages: 0, finished: 0 };
+  return { ...all, [day]: { ...all[day], [device]: { pages: mine.pages + pages, finished: mine.finished + finished } } };
+}
 
 /** Since when this device's scans haven't found each file on record (by content hash), read in at the first scan. */
 let missingSince: Record<string, number> | null = null;
@@ -913,18 +925,33 @@ export const useStore = create<Store>()((set, get) => {
       if (prev && prev.page === page && prev.pages === pages && (prev.read || !finished)) {
         if (now - (prev.openedAt ?? 0) < 60_000) return;
       }
+      const finishedNow = finished && !prev?.read;
       const rec: ReadingRecord = {
         read: prev?.read || finished,
         page,
         pages,
         updatedAt: now,
         openedAt: now,
-        readAt: finished && !prev?.read ? now : prev?.readAt,
+        readAt: finishedNow ? now : prev?.readAt,
         h: file?.hash ?? prev?.h,
         p: file?.path ?? prev?.p,
       };
+      // Read in the reader now; an issue marked read earlier and only re-read stays counted as marked.
+      if (prev?.marked && !finishedNow) rec.marked = true;
+      // Pages read today: the page it opened on, then each page past the furthest one reached since.
+      // A jump of more than a spread (the slider, a thumbnail) counts only the page it lands on.
+      const before = reached.get(fileId);
+      const turned = before == null ? 1 : page <= before ? 0 : page - before <= 2 ? page - before : 1;
+      if (before == null || page > before) reached.set(fileId, page);
       // Page turns don't need the library rebuilt on the spot; finishing an issue does.
-      updateState((s) => ({ ...s, reading: { ...s.reading, [fileId]: rec } }), finished && !prev?.read ? 'now' : 'reading');
+      updateState(
+        (s) => ({
+          ...s,
+          reading: { ...s.reading, [fileId]: rec },
+          days: turned || finishedNow ? addToDay(s.days, dayStamp(now), deviceId(), turned, finishedNow ? 1 : 0) : s.days,
+        }),
+        finishedNow ? 'now' : 'reading',
+      );
     },
 
     markRead(fileIds, read) {
@@ -941,6 +968,8 @@ export const useStore = create<Store>()((set, get) => {
         const reading = { ...s.reading };
         for (const id of fileIds) {
           const prev = reading[id];
+          // Already read: it keeps when, and whether it was finished in the reader.
+          if (read && prev?.read) continue;
           const file = get().library.byId.get(id);
           const pages = prev?.pages || file?.pages || 0;
           reading[id] = {
@@ -950,6 +979,8 @@ export const useStore = create<Store>()((set, get) => {
             updatedAt: now,
             readAt: read ? now : undefined,
             openedAt: prev?.openedAt,
+            // Marked from a menu: reading stats count it apart from issues finished in the reader.
+            marked: read ? true : undefined,
             h: file?.file.hash ?? prev?.h,
             p: file?.file.path ?? prev?.p,
           };
@@ -1097,6 +1128,8 @@ export const useStore = create<Store>()((set, get) => {
 
     settleReading() {
       if (readingRebuildTimer) rebuildNow();
+      // Opened again, an issue counts from the page it opens on.
+      reached.clear();
     },
 
     async saveNow() {

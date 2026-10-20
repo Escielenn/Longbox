@@ -49,6 +49,8 @@ export interface ReadingRecord {
   updatedAt: number;
   readAt?: number;
   openedAt?: number;
+  /** Marked read from a menu rather than finished in the reader: reading stats count it apart. */
+  marked?: boolean;
   /** Content hash and path, kept so the record can follow a file that was re-uploaded. */
   h?: string;
   p?: string;
@@ -209,6 +211,20 @@ export interface SyncedState {
    * are dropped when merging, so they don't come back from another device.
    */
   pruned?: Record<string, number>;
+  /**
+   * Reading day by day (from 1.6 on), by local date (YYYY-MM-DD) and then by
+   * device, so devices add up without counting anything twice: each only ever
+   * adds to its own counts.
+   */
+  days?: Record<string, Record<string, DayCount>>;
+}
+
+/** One device's reading on one day. */
+export interface DayCount {
+  /** Pages turned to in the reader. */
+  pages: number;
+  /** Issues finished in the reader. */
+  finished: number;
 }
 
 /** Cache of archive metadata and ComicVine lookups, synced as metadata.json. */

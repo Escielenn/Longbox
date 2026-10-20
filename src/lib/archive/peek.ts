@@ -1,12 +1,15 @@
 /**
  * Look inside a comic without downloading all of it: the cover, ComicInfo.xml
- * and the page count for CBZ; the cover for CBR. Works over any ByteSource, so
- * the same code runs against Dropbox (ranged requests) and local test files.
+ * and the page count for CBZ; the cover for CBR and CBT. Works over any
+ * ByteSource, so the same code runs against Dropbox (ranged requests) and
+ * local test files. CB7 and PDF need the whole file (or, for a PDF, PDF.js
+ * reading ranges of its own).
  */
 import { naturalCompare } from '../naturalSort';
 import type { ByteSource } from './bytes';
 import { detectFormat, isImageName, type ArchiveFormat } from './detect';
 import { rarFormatOf, stripRar5Locator, walkRarBlocks, type RarEntry } from './rarHeaders';
+import { walkTar, type TarEntry } from './tar';
 import { readZipDirectory, readZipEntry, ArchiveError } from './zip';
 import { mimeFromName } from './imageInfo';
 
@@ -56,7 +59,29 @@ export async function peekComic(src: ByteSource, extractRarFirst: RarFirstExtrac
   const format = detectFormat(head);
   if (format === 'zip') return peekZip(src);
   if (format === 'rar4' || format === 'rar5') return peekRar(src, head, extractRarFirst);
+  if (format === 'tar') return peekTar(src);
+  // 7-Zip keeps its list of files at the end and packs them together; a PDF needs PDF.js.
+  if (format === '7z' || format === 'pdf') return { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: true };
   return { format, cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: false };
+}
+
+/**
+ * A CBT's cover: the first page by name. As with a CBR, pages stored in order
+ * show it by the second one, and then the first stored is the cover; any
+ * other way round, the whole file decides.
+ */
+async function peekTar(src: ByteSource): Promise<PeekResult> {
+  const fallback: PeekResult = { format: 'tar', cover: null, comicInfoXml: null, pageCount: null, needsFullDownload: true };
+  const images = (list: TarEntry[]) => list.filter((e) => !e.isDir && isImageName(e.name));
+  const { entries } = await walkTar(src, (seen) => images(seen).length >= 2 || seen.length > 64);
+  const [first, second] = images(entries);
+  if (!first || (trailingNumber(first.name) ?? 0) >= 2 || (second && naturalCompare(second.name, first.name) < 0)) return fallback;
+  const ci = entries.find((e) => !e.isDir && /(^|\/)comicinfo\.xml$/i.test(e.name) && e.offset < first.offset && e.size < 2 * 1024 * 1024);
+  let comicInfoXml: string | null = null;
+  if (ci) comicInfoXml = decodeXmlBytes(await src.read(ci.offset, ci.size, true));
+  if (first.size > MAX_COVER_BYTES) return fallback;
+  const bytes = await src.read(first.offset, first.size, true);
+  return { format: 'tar', cover: { name: first.name, bytes, mime: mimeFromName(first.name) }, comicInfoXml, pageCount: null, needsFullDownload: false };
 }
 
 async function peekZip(src: ByteSource): Promise<PeekResult> {

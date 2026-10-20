@@ -38,6 +38,8 @@ export function pageTitle(loc: Loc, library: Library): string | null {
       return 'Gaps';
     case 'bookmarks':
       return 'Bookmarks';
+    case 'stats':
+      return 'Reading stats';
     case 'search':
       return r.q ? `Search: ${r.q}` : 'Search';
     case 'settings':

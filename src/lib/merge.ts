@@ -190,6 +190,39 @@ function dropPruned<T extends Stamped>(records: Record<string, T>, pruned: Recor
   return out;
 }
 
+// --- Reading day by day -------------------------------------------------------
+
+type Days = NonNullable<SyncedState['days']>;
+
+/** Each device only adds to its own counts, so the higher of two copies of a count is the newer. */
+export function mergeDays(a: Days = {}, b: Days = {}): Days {
+  const out: Days = { ...a };
+  for (const [day, devices] of Object.entries(b)) {
+    const mine = out[day];
+    if (!mine) {
+      out[day] = devices;
+      continue;
+    }
+    const merged = { ...mine };
+    for (const [device, c] of Object.entries(devices)) {
+      const m = merged[device];
+      merged[device] = m ? { pages: Math.max(m.pages ?? 0, c.pages ?? 0), finished: Math.max(m.finished ?? 0, c.finished ?? 0) } : c;
+    }
+    out[day] = merged;
+  }
+  return out;
+}
+
+function daysHaveNews(local: Days | undefined, remote: Days | undefined): boolean {
+  for (const [day, devices] of Object.entries(local ?? {})) {
+    for (const [device, c] of Object.entries(devices)) {
+      const r = remote?.[day]?.[device];
+      if (!r || (c.pages ?? 0) > (r.pages ?? 0) || (c.finished ?? 0) > (r.finished ?? 0)) return true;
+    }
+  }
+  return false;
+}
+
 // --- The three files -----------------------------------------------------------
 
 export function mergeState(local: SyncedState, remote: SyncedState): SyncedState {
@@ -209,6 +242,7 @@ export function mergeState(local: SyncedState, remote: SyncedState): SyncedState
     merged.reading = dropPruned(merged.reading, pruned);
     merged.comicOverrides = dropPruned(merged.comicOverrides, pruned);
   }
+  if (local.days || remote.days) merged.days = mergeDays(local.days, remote.days);
   return merged;
 }
 
@@ -440,7 +474,8 @@ export function stateHasNews(local: SyncedState, remote: SyncedState | null): bo
     newerRecords(local.reading, remote.reading) ||
     newerRecords(local.comicOverrides, remote.comicOverrides) ||
     newerRecords(local.seriesOverrides, remote.seriesOverrides) ||
-    newerPruned(local.pruned, remote.pruned)
+    newerPruned(local.pruned, remote.pruned) ||
+    daysHaveNews(local.days, remote.days)
   );
 }
 

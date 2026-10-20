@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build test comics (CBZ and CBR in several RAR flavours) for unit and browser tests.
+"""Build test comics (CBZ and CBR in several RAR flavours, and CB7, CBT and PDF) for unit and browser tests.
 
-Requires Pillow and the `rar` command. Output goes to e2e/fixtures/out/ (git-ignored).
+Requires Pillow, py7zr and the `rar` command. Output goes to e2e/fixtures/out/ (git-ignored).
 
     python3 e2e/fixtures/make_fixtures.py
 """
@@ -11,9 +11,12 @@ import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import zipfile
+
+import py7zr
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -192,6 +195,41 @@ def make_cbr(dest, title, n, info=None, rar4=False, solid=False, info_first=Fals
         subprocess.run(args + [dest] + order, cwd=tmp, check=True)
 
 
+def make_cb7(dest, title, n, info=None):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        files = write_pages(tmp, title, n)
+        if info:
+            with open(os.path.join(tmp, "ComicInfo.xml"), "wb") as fh:
+                fh.write(info if isinstance(info, bytes) else info.encode("utf-8"))
+            files.append("ComicInfo.xml")
+        with py7zr.SevenZipFile(dest, "w") as z:
+            for name in files:
+                z.write(os.path.join(tmp, name), name)
+
+
+def make_cbt(dest, title, n, info=None):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        files = write_pages(tmp, title, n)
+        with tarfile.open(dest, "w", format=tarfile.USTAR_FORMAT) as t:
+            for name in files:
+                t.add(os.path.join(tmp, name), arcname=name)
+            if info:
+                data = info if isinstance(info, bytes) else info.encode("utf-8")
+                ti = tarfile.TarInfo("ComicInfo.xml")
+                ti.size = len(data)
+                import io
+
+                t.addfile(ti, io.BytesIO(data))
+
+
+def make_pdf(dest, title, n):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    pages = [page(title, "a PDF", i) for i in range(n)]
+    pages[0].save(dest, "PDF", save_all=True, append_images=pages[1:], resolution=100.0)
+
+
 def notes(count, size=80 * 1024):
     """Incompressible extras, each bigger than one 64 KB header read, so the
     quick cover reader runs out of header reads before the first page."""
@@ -255,6 +293,16 @@ def main():
     make_cbz(os.path.join(LIB, "1994-04 Hellboy - Seed of Destruction 02 (of 04).cbz"), "Hellboy 2", 5, info=hellboy(2))
     akira = comic_info("Akira", 1, year=1988, writer="Katsuhiro Otomo", penciller="Katsuhiro Otomo", publisher="Kodansha", manga="YesAndRightToLeft")
     make_cbz(os.path.join(LIB, "Manga/Akira v01 (TPB).cbz"), "Akira 1", 6, info=akira)
+
+    # CB7, CBT and PDF, kept apart from the library: the browser test puts them in Dropbox for one step.
+    fmt = os.path.join(OUT, "formats")
+    lumen = lambda n: comic_info("Lumen", n, volume=2024, year=2024, writer="Ada Inkwell", publisher="Longbox Press")
+    make_cb7(os.path.join(fmt, "Lumen (2024)/Lumen 001 (2024).cb7"), "Lumen 1", 4, info=lumen(1))
+    make_cbt(os.path.join(fmt, "Lumen (2024)/Lumen 002 (2024).cbt"), "Lumen 2", 4, info=lumen(2))
+    make_pdf(os.path.join(fmt, "Lumen (2024)/Lumen 003 (2024).pdf"), "Lumen 3", 3)
+    make_cb7(os.path.join(ARC, "seven.cb7"), "Seven", 3, info=info)
+    make_cbt(os.path.join(ARC, "tape.cbt"), "Tape", 3, info=info)
+    make_pdf(os.path.join(ARC, "doc.pdf"), "Doc", 2)
 
     # An image to try "Change cover" with.
     page("My Cover", "", 3).save(os.path.join(OUT, "upload-cover.jpg"), "JPEG", quality=80)

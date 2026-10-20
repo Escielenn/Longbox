@@ -16,6 +16,7 @@ import {
   isSyncedState,
   mergeCollection,
   mergeComicVinePart,
+  mergeDays,
   mergeLists,
   mergeState,
   seedStamps,
@@ -284,6 +285,8 @@ function replaceWithBackup(kept: Kept, b: Backup, now: number): Kept {
     comicOverrides: restamp(b.state.comicOverrides, put),
     seriesOverrides,
     pruned,
+    // The day-by-day reading log records what happened, so neither side's days are lost.
+    days: mergeDays(kept.state.days, b.state.days),
   };
 
   const notes: Record<string, IssueNote> = restamp(b.collection.notes, put);

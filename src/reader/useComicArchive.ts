@@ -8,6 +8,8 @@ import type { FileEntry } from '../lib/types';
 import { useStore } from '../store/store';
 import { phoneLike } from '../lib/device';
 import { getOfflineArchive } from '../lib/offline';
+import { detectFormat, DETECT_BYTES } from '../lib/archive/detect';
+import type { PdfReading } from '../lib/archive/pdf';
 import { asksFirst, openComic, openFailure } from './openComic';
 import { joinPrefetch } from './prefetch';
 
@@ -43,6 +45,8 @@ export function useComicArchive(file: FileEntry | null) {
   const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   /** The open comic's format, for telling whether its cover may have come from another page. */
   const format = useRef<string>('');
+  /** A PDF is drawn here on the page by PDF.js, not in the reader's worker. */
+  const pdf = useRef<{ id: string; reading: PdfReading } | null>(null);
   const requestRef = useRef<((index: number) => Promise<LoadedPage> | null) | null>(null);
 
   useEffect(() => {
@@ -84,7 +88,17 @@ export function useComicArchive(file: FileEntry | null) {
               return dropbox.download(fileId, o);
             },
             keep: cacheArchive,
-            open: (data) => readerArchive.open(id, data),
+            open: async (data) => {
+              if (detectFormat(new Uint8Array(data, 0, Math.min(DETECT_BYTES, data.byteLength))) !== 'pdf') return readerArchive.open(id, data);
+              const { readPdf } = await import('../lib/archive/pdf');
+              const reading = await readPdf(data);
+              if (!live) {
+                reading.close();
+                return { format: 'pdf' as const, pages: reading.pages, comicInfoXml: null };
+              }
+              pdf.current = { id, reading };
+              return { format: 'pdf' as const, pages: reading.pages, comicInfoXml: null };
+            },
           },
           { signal: abort.signal, budgetMB, live: () => live, onStep: setStatus },
         );
@@ -110,7 +124,10 @@ export function useComicArchive(file: FileEntry | null) {
       live = false;
       abort.abort();
       unlisten();
-      void readerArchive.close(id);
+      if (pdf.current?.id === id) {
+        pdf.current.reading.close();
+        pdf.current = null;
+      } else void readerArchive.close(id);
       for (const u of urls.current) URL.revokeObjectURL(u);
       urls.current = [];
       if (session.current === id) session.current = null;
@@ -126,7 +143,8 @@ export function useComicArchive(file: FileEntry | null) {
       if (have) return Promise.resolve(have);
       const inflight = pending.current.get(index);
       if (inflight) return inflight;
-      const p = readerArchive.page(id, index).then((r) => {
+      const drawn = pdf.current?.id === id ? pdf.current.reading.page(index).then((r) => ({ ...r, index })) : readerArchive.page(id, index);
+      const p = drawn.then((r) => {
         const url = URL.createObjectURL(r.blob);
         urls.current.push(url);
         const page: LoadedPage = { index, url, width: r.width, height: r.height };

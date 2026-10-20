@@ -19,4 +19,9 @@ describe('parseHash', () => {
     expect(parseHash('#/bookmarks').route).toEqual({ name: 'bookmarks' });
     expect(routeHref({ name: 'bookmarks' })).toBe('#/bookmarks');
   });
+
+  it('knows the reading stats page (F9)', () => {
+    expect(parseHash('#/stats').route).toEqual({ name: 'stats' });
+    expect(routeHref({ name: 'stats' })).toBe('#/stats');
+  });
 });

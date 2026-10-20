@@ -43,8 +43,9 @@ const NUMBER_FILLER = new Set(['no', 'no.', 'nr', 'nr.', 'issue', 'iss', 'iss.',
 const ORDINAL_SUFFIX = /^(st|nd|rd|th)$/i;
 const FILE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'jxl', 'bmp', 'tif', 'tiff', 'cbz', 'cbr', 'cb7', 'cbt', 'cba', 'zip', 'rar', 'pdf', 'epub', 'xml', 'txt']);
 
+/** The files in your folders Longbox lists as comics: CBZ, CBR, CB7, CBT and PDF. */
 export function isComicFile(name: string): boolean {
-  return /\.(cbr|cbz)$/i.test(name);
+  return /\.(cbr|cbz|cb7|cbt|pdf)$/i.test(name);
 }
 
 /** An image or archive ending left inside a name ("Saga 054.jpg.cbz"), from a page or an earlier archive. */

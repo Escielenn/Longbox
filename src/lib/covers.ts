@@ -16,13 +16,14 @@
  * can't give a cover at all (password-protected, not a comic) is noted in the
  * synced metadata so no device tries it again.
  */
-import { RangedSource } from './archive/bytes';
+import { BufferSource, RangedSource, type ByteSource } from './archive/bytes';
+import { detectFormat, DETECT_BYTES } from './archive/detect';
 import { ArchiveClient, ArchiveWorkerError, backgroundArchive } from './archive/client';
 import { ArchiveError, formatError } from './archive/errors';
 import type { PeekResult } from './archive/peek';
 import { parseComicInfo, type ComicInfo } from './comicInfo';
 import { JobQueue, type Job } from './covers/jobQueue';
-import { makeThumbnail } from './covers/thumbnail';
+import { makeThumbnail, THUMB_WIDTH } from './covers/thumbnail';
 import { dropbox, DropboxError } from './dropbox/api';
 import { AuthError } from './dropbox/auth';
 import { bytes as formatBytes } from './format';
@@ -250,6 +251,8 @@ async function coverFromStart(file: FileEntry): Promise<'done' | 'whole'> {
     if (err instanceof ArchiveError || err instanceof ArchiveWorkerError) return 'whole'; // the whole file may still open
     throw err;
   }
+  // A PDF: PDF.js reads just the ranges it needs for the first page.
+  if (peek.format === 'pdf') return (await pdfCover(file, src)) ? 'done' : 'whole';
   if (config && (peek.comicInfoXml || peek.pageCount || peek.cover)) {
     const info: ComicInfo | null = peek.comicInfoXml ? parseComicInfo(peek.comicInfoXml) : null;
     // The page the cover comes from, so opening the comic can tell whether it was the first one.
@@ -334,6 +337,10 @@ async function coverFromWholeFile(job: Job): Promise<void> {
     const { bytes } = await dropbox.download(file.id, { expectedSize: file.size });
     data = bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : bytes.slice().buffer;
   }
+  if (detectFormat(new Uint8Array(data, 0, Math.min(DETECT_BYTES, data.byteLength))) === 'pdf') {
+    if (!(await pdfCover(file, new BufferSource(new Uint8Array(data))))) throw new ArchiveError('corrupt', 'This PDF’s first page couldn’t be drawn.');
+    return;
+  }
   const result = await wholeArchive().cover(data);
   config?.onMeta(file.hash, {
     v: META_VERSION,
@@ -343,6 +350,33 @@ async function coverFromWholeFile(job: Job): Promise<void> {
     coverFrom: result.name,
   });
   await storeCover(file.hash, result.bytes, result.mime);
+}
+
+// --- PDFs ---------------------------------------------------------------------
+
+/**
+ * A PDF's cover: its first page drawn by PDF.js (on the page, where it can
+ * draw). From Dropbox it reads only the ranges it needs. False when it
+ * couldn't, and the whole file is the next thing to try.
+ */
+async function pdfCover(file: FileEntry, src: ByteSource): Promise<boolean> {
+  const { openPdfRanges, openPdf, drawPdfPage } = await import('./archive/pdf');
+  let opened: Awaited<ReturnType<typeof openPdf>> | null = null;
+  try {
+    opened = src instanceof BufferSource ? await openPdf(await src.read(0, src.size)) : await openPdfRanges(src);
+    const drawn = await drawPdfPage(opened.doc, 0, 2 * THUMB_WIDTH);
+    config?.onMeta(file.hash, { v: META_VERSION, info: null, pages: opened.doc.numPages, scannedAt: Date.now(), coverFrom: 'page 0001' });
+    await storeCover(file.hash, new Uint8Array(await drawn.blob.arrayBuffer()), drawn.mime);
+    return true;
+  } catch (err) {
+    if (err instanceof ArchiveError && err.code === 'encrypted') {
+      giveUp(file, err.message, true, err.code);
+      return true;
+    }
+    return false;
+  } finally {
+    opened?.close();
+  }
 }
 
 // --- Your own cover images -----------------------------------------------------

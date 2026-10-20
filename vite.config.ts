@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { PDFJS_WASM_DIR, pdfjsAssets } from './build/pdfjsAssets.ts';
 import { unrarWithoutEval } from './build/unrarWithoutEval.ts';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -9,9 +10,11 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __PDFJS_WASM__: JSON.stringify(`/${PDFJS_WASM_DIR}/`),
   },
   plugins: [
     unrarWithoutEval(),
+    pdfjsAssets(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -36,7 +39,7 @@ export default defineConfig({
         // No HTML here: pages sit behind the password lock, and a pre-cached page
         // would stop a locked-out device from installing updates. Pages are
         // cached as you visit them instead (network first, see below).
-        globPatterns: ['**/*.{js,css,wasm,woff2,svg,png}'],
+        globPatterns: ['**/*.{js,mjs,css,wasm,woff2,svg,png}'],
         globIgnores: ['fonts/**', 'sw-upgrade.js'],
         // Reloads tabs still running a pre-lock offline copy (public/sw-upgrade.js).
         importScripts: ['sw-upgrade.js'],

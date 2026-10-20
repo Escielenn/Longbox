@@ -44,3 +44,21 @@ export async function keepDeviceData(): Promise<boolean | null> {
     return null;
   }
 }
+
+const DEVICE_KEY = 'longbox.device';
+let device: string | null = null;
+
+/** A name for this browser, made up once, under which it counts its own reading (see SyncedState.days). */
+export function deviceId(): string {
+  if (device) return device;
+  try {
+    device = window.localStorage.getItem(DEVICE_KEY);
+    if (!device) {
+      device = Math.random().toString(36).slice(2, 10);
+      window.localStorage.setItem(DEVICE_KEY, device);
+    }
+  } catch {
+    device ??= Math.random().toString(36).slice(2, 10);
+  }
+  return device;
+}

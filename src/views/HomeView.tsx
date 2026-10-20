@@ -215,12 +215,15 @@ export function HomeView() {
         {scan.running ? (
           <EmptyState title="Scanning your Dropbox">
             <p>
-              Looking for CBR and CBZ files in {roots.join(', ')}. {scan.seen ? `${scan.seen.toLocaleString()} files checked so far.` : null}
+              Looking for comics (CBR, CBZ, CB7, CBT and PDF) in {roots.join(', ')}. {scan.seen ? `${scan.seen.toLocaleString()} files checked so far.` : null}
             </p>
           </EmptyState>
         ) : (
           <EmptyState title="No comics found yet">
-            <p>Longbox looks for .cbr and .cbz files in {roots.length ? roots.join(', ') : 'the folders you choose'}, including every folder inside.</p>
+            <p>
+              Longbox looks for comics (.cbr, .cbz, .cb7, .cbt and .pdf files) in {roots.length ? roots.join(', ') : 'the folders you choose'}, including every folder
+              inside.
+            </p>
             <a className="button button-primary" href="#/settings">
               Choose folders
             </a>
@@ -273,7 +276,7 @@ export function HomeView() {
       ) : null}
       <Shelf title="Your favorites" comics={data.favorites} />
       <Shelf title="Recently added" comics={data.added} more={{ href: '#/series', label: 'All series' }} />
-      <Shelf title="Recently finished" comics={data.finished} />
+      <Shelf title="Recently finished" comics={data.finished} more={{ href: routeHref({ name: 'stats' }), label: 'Reading stats' }} />
       <p className="collection-line">
         {plural(library.comics.length, 'comic')} in {plural(library.series.length, 'series', 'series')}, {data.read.toLocaleString()} read.{' '}
         {data.missing ? (

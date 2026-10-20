@@ -3,11 +3,14 @@
  * 100 MB CBR is still unpacking. Also makes cover thumbnails.
  */
 import wasmUrl from 'node-unrar-js/esm/js/unrar.wasm?url';
+import sevenZipWasmUrl from 'sevenzip-wasm/sevenzip-wasm.wasm?url';
 import { BufferSource } from '../lib/archive/bytes';
-import { detectFormat, isImageName, formatName } from '../lib/archive/detect';
+import { detectFormat, DETECT_BYTES, isImageName, formatName } from '../lib/archive/detect';
 import { sniffImage } from '../lib/archive/imageInfo';
 import { decodeXmlBytes, findComicInfo, sortPages } from '../lib/archive/peek';
 import { extractFirstFromRar, extractRar, listRar, setUnrarWasmLoader } from '../lib/archive/rar';
+import { extract7z, setSevenZipWasmLoader } from '../lib/archive/sevenZip';
+import { listTar, tarEntryBytes, type TarEntry } from '../lib/archive/tar';
 import { coverFromArchive, formatError } from '../lib/archive/whole';
 import { ArchiveError, readZipDirectory, readZipEntry, type ZipEntry } from '../lib/archive/zip';
 import type { WorkerRequest, WorkerResponse, OpenResult, PageResult, ThumbResult } from './protocol';
@@ -15,6 +18,12 @@ import type { WorkerRequest, WorkerResponse, OpenResult, PageResult, ThumbResult
 setUnrarWasmLoader(async () => {
   const res = await fetch(wasmUrl);
   if (!res.ok) throw new Error(`Could not load the RAR decoder (${res.status}).`);
+  return res.arrayBuffer();
+});
+
+setSevenZipWasmLoader(async () => {
+  const res = await fetch(sevenZipWasmUrl);
+  if (!res.ok) throw new Error(`Could not load 7-Zip (${res.status}).`);
   return res.arrayBuffer();
 });
 
@@ -45,7 +54,15 @@ interface RarSession {
   cancelled: boolean;
 }
 
-const sessions = new Map<string, ZipSession | RarSession>();
+/** A CBT: pages are slices of the file itself. */
+interface TarSession {
+  kind: 'tar';
+  bytes: Uint8Array;
+  entries: Map<string, TarEntry>;
+  pages: string[];
+}
+
+const sessions = new Map<string, ZipSession | RarSession | TarSession>();
 
 function post(msg: WorkerResponse) {
   ctx.postMessage(msg);
@@ -58,7 +75,7 @@ function errorPayload(err: unknown) {
 
 async function open(session: string, data: ArrayBuffer): Promise<OpenResult> {
   close(session);
-  const head = new Uint8Array(data, 0, Math.min(16, data.byteLength));
+  const head = new Uint8Array(data, 0, Math.min(DETECT_BYTES, data.byteLength));
   const format = detectFormat(head);
 
   if (format === 'zip') {
@@ -122,6 +139,37 @@ async function open(session: string, data: ArrayBuffer): Promise<OpenResult> {
     return { format, pages, comicInfoXml: null };
   }
 
+  if (format === 'tar') {
+    const bytes = new Uint8Array(data);
+    const list = (await listTar(bytes)).filter((e) => !e.isDir);
+    const entries = new Map(list.map((e) => [e.name, e]));
+    const pages = sortPages(list.map((e) => e.name));
+    if (!pages.length) throw new ArchiveError('empty', 'This archive has no images in it.');
+    sessions.set(session, { kind: 'tar', bytes, entries, pages });
+    const ciName = findComicInfo(list.map((e) => e.name));
+    return { format, pages, comicInfoXml: ciName ? decodeXmlBytes(tarEntryBytes(bytes, entries.get(ciName)!)) : null };
+  }
+
+  if (format === '7z') {
+    // 7-Zip unpacks everything at once; the pages wait here as Blobs, out of this worker's heap.
+    const isInfo = (name: string) => /(^|\/)comicinfo\.xml$/i.test(name);
+    const { names, files } = await extract7z(data, (name) => isImageName(name) || isInfo(name));
+    const pages = sortPages(names);
+    if (!pages.length) throw new ArchiveError('empty', 'This archive has no images in it.');
+    const s: RarSession = { kind: 'rar', pages, files: new Map(), waiters: new Map(), done: true, error: null, cancelled: false };
+    let comicInfoXml: string | null = null;
+    for (const f of files) {
+      if (isInfo(f.name)) {
+        comicInfoXml ??= decodeXmlBytes(f.bytes);
+        continue;
+      }
+      const info = sniffImage(f.bytes, f.name);
+      s.files.set(f.name, { blob: new Blob([f.bytes as BlobPart], { type: info.mime }), mime: info.mime, width: info.width, height: info.height });
+    }
+    sessions.set(session, s);
+    return { format, pages, comicInfoXml };
+  }
+
   throw formatError(format) ?? new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}).`);
 }
 
@@ -130,8 +178,8 @@ async function page(session: string, index: number): Promise<PageResult> {
   if (!s) throw new Error('That comic is no longer open.');
   const name = s.pages[index];
   if (name == null) throw new Error(`Page ${index + 1} doesn’t exist.`);
-  if (s.kind === 'zip') {
-    const bytes = await readZipEntry(s.src, s.entries.get(name)!);
+  if (s.kind === 'zip' || s.kind === 'tar') {
+    const bytes = s.kind === 'zip' ? await readZipEntry(s.src, s.entries.get(name)!) : tarEntryBytes(s.bytes, s.entries.get(name)!);
     const info = sniffImage(bytes, name);
     return { index, name, blob: new Blob([bytes as BlobPart], { type: info.mime }), mime: info.mime, width: info.width, height: info.height };
   }

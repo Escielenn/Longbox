@@ -14,10 +14,8 @@ export class ArchiveError extends Error {
   }
 }
 
-/** Files Longbox can't open, with a reason worth showing. Null for CBZ and CBR. */
+/** Files Longbox can't open, with a reason worth showing. Null for the kinds it reads: CBZ, CBR, CB7, CBT and PDF. */
 export function formatError(format: ArchiveFormat): ArchiveError | null {
-  if (format === 'zip' || format === 'rar4' || format === 'rar5') return null;
-  if (format === '7z') return new ArchiveError('unsupported-format', 'This is a CB7 (7-Zip) file. Longbox reads CBR and CBZ; converting it to CBZ will make it readable.');
-  if (format === 'pdf') return new ArchiveError('unsupported-format', 'This file is a PDF, not a comic archive.');
+  if (format === 'zip' || format === 'rar4' || format === 'rar5' || format === '7z' || format === 'tar' || format === 'pdf') return null;
   return new ArchiveError('not-archive', `Longbox doesn’t recognise this file (${formatName(format)}). It may be damaged or still uploading.`);
 }

@@ -10,6 +10,7 @@ import { sniffImage } from './imageInfo';
 import { peekComic, type RarWant } from './peek';
 import { coverFromArchive } from './whole';
 import { extractFirstFromRar, extractRar, listRar, setUnrarWasmLoader, walkRarHeaders } from './rar';
+import { setSevenZipWasmLoader } from './sevenZip';
 import { readZipDirectory, readZipEntry } from './zip';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,7 @@ const page = (n: number) => new Uint8Array(80 * 1024).fill(n);
 
 beforeAll(() => {
   setUnrarWasmLoader(async () => buf(load(path.resolve('node_modules/node-unrar-js/esm/js/unrar.wasm'))));
+  setSevenZipWasmLoader(async () => buf(load(path.resolve('node_modules/sevenzip-wasm/sevenzip-wasm.wasm'))));
 });
 
 describe.skipIf(!haveFixtures)('ZIP (CBZ)', () => {
@@ -303,6 +305,8 @@ describe.skipIf(!haveFixtures)('covers from whole files', () => {
     ['rar5.cbr', 'Rar_Five_000.jpg', 5, false],
     ['rar5_solid_info_first.cbr', 'Rar_Five_Solid_Info_First_000.jpg', 4, true],
     ['rar5_notes_first.cbr', 'Rar_Five_Notes_First_000.jpg', 4, false],
+    ['seven.cb7', 'Seven_000.jpg', 3, true],
+    ['tape.cbt', 'Tape_000.jpg', 3, true],
   ] as const)('finds the first page of %s', async (name, cover, pages, hasInfo) => {
     const result = await coverFromArchive(buf(load(path.join(OUT, name))));
     expect(result.name).toBe(cover);
@@ -314,8 +318,22 @@ describe.skipIf(!haveFixtures)('covers from whole files', () => {
 
   it('explains files it can’t read', async () => {
     await expect(coverFromArchive(buf(new TextEncoder().encode('%PDF-1.7 not a comic')))).rejects.toMatchObject({ code: 'unsupported-format' });
-    await expect(coverFromArchive(buf(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4])))).rejects.toMatchObject({ code: 'unsupported-format' });
+    await expect(coverFromArchive(buf(new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4, 1, 2, 3, 4])))).rejects.toMatchObject({ code: 'corrupt' });
     await expect(coverFromArchive(buf(new Uint8Array(64)))).rejects.toMatchObject({ code: 'not-archive' });
+  });
+
+  it('reads a CBT’s cover from its start, and leaves CB7 and PDF to the whole file (F8)', async () => {
+    const tape = load(path.join(OUT, 'tape.cbt'));
+    const peek = await peekComic(ranged(tape), rarFirst);
+    expect(peek.format).toBe('tar');
+    expect(peek.cover?.name).toBe('Tape_000.jpg');
+    expect(sniffImage(peek.cover!.bytes).width).toBe(900);
+    expect(peek.needsFullDownload).toBe(false);
+    for (const name of ['seven.cb7', 'doc.pdf']) {
+      const r = await peekComic(ranged(load(path.join(OUT, name))), rarFirst);
+      expect(r.needsFullDownload).toBe(true);
+      expect(r.format).toBe(name.endsWith('pdf') ? 'pdf' : '7z');
+    }
   });
 });
 

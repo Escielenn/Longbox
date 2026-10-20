@@ -3,6 +3,19 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.6.0-beta.4 (2026-10-20)
+
+### More kinds of comic
+
+- Longbox reads CB7 (7-Zip), CBT (tar) and PDF comics as well as CBR and CBZ. They show up in your library with covers and page counts, along with the ComicInfo tags a CB7 or CBT carries, and open in the reader like any other.
+- PDF pages are drawn to fit your screen, sharp on a high-resolution display. A password-protected PDF or 7-Zip file says so rather than failing quietly.
+
+### Reading stats
+
+- Reading stats, from Recently finished on Home: issues and pages read, your reading streak, issues by month and pages day by day, the series, creators and characters you read most, and a look back at any year.
+- Stats count what you read in the reader, on every device. Issues marked read from a menu are counted apart, so ticking off a back catalog doesn't look like a month of reading.
+- From this version Longbox notes how many pages you read each day. Before it, pages count each finished issue whole.
+
 ## 1.6.0-beta.3 (2026-10-20)
 
 - Settings, Dropbox explains what another device needs. Until the Dropbox app key is built into Longbox, each new device asks for it, so Settings shows the key with a Copy button and how to build it in once; after that a new device only needs Connect Dropbox.

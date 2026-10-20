@@ -344,3 +344,60 @@ describe('reading lists and storyline orders (F2, C3)', () => {
     await phone.getState().saveNow();
   });
 });
+
+describe('reading day by day (F9)', () => {
+  const STATE = '/Apps/Longbox/state.json';
+  const blank = () => ({ version: 1, settings: { roots: ['/Comics'], gapStart: 'one', updatedAt: 1 }, reading: {}, comicOverrides: {}, seriesOverrides: {} });
+  type Saved = { days?: Record<string, Record<string, { pages: number; finished: number }>>; reading: Record<string, { marked?: boolean }> };
+  const inDropbox = () => JSON.parse(remote.get(STATE)!.body) as Saved;
+  const today = async () => (await import('../lib/saveFile')).dayStamp();
+
+  it('counts the pages you read each day, and each device adds its own', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    for (const p of [0, 1, 2, 3]) phone.getState().recordPage('id:s1', p, 4); // read to the end
+    phone.getState().recordPage('id:s1', 1, 4); // back a page: nothing new
+    await phone.getState().flush();
+    const day = await today();
+    expect(Object.values(inDropbox().days![day])).toEqual([{ pages: 4, finished: 1 }]);
+    await phone.getState().saveNow();
+
+    idb.clear();
+    const computer = await freshPage();
+    await computer.getState().boot();
+    computer.getState().recordPage('id:c1', 0, 30);
+    computer.getState().recordPage('id:c1', 2, 30); // a spread
+    computer.getState().recordPage('id:c1', 25, 30); // the slider: just the page it lands on
+    computer.getState().settleReading(); // closed, then opened again at once: the same page again isn't more reading
+    computer.getState().recordPage('id:c1', 25, 30);
+    computer.getState().recordPage('id:c1', 26, 30);
+    await computer.getState().flush();
+    const counts = Object.values(inDropbox().days![day]);
+    expect(counts).toHaveLength(2);
+    expect(counts.reduce((n, c) => n + c.pages, 0)).toBe(4 + 1 + 2 + 1 + 1);
+    expect(counts.reduce((n, c) => n + c.finished, 0)).toBe(1);
+    await computer.getState().saveNow();
+  });
+
+  it('notes an issue marked read from a menu, apart from one finished', async () => {
+    idb.set('owner', 'dbid:B');
+    remote.set(STATE, { body: JSON.stringify(blank()), rev: 1 });
+    const phone = await freshPage();
+    await phone.getState().boot();
+    phone.getState().markRead(['id:m1', 'id:m2'], true);
+    phone.getState().recordPage('id:r1', 9, 10);
+    await phone.getState().flush();
+    const saved = inDropbox();
+    expect(saved.reading['id:m1'].marked).toBe(true);
+    expect(saved.reading['id:r1'].marked).toBeUndefined();
+    expect(Object.values(saved.days![await today()])).toEqual([{ pages: 1, finished: 1 }]); // marking read isn't reading
+    const finished = phone.getState().state.reading['id:r1'];
+    phone.getState().markRead(['id:r1'], true); // already read: stays as it was
+    expect(phone.getState().state.reading['id:r1']).toEqual(finished);
+    phone.getState().markRead(['id:m1'], false);
+    expect(phone.getState().state.reading['id:m1'].marked).toBeUndefined();
+    await phone.getState().saveNow();
+  });
+});

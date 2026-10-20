@@ -353,7 +353,7 @@ export function SettingsView() {
           </button>
         </div>
         <p className="muted">
-          Longbox reads CBR (RAR 4 and 5) and CBZ files. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search, and{' '}
+          Longbox reads CBR (RAR 4 and 5), CBZ, CB7 (7-Zip), CBT (tar) and PDF comics; PDFs show up when they’re inside the folders you chose. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search, and{' '}
           <kbd>?</kbd> for every keyboard shortcut.
         </p>
         {!configuredAppKey() ? (

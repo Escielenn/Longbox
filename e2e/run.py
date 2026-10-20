@@ -5,6 +5,7 @@
 
 Screenshots land in e2e/screenshots/.
 """
+import datetime
 import faulthandler
 import json
 import os
@@ -1406,6 +1407,107 @@ def main():
             p3.wait_for_timeout(800)
             r.shot(p3, "45-dark-storyline", full=True)
             ctx3.close()
+
+        _()
+
+        @step("CB7, CBT and PDF comics: listed, covered and read")
+        def _():
+            formats = os.path.join(HERE, "fixtures", "out", "formats")
+            added = []
+            for dirpath, _dirs, names in os.walk(formats):
+                for name in names:
+                    rel = os.path.relpath(os.path.join(dirpath, name), formats).replace(os.sep, "/")
+                    with open(os.path.join(dirpath, name), "rb") as fh:
+                        fake._put(f"/Comics/Formats/{rel}", fh.read())
+                    added.append(f"/comics/formats/{rel}".lower())
+            page.goto(BASE + "#/settings")
+            page.get_by_role("button", name="Rescan everything").click()
+            page.goto(BASE + "#/series")
+            card = page.locator(".series-card", has_text="Lumen")
+            expect(card).to_be_visible(timeout=20000)
+            card.click()
+            expect(page.locator(".series-title")).to_have_text("Lumen")
+            # The CBT's cover from its start, the CB7's from the whole file, the PDF's drawn by PDF.js.
+            expect(page.locator(".issue:not(.is-missing) .cover img")).to_have_count(3, timeout=45000)
+            expect(page.locator(".card-fields")).to_contain_text("Ada Inkwell", timeout=15000)
+            r.shot(page, "70-formats-series")
+            for number, pages, kind in [(1, 4, "CB7"), (2, 4, "CBT"), (3, 3, "PDF")]:
+                page.get_by_role("button", name=re.compile(rf"^(Read|Continue) Lumen No\. {number}$")).click()
+                reader = page.get_by_role("dialog", name=re.compile(rf"Reading Lumen No\. {number}"))
+                expect(reader).to_be_visible()
+                expect(page.locator(".page-img").first).to_be_visible(timeout=30000)
+                expect(page.locator(".reader-count")).to_contain_text(re.compile(rf"/ {pages}$"))
+                width = page.evaluate("document.querySelector('.page-img').naturalWidth")
+                assert width >= 600, (kind, width)
+                if kind == "PDF":
+                    page.keyboard.press("End")
+                    expect(page.locator(".reader-count")).to_contain_text(f"{pages} / {pages}")
+                    page.wait_for_timeout(500)
+                    r.shot(page, "71-reader-pdf")
+                for _i in range(3):
+                    if not reader.count():
+                        break
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(150)
+                expect(reader).to_have_count(0)
+            # Back as it was, for anything after this.
+            for key in added:
+                fake.files.pop(key, None)
+            fake.rev += 1
+
+        _()
+
+        @step("reading stats: tiles, charts and their tables, a year at a time, the most read")
+        def _():
+            page.goto(BASE)
+            page.get_by_role("link", name="Reading stats").click()
+            expect(page.get_by_role("heading", name="Reading stats", level=1)).to_be_visible()
+            expect(page.locator(".nav-link[aria-current=page]")).to_have_text("Reading")
+            tiles = page.locator(".stat-tile")
+            expect(tiles).to_have_count(5)
+
+            def tile(label):
+                return int(tiles.filter(has=page.locator("dt", has_text=label)).locator(".stat-tile-value").inner_text().replace(",", ""))
+
+            issues = tile("Issues read")
+            assert issues >= 2, issues
+            assert tile("Pages read") >= issues, tile("Pages read")
+            assert tile("Day streak") >= 1
+            # Issues marked read from menus earlier are counted apart.
+            expect(page.locator(".stats-lede")).to_contain_text("marked read from a menu aren’t counted")
+            months = page.get_by_role("figure", name="Issues by month")
+            expect(months.get_by_role("img", name=re.compile(r"^Issues read each month, .+: \d+ issues?"))).to_be_visible()
+            days = page.get_by_role("figure", name="Pages, the last 30 days")
+            expect(days.get_by_role("img", name=re.compile(r"^Pages read each day for the last 30 days: \d+ pages?"))).to_be_visible()
+            expect(days.locator(".bar-chart-axis-label").last).to_have_text("Today")
+            # Hovering a column says what it is.
+            months.locator(".bar-chart-slot").last.hover()
+            expect(months.locator(".bar-chart-tip")).to_contain_text(re.compile(r"^\d+ issues?"))
+            expect(page.locator(".stats-top", has_text="Series").locator("li").first).to_contain_text("issue")
+            page.mouse.move(0, 0)
+            r.shot(page, "72-stats", full=True)
+            # Every value, as a table.
+            months.get_by_role("button", name="Show as table").click()
+            expect(months.get_by_role("table", name="Issues by month")).to_be_visible()
+            expect(months.locator("tbody tr")).to_have_count(12)
+            months.get_by_role("button", name="Show as chart").click()
+            expect(months.get_by_role("img")).to_be_visible()
+            # This year on its own.
+            year = str(datetime.date.today().year)
+            page.get_by_label("Show").select_option(year)
+            expect(page.get_by_role("heading", name=f"{year} in review")).to_be_visible()
+            expect(months.locator(".bar-chart-axis-label").first).to_have_text(re.compile(r"^Jan"))
+            page.get_by_label("Show").select_option("all")
+            expect(page.get_by_role("heading", name="Highlights")).to_be_visible()
+            page.emulate_media(color_scheme="dark")
+            page.wait_for_timeout(300)
+            r.shot(page, "73-stats-dark", full=True)
+            page.emulate_media(color_scheme="light")
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(300)
+            assert page.evaluate("document.documentElement.scrollWidth") <= 390, "the stats page scrolls sideways on a phone"
+            r.shot(page, "74-stats-phone", full=True)
+            page.set_viewport_size({"width": 1440, "height": 900})
 
         _()
 
