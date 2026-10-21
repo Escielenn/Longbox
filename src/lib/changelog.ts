@@ -33,6 +33,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Accounts are by invitation. The owner makes invite links in Settings, Longbox account; whoever opens one makes an account, saves a passkey and connects their own Dropbox.',
       'Settings, Longbox account lists your passkeys, so you can add one on each device or remove one. The owner also sees the people who use this Longbox and their invite links, and can send a sign-in link to someone who lost their passkey, or remove them.',
       'Your Dropbox refresh token is kept encrypted with your account and never sent to your devices; they get short-lived access tokens instead. Signing out on one device leaves your other devices connected, and taking Dropbox off your account turns the connection off everywhere.',
+      'A device without your passkey (one outside iCloud Keychain or Google Password Manager) signs in with a one-time link you make in Settings, Longbox account, then saves a passkey of its own.',
       'A device connected to Dropbox itself keeps working as before, and Settings offers to keep its connection with your account.',
     ],
   },

@@ -298,6 +298,18 @@ describe('the owner’s people', () => {
     expect([...w.members.values()].find((m) => m.name === 'Becca')).toMatchObject({ role: 'member', invited_by: OWNER });
   });
 
+  it('lets anyone make a sign-in link for themselves, and only the owner one for someone else', async () => {
+    w.users.set('u-2', { id: 'u-2', email: 'two@example.com' });
+    w.members.set('u-2', { user_id: 'u-2', name: 'Two', role: 'member', invited_by: OWNER, created_at: '' });
+    const t2 = tokenFor('u-2');
+    expect((await call('/invites/create', { kind: 'recover', userId: OWNER }, t2)).body.error).toBe('owner_only');
+    const own = await call('/invites/create', { kind: 'recover' }, t2);
+    expect(own.body.kind).toBe('recover');
+    expect((await call('/invite/accept', { code: own.body.code })).body).toMatchObject({ email: 'two@example.com' });
+    const mine = await call('/invites/create', { kind: 'recover' }, tokenFor(OWNER));
+    expect((await call('/invite/accept', { code: mine.body.code })).body).toMatchObject({ email: 'jason@example.com' });
+  });
+
   it('makes a sign-in link for a member, good for a day', async () => {
     w.users.set('u-2', { id: 'u-2', email: 'two@example.com' });
     w.members.set('u-2', { user_id: 'u-2', name: 'Two', role: 'member', invited_by: OWNER, created_at: '' });

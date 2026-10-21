@@ -1617,6 +1617,23 @@ def main():
             btokens = json.loads(bp.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
             assert btokens["viaAccount"] and not btokens["refreshToken"], btokens
             becca.close()
+
+            # A computer without the passkey (say, one outside iCloud Keychain): a sign-in link made on the laptop.
+            lp.goto(local + "#/settings")
+            other = lp.locator(".account-block", has=lp.get_by_role("heading", name="Another device"))
+            other.get_by_role("button", name="Make a sign-in link").click()
+            signin_link = other.get_by_label("Sign-in link for another device").inner_text()
+            pc, pcp, _pcdp, _pauth = device(viewport={"width": 1280, "height": 900})
+            pcp.goto(signin_link)
+            expect(pcp.get_by_role("heading", name="Sign in to Longbox again")).to_be_visible(timeout=15000)
+            pcp.get_by_role("button", name="Sign me in").click()
+            pcp.get_by_role("button", name="Save a passkey").click()
+            expect(pcp.get_by_role("heading", name="You’re all set")).to_be_visible(timeout=15000)
+            pcp.get_by_role("button", name="Go to Longbox").click()
+            expect(pcp.locator(".collection-line")).to_be_visible(timeout=30000)
+            owner_id = next(uid for uid, u in sb.users.items() if u["email"] == "jason@example.com")
+            assert sum(1 for k in sb.passkeys.values() if k["user"] == owner_id) == 2, sb.passkeys
+            pc.close()
             laptop.close()
             CURRENT["pages"] = [page]
 

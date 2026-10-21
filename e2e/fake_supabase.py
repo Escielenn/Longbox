@@ -303,12 +303,13 @@ class FakeSupabase:
         if path == "/dropbox/unlink":
             self.links.pop(user, None)
             return self._json(route, 200, {"ok": True})
-        if member["role"] != "owner":
+        own_link = path == "/invites/create" and body.get("kind") == "recover" and body.get("userId") in (None, user)
+        if member["role"] != "owner" and not own_link:
             return self._problem(route, 403, "owner_only", "Only the owner of this Longbox can do that.")
         if path == "/invites/create":
             code = secrets.token_urlsafe(32)
             kind = "recover" if body.get("kind") == "recover" else "join"
-            self.add_invite(code, kind=kind, user_id=body.get("userId"), label=body.get("label"))
+            self.add_invite(code, kind=kind, user_id=body.get("userId") or (user if kind == "recover" else None), label=body.get("label"))
             inv = self.invites[-1]
             return self._json(route, 200, {"code": code, "id": inv["id"], "kind": kind, "expiresAt": now_iso(7 * 86400)})
         if path == "/invites/list":

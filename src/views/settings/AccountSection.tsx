@@ -114,6 +114,47 @@ function Passkeys() {
   );
 }
 
+/** A one-time link for signing in on a device that doesn't have your passkey. */
+function AnotherDevice() {
+  const [made, setMade] = useState<(MadeInvite & { link: string }) | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="account-block">
+      <h3 className="account-heading">Another device</h3>
+      <p className="muted">
+        A device that has your passkey (through iCloud Keychain or Google Password Manager) only needs Sign in with a passkey. For one that doesn’t, make a sign-in
+        link and open it there: it signs you in once, within a day, so you can save a passkey on that device.
+      </p>
+      <Problem text={error} />
+      {made ? (
+        <div className="notice account-made" role="status">
+          <p>Open this link on the other device by {shortDate(made.expiresAt)}. It works once.</p>
+          <CopyField value={made.link} label="Sign-in link for another device" />
+        </div>
+      ) : null}
+      <button
+        type="button"
+        className="button button-small"
+        disabled={busy}
+        onClick={() =>
+          void attempt(
+            async () => {
+              const a = await accountCode();
+              const inv = await a.createInvite('recover');
+              setMade({ ...inv, link: a.inviteLink(inv.code) });
+            },
+            setError,
+            setBusy,
+          )
+        }
+      >
+        Make a sign-in link
+      </button>
+    </div>
+  );
+}
+
 function People({ lockOn }: { lockOn: boolean }) {
   const [data, setData] = useState<{ invites: PendingInvite[]; members: Person[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -354,6 +395,7 @@ export function AccountSection({ lockOn }: { lockOn: boolean }) {
             </div>
           </div>
           <Passkeys />
+          <AnotherDevice />
           {member.role === 'owner' ? <People lockOn={lockOn} /> : null}
         </>
       ) : error ? (

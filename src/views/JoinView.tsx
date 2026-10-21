@@ -248,7 +248,10 @@ export function JoinView({ code }: { code: string }) {
     body = (
       <>
         <h1>You’re all set</h1>
-        <p>On your other devices, open Longbox and choose Sign in with a passkey. Settings, Longbox account has your passkeys and your Dropbox connection.</p>
+        <p>
+          On your other devices, open Longbox and choose Sign in with a passkey. A device that doesn’t have your passkey can sign in with a link you make in
+          Settings, Longbox account, where your passkeys and your Dropbox connection are too.
+        </p>
         <button type="button" className="button button-primary button-large" onClick={() => navigate({ name: 'home' }, true)}>
           Go to Longbox
         </button>

@@ -16,7 +16,7 @@
  *   POST /dropbox/link   { refreshToken, appKey } signed in { accessToken, expiresIn, dropbox }
  *   POST /dropbox/token                       signed in    { accessToken, expiresIn, accountId }
  *   POST /dropbox/unlink                      signed in    { ok }
- *   POST /invites/create { kind, label?, userId? } owner   { code, id, expiresAt }
+ *   POST /invites/create { kind, label?, userId? } owner (or a member's own sign-in link) { code, id, expiresAt }
  *   POST /invites/list                        owner        { invites, members }
  *   POST /invites/revoke { id }               owner        { ok }
  *   POST /members/remove { userId }           owner        { ok }
@@ -310,14 +310,15 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
 
     case '/invites/create': {
       const { user, member } = await signedIn(req, deps);
-      ownerOnly(member);
       const kind = body.kind === 'recover' ? 'recover' : 'join';
       const label = text(body.label, 80);
       let forUser: string | null = null;
       if (kind === 'recover') {
-        forUser = text(body.userId, 64);
-        if (!forUser || !(await deps.db.member(forUser))) throw new Problem(404, 'member_not_found', 'That person isn’t a member.');
-      }
+        forUser = text(body.userId, 64) ?? user.id;
+        // Anyone can make a sign-in link for themselves, to sign in on a device without their passkey.
+        if (forUser !== user.id) ownerOnly(member);
+        if (!(await deps.db.member(forUser))) throw new Problem(404, 'member_not_found', 'That person isn’t a member.');
+      } else ownerOnly(member);
       const code = newCode();
       const inv = await deps.db.insertInvite({
         code_hash: await hashCode(code),
