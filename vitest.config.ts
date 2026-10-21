@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [unrarWithoutEval()],
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'server/**/*.test.ts', 'supabase/**/*.test.ts'],
     server: { deps: { inline: ['node-unrar-js'] } },
   },
 });

@@ -32,6 +32,7 @@ const ListView = lazy(() => import('./views/ListView').then((m) => ({ default: m
 const MatchSeriesView = lazy(() => import('./views/MatchSeriesView').then((m) => ({ default: m.MatchSeriesView })));
 const CharactersView = lazy(() => import('./views/CharactersView').then((m) => ({ default: m.CharactersView })));
 const CharacterView = lazy(() => import('./views/CharacterView').then((m) => ({ default: m.CharacterView })));
+const JoinView = lazy(() => import('./views/JoinView').then((m) => ({ default: m.JoinView })));
 
 function useTheme() {
   const theme = useStore((s) => s.local.theme);
@@ -126,6 +127,13 @@ export function App() {
       <div className="splash" aria-label="Loading">
         <Mark size={44} />
       </div>
+    );
+  } else if (loc.route.name === 'join') {
+    // An invite link opens the same way on any device, connected or not.
+    content = (
+      <Suspense fallback={null}>
+        <JoinView code={loc.route.code} />
+      </Suspense>
     );
   } else if (phase === 'setup') content = <SetupView />;
   else if (phase === 'signed-out') content = <WelcomeView />;

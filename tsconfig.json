@@ -23,7 +23,8 @@
     "src",
     "api",
     "server",
-    "middleware.ts"
+    "middleware.ts",
+    "supabase/functions/longbox/handler.ts"
   ],
   "exclude": [
     "src/**/*.test.ts",

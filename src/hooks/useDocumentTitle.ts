@@ -46,6 +46,8 @@ export function pageTitle(loc: Loc, library: Library): string | null {
       return 'Settings';
     case 'match':
       return 'Match series on ComicVine';
+    case 'join':
+      return 'Join Longbox';
   }
 }
 

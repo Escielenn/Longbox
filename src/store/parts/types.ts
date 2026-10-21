@@ -66,10 +66,23 @@ export interface Account {
   email: string;
 }
 
+/** The Longbox account signed in on this device (see lib/account). */
+export interface Member {
+  name: string;
+  email: string | null;
+  role: 'owner' | 'member';
+  /** The Dropbox the account keeps, when it has one. */
+  dropbox: { accountId: string; name: string | null; email: string | null } | null;
+  /** The Dropbox app key this account's devices connect with. */
+  appKey: string | null;
+}
+
 export interface StoreData {
   phase: Phase;
   authError: string | null;
   account: Account | null;
+  /** The Longbox account signed in here, once looked up; null when none (or not looked up yet). */
+  member: Member | null;
   files: FileEntry[];
   cursors: Record<string, string>;
   state: SyncedState;
@@ -93,6 +106,18 @@ export interface StoreActions {
    * reach Dropbox, unless `force` says to go ahead anyway.
    */
   signOut(force?: boolean): Promise<'done' | 'unsaved'>;
+  /** Look up the Longbox account signed in on this device. Null when there's none, or it was signed out or removed. */
+  loadMember(): Promise<Member | null>;
+  /** Sign in to a Longbox account with a passkey; this device then reads the account's Dropbox. */
+  signInWithPasskey(): Promise<void>;
+  /** An account was just signed in here (a passkey, or an invite link): take its Dropbox, or ask for one. */
+  accountSignedIn(): Promise<void>;
+  /** Keep this device's Dropbox connection with the account, so other devices can use it. */
+  keepDropboxWithAccount(): Promise<void>;
+  /** Read the account's Dropbox on this device in place of the one it connected itself. */
+  useAccountDropbox(): Promise<void>;
+  /** Take Dropbox off the account (every device signed in to it loses Dropbox), then sign this device out. */
+  removeDropboxFromAccount(): Promise<void>;
   setRoots(roots: string[]): Promise<void>;
   rescan(full?: boolean): Promise<void>;
   recordPage(fileId: string, page: number, pages: number): void;

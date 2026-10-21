@@ -17,7 +17,8 @@ export type Route =
   | { name: 'stats' }
   | { name: 'search'; q: string }
   | { name: 'settings' }
-  | { name: 'match' };
+  | { name: 'match' }
+  | { name: 'join'; code: string };
 
 export interface Loc {
   route: Route;
@@ -93,6 +94,9 @@ export function parseHash(hash: string): Loc {
     case 'match':
       route = { name: 'match' };
       break;
+    case 'join':
+      route = { name: 'join', code: parts[1] ?? '' };
+      break;
     default:
       route = { name: 'home' };
   }
@@ -142,6 +146,8 @@ export function routeHref(route: Route): string {
       return '#/settings';
     case 'match':
       return '#/match';
+    case 'join':
+      return `#/join/${encodeURIComponent(route.code)}`;
   }
 }
 

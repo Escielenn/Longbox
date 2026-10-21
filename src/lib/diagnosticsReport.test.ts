@@ -14,6 +14,14 @@ const base: DiagnosticsInput = {
 };
 
 describe('diagnostics: what a copied report says (H5)', () => {
+  it('says whether a Longbox account is signed in and how Dropbox is reached, without who', async () => {
+    expect(await diagnosticsReport(base)).not.toContain('Account:');
+    const owner = await diagnosticsReport({ ...base, account: { signedIn: true, role: 'owner', dropbox: 'account' } });
+    expect(owner).toContain('Account: signed in (owner); Dropbox through the account');
+    const none = await diagnosticsReport({ ...base, account: { signedIn: false, role: null, dropbox: 'device' } });
+    expect(none).toContain('Account: none; Dropbox connected by this device');
+  });
+
   it('counts the library and says how things stand', async () => {
     const report = await diagnosticsReport(base, 62_000);
     expect(report).toContain('Longbox 1.5.0-beta.2 diagnostics');

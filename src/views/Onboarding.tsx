@@ -1,23 +1,25 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AccountSignIn } from '../components/AccountSignIn';
 import { FolderPicker } from '../components/FolderPicker';
 import { Icon, Mark } from '../components/Icon';
+import { hasAccountSession, passkeysSupported } from '../lib/account/config';
 import { configuredAppKey, getAppKey, redirectUri } from '../lib/dropbox/auth';
 import { STATE_DIR, useStore } from '../store/store';
 import { HomeScreenTip } from './settings/OtherDevices';
 
-function Frame({ children }: { children: React.ReactNode }) {
+export function Frame({ children }: { children: React.ReactNode }) {
   return (
-    <div className="onboard">
+    <main className="onboard">
       <div className="onboard-brand">
         <Mark size={34} />
         <span className="brand-word">Longbox</span>
       </div>
       <div className="onboard-card">{children}</div>
-    </div>
+    </main>
   );
 }
 
-function CopyField({ value, label }: { value: string; label: string }) {
+export function CopyField({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="copy-field">
@@ -40,14 +42,31 @@ function CopyField({ value, label }: { value: string; label: string }) {
 /** First run: Longbox needs a Dropbox app key, which only the owner can create. */
 export function SetupView() {
   const saveAppKey = useStore((s) => s.saveAppKey);
+  const authError = useStore((s) => s.authError);
   const [key, setKey] = useState(getAppKey() ?? '');
   const valid = /^[a-z0-9]{10,20}$/i.test(key.trim());
+  // With an account to sign in to, setting Longbox up from scratch is the second choice.
+  const accounts = passkeysSupported();
+  const Heading = accounts ? 'h2' : 'h1';
   return (
     <Frame>
-      <h1>Connect Longbox to your Dropbox</h1>
+      {accounts ? (
+        <>
+          <h1 className="visually-hidden">Welcome to Longbox</h1>
+          {authError ? (
+            <p className="notice notice-error" role="alert">
+              <Icon name="alert" size={18} /> {authError}
+            </p>
+          ) : null}
+          <AccountSignIn lead />
+          <HomeScreenTip />
+          <hr className="onboard-rule" />
+        </>
+      ) : null}
+      <Heading>Connect Longbox to your Dropbox</Heading>
       <p>
-        Longbox reads your comics straight from Dropbox in this browser. Dropbox asks every app for its own key, so this one-time setup creates yours. It
-        takes about two minutes.
+        {accounts ? 'Setting up a Longbox of your own? ' : ''}Longbox reads your comics straight from Dropbox in this browser. Dropbox asks every app for its own key, so this
+        one-time setup creates yours. It takes about two minutes.
       </p>
       <ol className="setup-steps">
         <li>
@@ -90,11 +109,28 @@ export function SetupView() {
 export function WelcomeView() {
   const connect = useStore((s) => s.connect);
   const authError = useStore((s) => s.authError);
+  const member = useStore((s) => s.member);
   const [busy, setBusy] = useState(false);
+  const signedIn = hasAccountSession();
+  useEffect(() => {
+    if (signedIn && !useStore.getState().member) void useStore.getState().loadMember().catch(() => undefined);
+  }, [signedIn]);
   return (
     <Frame>
-      <h1>Your comics, from Dropbox, in the browser</h1>
-      <p>Read CBR, CBZ, CB7, CBT and PDF comics, keep your place across devices, sort runs into series, look up creators, and see which issues are missing.</p>
+      {signedIn ? (
+        <>
+          <h1>Connect your Dropbox</h1>
+          <p>
+            {member ? `Signed in as ${member.name}. ` : ''}Your Longbox account doesn’t have a Dropbox yet. Connect it once and the account keeps the connection, so every
+            device you sign in on reads your comics from it.
+          </p>
+        </>
+      ) : (
+        <>
+          <h1>Your comics, from Dropbox, in the browser</h1>
+          <p>Read CBR, CBZ, CB7, CBT and PDF comics, keep your place across devices, sort runs into series, look up creators, and see which issues are missing.</p>
+        </>
+      )}
       {authError ? (
         <p className="notice notice-error" role="alert">
           <Icon name="alert" size={18} /> {authError}
@@ -112,6 +148,15 @@ export function WelcomeView() {
         {busy ? 'Opening Dropbox' : 'Connect Dropbox'}
       </button>
       <HomeScreenTip />
+      {signedIn ? (
+        <p>
+          <button type="button" className="text-button" onClick={() => void useStore.getState().signOut(true)}>
+            Sign out of this account
+          </button>
+        </p>
+      ) : (
+        <AccountSignIn />
+      )}
       <p className="fine-print">
         Comics stay in your Dropbox and are read directly by this browser. Reading progress is saved to {STATE_DIR} in your Dropbox so every device
         shares it.

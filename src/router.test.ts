@@ -20,6 +20,12 @@ describe('parseHash', () => {
     expect(routeHref({ name: 'bookmarks' })).toBe('#/bookmarks');
   });
 
+  it('reads the code from an invite link', () => {
+    expect(parseHash('#/join/abc_DEF-123').route).toEqual({ name: 'join', code: 'abc_DEF-123' });
+    expect(routeHref({ name: 'join', code: 'abc_DEF-123' })).toBe('#/join/abc_DEF-123');
+    expect(parseHash('#/join').route).toEqual({ name: 'join', code: '' });
+  });
+
   it('knows the reading stats page (F9)', () => {
     expect(parseHash('#/stats').route).toEqual({ name: 'stats' });
     expect(routeHref({ name: 'stats' })).toBe('#/stats');

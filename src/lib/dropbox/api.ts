@@ -4,6 +4,22 @@
  */
 import { AuthError, getAppKey, loadTokens, refreshTokens, saveTokens, type DropboxTokens } from './auth';
 
+/** A new access token from the Longbox account that keeps this connection; signed out or unlinked is an AuthError. */
+async function accountTokens(tokens: DropboxTokens): Promise<DropboxTokens> {
+  const { dropboxToken, AccountError } = await import('../account/client');
+  try {
+    const t = await dropboxToken();
+    const next: DropboxTokens = { ...tokens, accessToken: t.accessToken, expiresAt: t.expiresAt, accountId: t.accountId };
+    saveTokens(next);
+    return next;
+  } catch (err) {
+    if (err instanceof AccountError && !err.transient) {
+      throw new AuthError(err.signedOut ? 'Sign in to your Longbox account again.' : `${err.message}`);
+    }
+    throw err;
+  }
+}
+
 const API = 'https://api.dropboxapi.com/2';
 const CONTENT = 'https://content.dropboxapi.com/2';
 
@@ -80,8 +96,8 @@ export interface DownloadOptions {
 export class DropboxClient {
   private tokens: DropboxTokens | null = loadTokens();
   private refreshing: Promise<DropboxTokens> | null = null;
-  /** Called when the session can't be recovered and the user must sign in again. */
-  onSignedOut: (() => void) | null = null;
+  /** Called when the session can't be recovered and the user must sign in again, with why. */
+  onSignedOut: ((reason: string) => void) | null = null;
 
   get signedIn(): boolean {
     return this.tokens != null;
@@ -97,13 +113,18 @@ export class DropboxClient {
     saveTokens(tokens);
   }
 
+  /** The Longbox account keeps this connection (see lib/account). */
+  get viaAccount(): boolean {
+    return !!this.tokens?.viaAccount;
+  }
+
   async accessToken(force = false): Promise<string> {
     if (!this.tokens) throw new AuthError('Not connected to Dropbox.');
     if (!force && Date.now() < this.tokens.expiresAt) return this.tokens.accessToken;
     if (!this.refreshing) {
       const appKey = getAppKey();
-      if (!appKey) throw new AuthError('The Dropbox app key is missing.');
-      this.refreshing = refreshTokens(this.tokens, appKey)
+      if (!this.tokens.viaAccount && !appKey) throw new AuthError('The Dropbox app key is missing.');
+      this.refreshing = (this.tokens.viaAccount ? accountTokens(this.tokens) : refreshTokens(this.tokens, appKey!))
         .then((t) => {
           this.tokens = t;
           return t;
@@ -111,7 +132,7 @@ export class DropboxClient {
         .catch((err) => {
           if (err instanceof AuthError) {
             this.setTokens(null);
-            this.onSignedOut?.();
+            this.onSignedOut?.(err.message);
           }
           throw err;
         })

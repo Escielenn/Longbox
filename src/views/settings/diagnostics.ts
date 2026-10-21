@@ -7,6 +7,8 @@ import { diagnosticsReport, namesToScrub } from '../../lib/diagnosticsReport';
 import { archiveCacheUsage } from '../../lib/storage';
 import { APP_VERSION } from '../../lib/version';
 import { useStore } from '../../store/store';
+import { hasAccountSession } from '../../lib/account/config';
+import { dropbox } from '../../lib/dropbox/api';
 
 /** Put the diagnostics report on the clipboard. */
 export async function copyDiagnostics(): Promise<void> {
@@ -36,6 +38,7 @@ export async function copyDiagnostics(): Promise<void> {
     syncedSizes: st.sync.sizes,
     offline: offline ? { count: offline.count, bytes: offline.bytes, groups: offline.groups.length, budgetMB: st.local.offlineMB } : undefined,
     knownNames: namesToScrub(st.files, st.state.settings.roots),
+    account: { signedIn: hasAccountSession(), role: st.member?.role ?? null, dropbox: !dropbox.signedIn ? 'none' : dropbox.viaAccount ? 'account' : 'device' },
   });
   try {
     await navigator.clipboard.writeText(text);

@@ -21,6 +21,7 @@ sys.path.insert(0, HERE)
 
 from fake_comicvine import FakeComicVine  # noqa: E402
 from fake_dropbox import FakeDropbox, content_hash  # noqa: E402
+from fake_supabase import FakeSupabase  # noqa: E402
 import serve  # noqa: E402
 
 PORT = 4173
@@ -32,6 +33,7 @@ DROPBOX_API = re.compile(r"https://(api|content)\.dropboxapi\.com/.*")
 DROPBOX_AUTH = re.compile(r"https://www\.dropbox\.com/oauth2/authorize.*")
 COMICVINE_API = re.compile(rf"http://127\.0\.0\.1:{PORT}/api/comicvine\?.*")
 COMICVINE_IMAGES = re.compile(r"https://comicvine\.gamespot\.com/a/uploads/.*")
+SUPABASE_API = re.compile(r"https://jlplwgbjsakkemzyhwor\.supabase\.co/.*")
 CV_IMAGES = os.path.join(HERE, "fixtures", "out", "comicvine")
 
 results = []
@@ -70,6 +72,7 @@ class Run:
         self.fake = fake
         self.cv = cv
         self.browser = p.chromium.launch()
+        self.sb = FakeSupabase()
         self.errors = []
         self.console = []
 
@@ -79,6 +82,7 @@ class Run:
         ctx.route(DROPBOX_AUTH, self.fake.authorize)
         ctx.route(COMICVINE_API, self.cv.handle)
         ctx.route(COMICVINE_IMAGES, self.cv.image)
+        ctx.route(SUPABASE_API, self.sb.handle)
         return ctx
 
     def page(self, ctx):
@@ -1511,6 +1515,113 @@ def main():
 
         _()
 
+        @step("Longbox accounts: an invite, a passkey, Dropbox kept with the account, and a new device that only signs in")
+        def _():
+            sb = r.sb
+            local = f"http://localhost:{PORT}/"
+            authenticator = {"protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True, "isUserVerified": True, "automaticPresenceSimulation": True}
+
+            def device(**kw):
+                ctx = r.context(**kw)
+                pg = r.page(ctx)
+                CURRENT["pages"].append(pg)
+                cdp = ctx.new_cdp_session(pg)
+                cdp.send("WebAuthn.enable")
+                auth_id = cdp.send("WebAuthn.addVirtualAuthenticator", {"options": authenticator})["authenticatorId"]
+                return ctx, pg, cdp, auth_id
+
+            owner_code = "owner-" + "k" * 37
+            sb.add_invite(owner_code, role="owner", label="Jason")
+
+            # The laptop, connected to Dropbox itself the way Longbox has always worked.
+            laptop, lp, lcdp, lauth = device(viewport={"width": 1280, "height": 900})
+            laptop.add_init_script(
+                """
+                localStorage.setItem('longbox.dropbox.appKey', 'abcdefghij12345');
+                localStorage.setItem('longbox.dropbox.tokens', JSON.stringify({accessToken: 'token-x', expiresAt: 0, refreshToken: 'refresh-fake'}));
+                """
+            )
+            lp.goto(local + "#/series")
+            expect(lp.locator(".series-card")).to_have_count(4, timeout=20000)
+            lp.goto(local + f"#/join/{owner_code}")
+            expect(lp.get_by_role("heading", name="You’re invited to Longbox")).to_be_visible(timeout=15000)
+            expect(lp.locator(".join")).to_contain_text("This link is for Jason.")
+            lp.get_by_label("Your name").fill("Jason")
+            lp.get_by_label("Your email").fill("jason@example.com")
+            lp.get_by_role("button", name="Make my account").click()
+            expect(lp.get_by_role("heading", name="Save a passkey")).to_be_visible()
+            lp.get_by_role("button", name="Save a passkey").click()
+            expect(lp.get_by_role("heading", name="Your Dropbox")).to_be_visible()
+            expect(lp.locator(".join")).to_contain_text("This device reads Jason Batt’s Dropbox")
+            lp.get_by_role("button", name="Keep it with my account").click()
+            expect(lp.get_by_role("heading", name="You’re all set")).to_be_visible()
+            r.shot(lp, "75-account-joined")
+            kept = next(iter(sb.links.values()))
+            assert kept["refresh"] == "refresh-fake" and kept["app_key"] == "abcdefghij12345", kept
+            saved = json.loads(lp.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
+            assert saved["viaAccount"] and not saved["refreshToken"], saved
+            lp.get_by_role("button", name="Go to Longbox").click()
+            expect(lp.locator(".collection-line")).to_be_visible(timeout=15000)
+
+            # Settings: the account, its passkey, and an invite for someone else.
+            lp.goto(local + "#/settings")
+            acct = lp.locator(".settings-section", has=lp.get_by_role("heading", name="Longbox account"))
+            expect(acct).to_contain_text("Owner", timeout=15000)
+            expect(acct).to_contain_text("through your account")
+            expect(acct.locator(".account-list").first).to_contain_text("Virtual authenticator")
+            acct.get_by_placeholder("Who it’s for (optional)").fill("Becca")
+            acct.get_by_role("button", name="Make an invite link").click()
+            becca_link = acct.get_by_label("Invite link").inner_text()
+            assert becca_link.startswith(local + "#/join/"), becca_link
+            expect(acct.locator(".account-list").nth(1)).to_contain_text("Invite for Becca")
+            r.shot(lp, "76-account-settings", full=True)
+
+            # The iPad: nothing on it but Longbox. The passkey arrives the way iCloud Keychain brings it.
+            creds = lcdp.send("WebAuthn.getCredentials", {"authenticatorId": lauth})["credentials"]
+            assert len(creds) == 1, creds
+            ipad, ip, icdp, iauth = device(viewport={"width": 820, "height": 1180}, is_mobile=True, has_touch=True)
+            for c in creds:
+                icdp.send("WebAuthn.addCredential", {"authenticatorId": iauth, "credential": c})
+            ip.goto(local)
+            expect(ip.get_by_role("heading", name="Sign in to Longbox")).to_be_visible(timeout=15000)
+            r.shot(ip, "77-account-new-device", full=True)
+            ip.get_by_role("button", name="Sign in with a passkey").click()
+            expect(ip.locator(".collection-line")).to_be_visible(timeout=30000)
+            ip.goto(local + "#/series")
+            expect(ip.locator(".series-card")).to_have_count(4, timeout=30000)
+            assert ip.evaluate("localStorage.getItem('longbox.dropbox.appKey')") is None, "the iPad never needed the app key"
+            itokens = json.loads(ip.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
+            assert itokens["viaAccount"] and not itokens["refreshToken"], itokens
+            # Signing the iPad out leaves the account's Dropbox for the laptop.
+            ip.goto(local + "#/settings")
+            ip.locator(".settings-section", has=ip.get_by_role("heading", name="Longbox account")).get_by_role("button", name="Sign out on this device").click()
+            expect(ip.get_by_role("heading", name="Sign in to Longbox")).to_be_visible(timeout=15000)
+            assert sb.links, "the account kept its Dropbox"
+            ipad.close()
+
+            # Becca opens her invite on her own device and connects her Dropbox for her account.
+            becca, bp, _bcdp, _bauth = device(viewport={"width": 1280, "height": 900})
+            bp.goto(becca_link)
+            expect(bp.get_by_role("heading", name="You’re invited to Longbox")).to_be_visible(timeout=15000)
+            expect(bp.locator(".join")).to_contain_text("This link is for Becca.")
+            bp.get_by_label("Your name").fill("Becca")
+            bp.get_by_label("Your email").fill("becca@example.com")
+            bp.get_by_role("button", name="Make my account").click()
+            bp.get_by_role("button", name="Save a passkey").click()
+            expect(bp.get_by_role("heading", name="Your Dropbox")).to_be_visible()
+            expect(bp.locator(".join")).to_contain_text("Connect your Dropbox once.")
+            bp.get_by_role("button", name="Connect Dropbox").click()
+            expect(bp.locator(".collection-line")).to_be_visible(timeout=30000)
+            becca_id = next(uid for uid, u in sb.users.items() if u["email"] == "becca@example.com")
+            assert sb.links[becca_id] == {"refresh": "refresh-fake", "app_key": "abcdefghij12345", "account_id": "dbid:fake"}, sb.links.get(becca_id)
+            btokens = json.loads(bp.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
+            assert btokens["viaAccount"] and not btokens["refreshToken"], btokens
+            becca.close()
+            laptop.close()
+            CURRENT["pages"] = [page]
+
+        _()
+
         ranged = fake.count("/2/files/download", with_range=True)
         full = fake.count("/2/files/download", with_range=False)
         print(f"\nDownloads: {ranged} ranged reads, {full} full downloads")
@@ -1520,7 +1631,8 @@ def main():
                 print("  ", e)
         if r.console:
             print("\nConsole warnings/errors:")
-            for e in r.console[:40]:
+            # Each message once: a few repeat many times (Dropbox's expected 409s when two devices save).
+            for e in list(dict.fromkeys(r.console))[:40]:
                 print("  ", e)
         r.browser.close()
     server.shutdown()

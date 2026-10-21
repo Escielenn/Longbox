@@ -22,6 +22,8 @@ export interface DiagnosticsInput {
   offline?: { count: number; bytes: number; groups: number; budgetMB: number };
   /** File names and paths in the library, taken out of any message that quotes them. */
   knownNames?: readonly string[];
+  /** A Longbox account on this device, and how Dropbox is reached: by the device itself, or through the account. */
+  account?: { signedIn: boolean; role: 'owner' | 'member' | null; dropbox: 'device' | 'account' | 'none' };
 }
 
 const NAMED_FILE = /[^\s“”"]*\.(?:cbz|cbr|cb7|cbt|zip|rar|7z|pdf|epub|jpe?g|png|gif|webp|avif)\b/gi;
@@ -112,6 +114,11 @@ export async function diagnosticsReport(d: DiagnosticsInput, now = Date.now()): 
     `State: ${d.phase}`,
     `Library: ${d.library.files} files, ${d.library.comics} comics in ${d.library.series} series (${d.library.matchedSeries} matched on ComicVine), ${d.library.storylines} storylines, ${d.library.characters} characters, ${d.library.bookmarks} bookmarks${d.library.readingLists != null ? `, ${d.library.readingLists} reading lists` : ''}`,
     `Folders: ${d.folders}`,
+    ...(d.account
+      ? [
+          `Account: ${d.account.signedIn ? `signed in${d.account.role ? ` (${d.account.role})` : ''}` : 'none'}; Dropbox ${d.account.dropbox === 'account' ? 'through the account' : d.account.dropbox === 'device' ? 'connected by this device' : 'not connected'}`,
+        ]
+      : []),
     `Sync: ${d.sync.status}${d.sync.error ? ` (${clean(d.sync.error)})` : ''}; last saved ${when(d.sync.lastSaved, now)}`,
     `Scan: ${d.scan.running ? 'running' : 'idle'}${d.scan.error ? ` (${clean(d.scan.error)})` : ''}; last ${when(d.scan.lastScan, now)}`,
   ];

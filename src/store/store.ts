@@ -8,7 +8,8 @@ import { taggedCvIssueId } from '../lib/comicInfo';
 import { configureCovers, forgetCustomCovers, META_VERSION, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers } from '../lib/covers';
 import { configureDetails, stopLookups } from '../lib/cvDetails';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
-import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, revokeToken, setAppKey } from '../lib/dropbox/auth';
+import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey } from '../lib/dropbox/auth';
+import { hasAccountSession } from '../lib/account/config';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
 import { MetaFiles } from '../lib/dropbox/metaFiles';
 import { NewerVersionError, SyncedJsonFile } from '../lib/dropbox/syncFile';
@@ -25,7 +26,7 @@ import { collectionActions } from './parts/collectionActions';
 import { backupPart } from './parts/backupActions';
 import { comicvinePart } from './parts/comicvineActions';
 import { listActions } from './parts/listActions';
-import type { Account, OverrideSnapshot, Store, SyncStatus } from './parts/types';
+import type { Account, Member, OverrideSnapshot, Store, SyncStatus } from './parts/types';
 import { create } from 'zustand';
 
 export { storeEvents } from './parts/events';
@@ -607,6 +608,41 @@ export const useStore = create<Store>()((set, get) => {
     }
   }
 
+  /** The account code, loaded only on a device that uses an account. */
+  const accountCode = () => import('../lib/account/client');
+
+  /**
+   * Read the Dropbox the signed-in Longbox account keeps. False when it has
+   * none yet, or the account can't be reached (authError says why).
+   */
+  async function takeAccountDropbox(): Promise<boolean> {
+    const acct = await accountCode();
+    try {
+      const t = await acct.dropboxToken();
+      dropbox.setTokens({ accessToken: t.accessToken, expiresAt: t.expiresAt, refreshToken: '', accountId: t.accountId, viaAccount: true });
+      return true;
+    } catch (err) {
+      if (err instanceof acct.AccountError && err.code === 'dropbox_not_linked') return false;
+      if (err instanceof acct.AccountError && err.signedOut) {
+        await acct.signOutHere();
+        set({ member: null, authError: 'Your Longbox account was signed out on this device. Sign in again with your passkey.' });
+        return false;
+      }
+      set({ authError: messageOf(err) });
+      return false;
+    }
+  }
+
+  /** Hand this device's own Dropbox connection to the account; the device then reads it through the account. */
+  async function linkThisDropbox(): Promise<void> {
+    const tokens = loadTokens();
+    const appKey = getAppKey();
+    if (!tokens?.refreshToken || !appKey) throw new Error('This device isn’t connected to Dropbox itself, so there’s nothing to keep.');
+    const acct = await accountCode();
+    const t = await acct.linkDropbox(tokens.refreshToken, appKey);
+    dropbox.setTokens({ accessToken: t.accessToken, expiresAt: t.expiresAt, refreshToken: '', accountId: t.accountId, viaAccount: true });
+  }
+
   async function startSession() {
     let gen = sessionGen;
     try {
@@ -663,7 +699,8 @@ export const useStore = create<Store>()((set, get) => {
     shareCovers: () => get().local.shareCovers,
   });
 
-  dropbox.onSignedOut = () => set({ phase: 'signed-out', authError: 'Your Dropbox connection expired. Connect again to keep syncing.' });
+  dropbox.onSignedOut = (reason) =>
+    set({ phase: getAppKey() || hasAccountSession() ? 'signed-out' : 'setup', authError: reason || 'Your Dropbox connection expired. Connect again to keep syncing.' });
 
   setSaver(() => get().saveNow());
 
@@ -725,6 +762,7 @@ export const useStore = create<Store>()((set, get) => {
     phase: 'boot',
     authError: null,
     account: null,
+    member: null,
     files: [],
     cursors: {},
     state: emptyState(),
@@ -744,10 +782,16 @@ export const useStore = create<Store>()((set, get) => {
     async boot() {
       try {
         const tokens = await completeSignInFromUrl();
-        if (tokens) dropbox.setTokens(tokens);
+        if (tokens) {
+          dropbox.setTokens(tokens);
+          // Connected for a Longbox account: the account keeps the connection, for every device.
+          if (hasAccountSession()) await linkThisDropbox();
+        }
       } catch (err) {
         set({ authError: messageOf(err) });
       }
+      // Signed in to a Longbox account but not connected here: read the account's Dropbox.
+      if (!dropbox.signedIn && hasAccountSession()) await takeAccountDropbox();
       // Signed in to a different account than the one this library was cached for: start clean.
       const owner = await kvGet<string>(OWNER_KEY);
       if (owner && dropbox.accountId && owner !== dropbox.accountId) await forgetLocalLibrary();
@@ -787,12 +831,9 @@ export const useStore = create<Store>()((set, get) => {
       }
       rebuildNow();
 
-      if (!getAppKey()) {
-        set({ phase: 'setup' });
-        return;
-      }
       if (!dropbox.signedIn) {
-        set({ phase: 'signed-out' });
+        // Without an app key (or an account to give one), the first screen offers both.
+        set({ phase: getAppKey() || hasAccountSession() ? 'signed-out' : 'setup' });
         return;
       }
       // Show the cached library straight away; Dropbox catches up in the background.
@@ -806,7 +847,9 @@ export const useStore = create<Store>()((set, get) => {
     },
 
     async connect() {
-      const key = getAppKey();
+      // A device signed in to a Longbox account connects with the account's app key.
+      let key = getAppKey() ?? get().member?.appKey ?? null;
+      if (!key && hasAccountSession()) key = (await get().loadMember())?.appKey ?? null;
       if (!key) {
         set({ phase: 'setup' });
         return;
@@ -820,15 +863,89 @@ export const useStore = create<Store>()((set, get) => {
       // Most metadata can be looked up again; reading state, corrections, ratings, bookmarks,
       // chosen covers and storylines can't.
       if (!force && (stateDirty || collectionDirty || listsDirty || metaPreciousRev !== metaPreciousSaved)) return 'unsaved';
-      try {
-        await revokeToken(await dropbox.accessToken());
-      } catch {
-        /* already invalid */
+      // A connection the Longbox account keeps serves its other devices too: only this one lets go.
+      if (!dropbox.viaAccount) {
+        try {
+          await revokeToken(await dropbox.accessToken());
+        } catch {
+          /* already invalid */
+        }
       }
       dropbox.setTokens(null);
       await forgetLocalLibrary();
-      set({ phase: 'signed-out', account: null, authError: null });
+      if (hasAccountSession()) await (await accountCode()).signOutHere();
+      set({ phase: getAppKey() ? 'signed-out' : 'setup', account: null, member: null, authError: null });
       return 'done';
+    },
+
+    async loadMember() {
+      if (!hasAccountSession()) {
+        if (get().member) set({ member: null });
+        return null;
+      }
+      const acct = await accountCode();
+      try {
+        const me = await acct.me();
+        const member: Member = { name: me.member.name, email: me.user.email, role: me.member.role, dropbox: me.dropbox, appKey: me.appKey };
+        set({ member });
+        return member;
+      } catch (err) {
+        if (err instanceof acct.AccountError && err.signedOut) {
+          await acct.signOutHere();
+          set({ member: null });
+          return null;
+        }
+        throw err;
+      }
+    },
+
+    async signInWithPasskey() {
+      set({ authError: null });
+      await (await accountCode()).signInWithPasskey();
+      await get().accountSignedIn();
+    },
+
+    async accountSignedIn() {
+      const member = await get().loadMember();
+      if (!member) return;
+      // Connected here already: that stays until the person chooses to keep it with the account.
+      if (dropbox.signedIn) return;
+      if (member.dropbox && (await takeAccountDropbox())) {
+        await get().boot();
+        return;
+      }
+      set({ phase: getAppKey() || member.appKey ? 'signed-out' : 'setup' });
+    },
+
+    async keepDropboxWithAccount() {
+      await linkThisDropbox();
+      await get().loadMember();
+    },
+
+    async useAccountDropbox() {
+      await get().flush();
+      const own = loadTokens();
+      if (own && !own.viaAccount) {
+        try {
+          await revokeToken(await dropbox.accessToken());
+        } catch {
+          /* already invalid */
+        }
+      }
+      dropbox.setTokens(null);
+      if (await takeAccountDropbox()) await get().boot();
+      else set({ phase: 'signed-out' });
+    },
+
+    async removeDropboxFromAccount() {
+      await get().flush();
+      await (await accountCode()).unlinkDropbox();
+      if (dropbox.viaAccount) {
+        dropbox.setTokens(null);
+        await forgetLocalLibrary();
+        set({ phase: 'signed-out', account: null });
+      }
+      await get().loadMember();
     },
 
     async setRoots(roots) {

@@ -1,6 +1,8 @@
 /**
- * Dropbox sign-in using OAuth 2 with PKCE: no server and no client secret.
- * The refresh token stays in this browser's storage and is only ever sent to Dropbox.
+ * Dropbox sign-in using OAuth 2 with PKCE: no client secret. Connected directly,
+ * the refresh token stays in this browser's storage and is only ever sent to
+ * Dropbox. Signed in to a Longbox account, the account keeps it instead (see
+ * lib/account), and this browser holds only short-lived access tokens.
  */
 
 const AUTH_URL = 'https://www.dropbox.com/oauth2/authorize';
@@ -13,8 +15,11 @@ export interface DropboxTokens {
   accessToken: string;
   /** Epoch ms after which the access token should be refreshed. */
   expiresAt: number;
+  /** Empty when the Longbox account keeps it. */
   refreshToken: string;
   accountId?: string;
+  /** The Longbox account keeps this connection: new access tokens come from it, not from Dropbox. */
+  viaAccount?: boolean;
 }
 
 export class AuthError extends Error {}
@@ -41,7 +46,7 @@ export function loadTokens(): DropboxTokens | null {
   if (!raw) return null;
   try {
     const t = JSON.parse(raw) as DropboxTokens;
-    return t.refreshToken ? t : null;
+    return t.refreshToken || t.viaAccount ? t : null;
   } catch {
     return null;
   }
@@ -125,6 +130,8 @@ export async function completeSignInFromUrl(): Promise<DropboxTokens | null> {
     accountId: typeof json.account_id === 'string' ? json.account_id : undefined,
   };
   if (!tokens.refreshToken) throw new AuthError('Dropbox didn’t return a refresh token. Check the app allows offline access.');
+  // Connected with a key this device didn't have (a Longbox account's): keep it, for the next refresh.
+  if (!getAppKey()) setAppKey(saved.appKey);
   saveTokens(tokens);
   return tokens;
 }

@@ -18,6 +18,8 @@ import { CoversSection } from './settings/CoversSection';
 import { IssueDetails } from './settings/IssueDetails';
 import { OfflineSection } from './settings/OfflineSection';
 import { OtherDevices } from './settings/OtherDevices';
+import { AccountSection } from './settings/AccountSection';
+import { dropbox } from '../lib/dropbox/api';
 import { SyncedFiles } from './settings/SyncedFiles';
 import { Choice, Section } from './settings/common';
 import { copyDiagnostics } from './settings/diagnostics';
@@ -50,23 +52,29 @@ export function SettingsView() {
           <div>
             <strong>{s.account?.name ?? 'Connected'}</strong>
             {s.account?.email ? <div className="muted">{s.account.email}</div> : null}
+            {dropbox.viaAccount ? <div className="muted">Through your Longbox account</div> : null}
           </div>
-          <button
-            type="button"
-            className="button"
-            onClick={async () => {
-              if ((await s.signOut()) !== 'unsaved') return;
-              if (window.confirm('Your latest changes haven’t reached Dropbox yet, perhaps because you’re offline. Disconnecting now loses them. Disconnect anyway?')) {
-                await s.signOut(true);
-              }
-            }}
-          >
-            Disconnect
-          </button>
+          {!dropbox.viaAccount ? (
+            <button
+              type="button"
+              className="button"
+              onClick={async () => {
+                if ((await s.signOut()) !== 'unsaved') return;
+                if (window.confirm('Your latest changes haven’t reached Dropbox yet, perhaps because you’re offline. Disconnecting now loses them. Disconnect anyway?')) {
+                  await s.signOut(true);
+                }
+              }}
+            >
+              Disconnect
+            </button>
+          ) : null}
         </div>
         <p className="muted">
           Reading progress, corrections and run settings are saved to <code>{STATE_DIR}</code> so every device you use shares them. Last saved{' '}
-          {ago(s.sync.lastSaved)}. Disconnecting clears this account’s library from this device; it stays in your Dropbox.
+          {ago(s.sync.lastSaved)}.{' '}
+          {dropbox.viaAccount
+            ? 'Signing out (under Longbox account) clears the library from this device; it stays in your Dropbox.'
+            : 'Disconnecting clears this account’s library from this device; it stays in your Dropbox.'}
         </p>
         <SyncedFiles />
         <OtherDevices />
@@ -76,6 +84,8 @@ export function SettingsView() {
           </p>
         ) : null}
       </Section>
+
+      <AccountSection lockOn={!!lock?.enabled} />
 
       <Section title="Password" description="Keeps the whole site behind a password, so nobody else can open your Longbox.">
         {lock === undefined ? (

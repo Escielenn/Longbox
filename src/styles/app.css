@@ -5839,3 +5839,141 @@ a.order-title:hover {
   grid-column: 1 / -1;
   height: 4px;
 }
+
+/* ---------- Longbox accounts ---------- */
+
+.onboard-card h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 1.15;
+}
+
+.onboard-rule {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.account-signin {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.account-signin p {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--ink-2);
+}
+
+.account-signin .fine-print {
+  color: var(--ink-3);
+}
+
+.account-signin:not(.is-lead) {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.account-signin.is-lead h2 {
+  font-size: clamp(26px, 4vw, 34px);
+  line-height: 1.1;
+}
+
+.join {
+  display: grid;
+  gap: 18px;
+}
+
+.join > p {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 16px;
+  color: var(--ink-2);
+}
+
+.join-form {
+  display: grid;
+  gap: 16px;
+  max-width: 440px;
+}
+
+.join .button-large {
+  justify-self: start;
+}
+
+.copy-field code {
+  overflow-wrap: anywhere;
+}
+
+.account-block {
+  display: grid;
+  gap: 10px;
+  justify-self: stretch;
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.account-block > .button {
+  justify-self: start;
+}
+
+.account-heading {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.account-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.account-list li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-list .tag,
+.settings-row .tag {
+  margin-left: 8px;
+  vertical-align: 2px;
+}
+
+.account-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.notice.account-made {
+  display: grid;
+  gap: 8px;
+}
+
+.account-made p {
+  margin: 0;
+}
+
+.join-form .field-note {
+  font-weight: 400;
+}

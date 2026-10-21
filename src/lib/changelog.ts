@@ -26,6 +26,17 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.6.0-beta.5',
+    date: '2026-10-20',
+    changes: [
+      'Longbox accounts: sign in with a passkey (Face ID, Touch ID or your device’s PIN). Your account keeps your Dropbox connection, so a new device, your iPad say, only signs in, with no app key and no connecting Dropbox again.',
+      'Accounts are by invitation. The owner makes invite links in Settings, Longbox account; whoever opens one makes an account, saves a passkey and connects their own Dropbox.',
+      'Settings, Longbox account lists your passkeys, so you can add one on each device or remove one. The owner also sees the people who use this Longbox and their invite links, and can send a sign-in link to someone who lost their passkey, or remove them.',
+      'Your Dropbox refresh token is kept encrypted with your account and never sent to your devices; they get short-lived access tokens instead. Signing out on one device leaves your other devices connected, and taking Dropbox off your account turns the connection off everywhere.',
+      'A device connected to Dropbox itself keeps working as before, and Settings offers to keep its connection with your account.',
+    ],
+  },
+  {
     version: '1.6.0-beta.4',
     date: '2026-10-20',
     changes: [

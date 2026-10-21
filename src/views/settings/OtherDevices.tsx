@@ -3,6 +3,8 @@ import { Icon } from '../../components/Icon';
 import { toast } from '../../components/Toast';
 import { configuredAppKey, getAppKey } from '../../lib/dropbox/auth';
 import { suggestHomeScreen } from '../../lib/device';
+import { dropbox } from '../../lib/dropbox/api';
+import { useStore } from '../../store/store';
 
 /** The Home Screen tip for Safari on an iPad or iPhone. */
 export function HomeScreenTip() {
@@ -18,17 +20,21 @@ export function HomeScreenTip() {
 export function OtherDevices() {
   const builtIn = configuredAppKey();
   const key = builtIn ? null : getAppKey();
+  const member = useStore((s) => s.member);
   return (
     <>
-      {builtIn ? (
+      {dropbox.viaAccount || member?.dropbox ? (
+        <p className="muted">On another device, open Longbox and choose Sign in with a passkey: your account brings your Dropbox, your library and your reading.</p>
+      ) : builtIn ? (
         <p className="muted">
           On another device, open Longbox and choose Connect Dropbox: your library, reading and settings all come from your Dropbox.
         </p>
       ) : key ? (
         <div className="notice other-devices">
           <p>
-            <strong>Other devices ask for your Dropbox app key.</strong> Build it into Longbox once and they won’t: in your Vercel project, add an environment variable
-            named <code>VITE_DROPBOX_APP_KEY</code> with the value <code>{key}</code>, then redeploy. After that, another device only needs Connect Dropbox.
+            <strong>Other devices ask for your Dropbox app key.</strong> Keep this device’s Dropbox with a Longbox account (above) and they won’t: they sign in with a
+            passkey instead. Or build the key into Longbox: in your Vercel project, add an environment variable named <code>VITE_DROPBOX_APP_KEY</code> with the value{' '}
+            <code>{key}</code>, then redeploy.
           </p>
           <button
             type="button"
