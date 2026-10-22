@@ -1,17 +1,17 @@
 import { useMemo, useState } from 'react';
+import { LetterRail } from '../components/LetterRail';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural } from '../lib/format';
+import { initialLetter } from '../lib/letters';
 import { sortableName, type CharacterEntry } from '../lib/library';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
-import { PeopleTabs } from './CreatorsView';
+import { PeopleTabs, RAIL_FROM } from './CreatorsView';
 
 type Kind = 'all' | 'characters' | 'teams';
 
-function initialOf(c: CharacterEntry): string {
-  const ch = sortableName(c.name).charAt(0).toUpperCase();
-  return /[A-Z]/.test(ch) ? ch : '#';
-}
+const initialOf = (c: CharacterEntry) => initialLetter(sortableName(c.name));
+const characterLetter = (letter: string) => document.getElementById(`char-${letter}`);
 
 export function characterCount(c: CharacterEntry): string {
   if (c.comicIds.length) return plural(c.comicIds.length, 'issue');
@@ -33,6 +33,7 @@ export function CharactersView() {
     }
     return [...map.entries()];
   }, [characters, q, kind]);
+  const letters = useMemo(() => new Set(groups.map(([l]) => l)), [groups]);
   const total = groups.reduce((n, [, l]) => n + l.length, 0);
 
   if (!characters.length) {
@@ -76,20 +77,7 @@ export function CharactersView() {
         </div>
         <input className="input input-filter" type="search" placeholder="Find a character" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a character" />
       </div>
-      <nav className="letter-index" aria-label="Jump to letter">
-        {groups.map(([letter]) => (
-          <a
-            key={letter}
-            href="#/characters"
-            onClick={(e) => {
-              e.preventDefault();
-              document.getElementById(`char-${letter}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-          >
-            {letter}
-          </a>
-        ))}
-      </nav>
+      {total >= RAIL_FROM ? <LetterRail present={letters} target={characterLetter} label="Jump to characters by letter" /> : null}
       <div className="creator-index">
         {groups.map(([letter, list]) => (
           <section key={letter} className="creator-group" aria-labelledby={`char-${letter}`}>

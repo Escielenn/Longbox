@@ -54,6 +54,7 @@ export const GO_TO_PAGE: Shortcut = { show: ['0–9', 'Enter'], what: 'Type a pa
 export const LIBRARY_KEYS: Shortcut[] = [
   { show: ['/'], what: 'Search' },
   { show: ['?'], what: 'These keys' },
+  { show: ['A–Z', '#'], what: 'Jump to that letter on Series (in title order), Creators and Characters' },
   { show: ['↑', '↓'], what: 'Move through an open menu; on an issue’s handle while changing an order, move the issue' },
   { show: ['Ctrl+Z'], what: 'Undo, while a notice offers it (⌘Z on a Mac)' },
   { show: ['Esc'], what: 'Close a menu or dialog' },

@@ -110,7 +110,13 @@ export interface StoreActions {
   loadMember(): Promise<Member | null>;
   /** Sign in to a Longbox account with a passkey; this device then reads the account's Dropbox. */
   signInWithPasskey(): Promise<void>;
-  /** An account was just signed in here (a passkey, or an invite link): take its Dropbox, or ask for one. */
+  /**
+   * Sign in with a sign-in code made on another device (or a pasted sign-in
+   * link); this device then reads the account's Dropbox. Resolves 'join' and
+   * signs nothing in when the code is an invite to make an account.
+   */
+  signInWithCode(code: string): Promise<'signed-in' | 'join'>;
+  /** An account was just signed in here (a passkey, a code or an invite link): take its Dropbox, or ask for one. */
   accountSignedIn(): Promise<void>;
   /** Keep this device's Dropbox connection with the account, so other devices can use it. */
   keepDropboxWithAccount(): Promise<void>;

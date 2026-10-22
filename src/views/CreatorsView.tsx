@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
+import { LetterRail } from '../components/LetterRail';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { ROLE_LABELS, type CreatorRole } from '../lib/comicInfo';
 import { surnameSort, type CreatorEntry, type CreatorRoleOrContributor } from '../lib/library';
 import { plural } from '../lib/format';
+import { initialLetter } from '../lib/letters';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
 
@@ -36,10 +38,11 @@ export function roleLabel(role: CreatorRoleOrContributor): string {
   return role === 'contributor' ? 'Contributor' : ROLE_LABELS[role as CreatorRole];
 }
 
-function initialOf(c: CreatorEntry): string {
-  const ch = surnameSort(c.name).charAt(0).toUpperCase();
-  return /[A-Z]/.test(ch) ? ch : '#';
-}
+/** Enough names that jumping by letter beats scrolling. */
+export const RAIL_FROM = 24;
+
+const initialOf = (c: CreatorEntry) => initialLetter(surnameSort(c.name));
+const creatorLetter = (letter: string) => document.getElementById(`letter-${letter}`);
 
 export function CreatorsView() {
   const creators = useStore((s) => s.library.creators);
@@ -57,6 +60,7 @@ export function CreatorsView() {
     }
     return [...map.entries()];
   }, [creators, q, role]);
+  const letters = useMemo(() => new Set(groups.map(([l]) => l)), [groups]);
 
   const total = groups.reduce((n, [, l]) => n + l.length, 0);
 
@@ -95,16 +99,7 @@ export function CreatorsView() {
         </div>
         <input className="input input-filter" type="search" placeholder="Find a name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a creator" />
       </div>
-      <nav className="letter-index" aria-label="Jump to letter">
-        {groups.map(([letter]) => (
-          <a key={letter} href={`#/creators`} onClick={(e) => {
-            e.preventDefault();
-            document.getElementById(`letter-${letter}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}>
-            {letter}
-          </a>
-        ))}
-      </nav>
+      {total >= RAIL_FROM ? <LetterRail present={letters} target={creatorLetter} label="Jump to creators by letter" /> : null}
       <div className="creator-index">
         {groups.map(([letter, list]) => (
           <section key={letter} className="creator-group" aria-labelledby={`letter-${letter}`}>

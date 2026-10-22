@@ -108,7 +108,7 @@ html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   /* Tabbing to something near an edge scrolls it clear of the masthead and the phone tab bar. */
-  scroll-padding-top: calc(var(--masthead-h) + 12px);
+  scroll-padding-top: calc(var(--masthead-now, var(--masthead-h)) + 12px);
   scroll-padding-bottom: calc(var(--tabbar-h) + 12px);
 }
 
@@ -2140,30 +2140,91 @@ button.issue-num:hover {
   align-items: center;
 }
 
-/* ---------- Creators ---------- */
+/* ---------- Jumping by letter ---------- */
 
-.letter-index {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
+/* A long list with the A to Z rail down the right: the page leaves room for it, and it stays put while the list scrolls. */
+.page.has-letter-rail {
+  padding-right: 34px;
 }
 
-.letter-index a {
+.letter-rail {
+  position: fixed;
+  z-index: 15;
+  top: calc(var(--masthead-now, var(--masthead-h)) + 10px);
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 10px);
+  right: var(--gutter);
+  margin: auto 0;
+  display: grid;
+  grid-template-rows: repeat(27, minmax(0, 1fr));
+  width: 26px;
+  min-height: 160px;
+  max-height: 640px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.letter-rail-slot {
   display: grid;
   place-items: center;
-  min-width: 32px;
-  height: 32px;
+  min-height: 0;
+  padding: 0;
   font-family: var(--font-mono);
+  font-size: 11.5px;
   font-weight: 600;
-  font-size: 13px;
-  text-decoration: none;
-  border: 1.5px solid transparent;
+  line-height: 1;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
-.letter-index a:hover {
-  border-color: var(--ink);
-  background: var(--mat);
+.letter-rail-slot.is-empty {
+  color: var(--ink-3);
+  opacity: 0.5;
+  cursor: default;
 }
+
+.letter-rail.is-compact .letter-rail-slot {
+  font-size: 10.5px;
+}
+
+@media (hover: hover) {
+  button.letter-rail-slot:hover {
+    color: var(--on-ink);
+    background: var(--ink);
+  }
+}
+
+button.letter-rail-slot:focus-visible {
+  outline-offset: -2px;
+}
+
+.letter-rail-bubble {
+  position: fixed;
+  z-index: 25;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 34px;
+  color: var(--on-ink);
+  background: var(--ink);
+  border-bottom: 3px solid var(--margin-red);
+  box-shadow: 0 8px 22px rgba(var(--shadow), 0.25);
+  pointer-events: none;
+}
+
+@media print {
+  .letter-rail {
+    display: none;
+  }
+}
+
+/* ---------- Creators ---------- */
 
 .creator-index {
   columns: 2 420px;
@@ -5976,4 +6037,94 @@ a.order-title:hover {
 
 .join-form .field-note {
   font-weight: 400;
+}
+
+/* Signing in with a code, and making one */
+
+.signin-code-form {
+  display: grid;
+  gap: 6px;
+  justify-self: stretch;
+  max-width: 480px;
+}
+
+.signin-code-form .field-note {
+  margin: 0;
+}
+
+.input-code {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.06em;
+}
+
+.input-code::placeholder {
+  letter-spacing: 0.12em;
+}
+
+.signin-code {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  justify-self: stretch;
+}
+
+.signin-code > [role='status']:empty {
+  display: none;
+}
+
+.signin-code-made {
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px 16px;
+  background: var(--mat);
+  border: 1.5px dashed var(--ink);
+}
+
+.signin-code-made p {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--ink-2);
+}
+
+.signin-code-made .signin-code-value {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: clamp(30px, 7vw, 42px);
+  line-height: 1.1;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+}
+
+.signin-code-link summary,
+.own-longbox > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+
+.signin-code-link summary {
+  font-size: 14px;
+}
+
+.own-longbox {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.own-longbox > summary {
+  font-weight: 500;
+  padding: 6px 0;
+}
+
+.own-longbox-body {
+  display: grid;
+  gap: 18px;
+  padding-top: 14px;
+}
+
+.own-longbox-body > p {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink-2);
+  max-width: 62ch;
 }

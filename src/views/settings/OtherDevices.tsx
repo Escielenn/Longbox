@@ -11,8 +11,8 @@ export function HomeScreenTip() {
   if (!suggestHomeScreen()) return null;
   return (
     <p className="notice home-screen-tip">
-      <Icon name="alert" size={18} /> On an iPad or iPhone, add Longbox to your Home Screen (Share, then Add to Home Screen) and open it from there. Safari clears a
-      website’s data after a week without a visit, which signs Longbox out of Dropbox; a Home Screen app keeps its own.
+      <Icon name="alert" size={18} /> On an iPad or iPhone, add Longbox to your Home Screen first (Share, then Add to Home Screen), then open it from there to sign
+      in. A Home Screen app keeps its own data, apart from Safari, and Safari clears a website’s data after a week without a visit.
     </p>
   );
 }
@@ -24,7 +24,9 @@ export function OtherDevices() {
   return (
     <>
       {dropbox.viaAccount || member?.dropbox ? (
-        <p className="muted">On another device, open Longbox and choose Sign in with a passkey: your account brings your Dropbox, your library and your reading.</p>
+        <p className="muted">
+          On another device, open Longbox and sign in with a code from Settings, Longbox account: your account brings your Dropbox, your library and your reading.
+        </p>
       ) : builtIn ? (
         <p className="muted">
           On another device, open Longbox and choose Connect Dropbox: your library, reading and settings all come from your Dropbox.
@@ -33,7 +35,7 @@ export function OtherDevices() {
         <div className="notice other-devices">
           <p>
             <strong>Other devices ask for your Dropbox app key.</strong> Keep this device’s Dropbox with a Longbox account (above) and they won’t: they sign in with a
-            passkey instead. Or build the key into Longbox: in your Vercel project, add an environment variable named <code>VITE_DROPBOX_APP_KEY</code> with the value{' '}
+            code instead. Or build the key into Longbox: in your Vercel project, add an environment variable named <code>VITE_DROPBOX_APP_KEY</code> with the value{' '}
             <code>{key}</code>, then redeploy.
           </p>
           <button

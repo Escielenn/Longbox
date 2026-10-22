@@ -17,11 +17,14 @@ export function SeriesCard({
   series,
   onDropSeries,
   level = 3,
+  anchor,
 }: {
   series: Series;
   onDropSeries?: (fromKey: string, onto: Series) => void;
   /** Heading level of the card's title: 2 when the cards sit straight under the page heading. */
   level?: 2 | 3;
+  /** An id for a jump to land on (the first series under a letter). */
+  anchor?: string;
 }) {
   const Title = level === 2 ? 'h2' : 'h3';
   const missing = series.run.missing.length;
@@ -61,7 +64,7 @@ export function SeriesCard({
     : {};
 
   return (
-    <a className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
+    <a id={anchor} className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
       <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} />
       <div className="series-card-body">
         <Title className="series-card-title">{series.name}</Title>

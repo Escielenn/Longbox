@@ -28,3 +28,31 @@ export function hasAccountSession(): boolean {
 export function passkeysSupported(): boolean {
   return typeof window !== 'undefined' && !!window.PublicKeyCredential && window.isSecureContext;
 }
+
+export interface ServerInfo {
+  /** Passkeys are switched on for this Longbox's accounts (a setting in its Supabase project). */
+  passkeys: boolean;
+}
+
+let serverInfoAsked: Promise<ServerInfo> | null = null;
+
+/**
+ * What Longbox's account server offers, asked once a page (without loading
+ * the account code); nothing is on offer while it can't be reached.
+ */
+export function serverInfo(): Promise<ServerInfo> {
+  // A plain GET, so the browser needn't ask permission first (no preflight).
+  serverInfoAsked ??= fetch(`${FUNCTION_URL}/health`)
+    .then((res) => (res.ok ? (res.json() as Promise<{ passkeys?: unknown }>) : {}))
+    .then((r: { passkeys?: unknown }) => ({ passkeys: r.passkeys === true }))
+    .catch(() => {
+      serverInfoAsked = null; // offline: ask again next time
+      return { passkeys: false };
+    });
+  return serverInfoAsked;
+}
+
+/** Whether this device can sign in with a passkey: the browser can, and this Longbox has them switched on. */
+export async function passkeysOffered(): Promise<boolean> {
+  return passkeysSupported() && (await serverInfo()).passkeys;
+}

@@ -117,12 +117,18 @@ def main():
         CURRENT["run"] = r
         CURRENT["pages"] = [page]
 
-        @step("first run asks for a Dropbox app key")
+        @step("first run offers signing in, and setting up with a Dropbox app key")
         def _():
             page.goto(BASE, wait_until="domcontentloaded")
+            # Signing in to an account comes first; setting a Longbox up from scratch waits behind a disclosure.
+            expect(page.get_by_role("heading", name="Sign in to Longbox", level=1)).to_be_visible()
+            expect(page.get_by_label("Sign-in code")).to_be_visible()
+            expect(page.get_by_role("heading", name="Connect Longbox to your Dropbox")).to_be_hidden()
+            r.shot(page, "01-setup", full=True)
+            page.get_by_text("Setting up a Longbox of your own?").click()
             expect(page.get_by_role("heading", name="Connect Longbox to your Dropbox")).to_be_visible()
             expect(page.get_by_text(BASE)).to_be_visible()
-            r.shot(page, "01-setup", full=True)
+            r.shot(page, "01b-setup-own", full=True)
             page.get_by_placeholder("App key").fill("abcdefghij12345")
             page.get_by_role("button", name="Save key").click()
             expect(page.get_by_role("button", name="Connect Dropbox")).to_be_visible()
@@ -1515,7 +1521,128 @@ def main():
 
         _()
 
-        @step("Longbox accounts: an invite, a passkey, Dropbox kept with the account, and a new device that only signs in")
+        @step("jumps through a long series list by letter: tap, slide, keys")
+        def _():
+            import io
+            import tempfile
+            import zipfile
+
+            from PIL import Image
+
+            titles = [
+                "100 Bullets", "Alpha Flight", "Astro City", "Batman", "Black Hammer", "Captain Britain", "Daredevil", "Descender", "East of West",
+                "Élan Vital", "Fables", "Giant Days", "Hawkeye", "Invincible", "Jonah Hex", "Kill Shakespeare", "Locke and Key", "Monstress",
+                "The Maxx", "Nightwing", "Oblivion Song", "Paper Girls", "Rat Queens", "Saga", "Sandman", "Transmetropolitan", "Usagi Yojimbo",
+                "Vision", "Wytches", "Yorick Tales",
+            ]  # nothing under Q, X or Z
+            shelf_dir = tempfile.mkdtemp(prefix="longbox-shelf-")
+            for i, t in enumerate(titles):
+                buf = io.BytesIO()
+                Image.new("RGB", (120, 180), ((i * 53) % 256, (i * 97) % 256, (i * 151) % 256)).save(buf, "JPEG")
+                with zipfile.ZipFile(os.path.join(shelf_dir, f"{t} 001 (2020).cbz"), "w") as z:
+                    z.writestr("001.jpg", buf.getvalue())
+            shelf = FakeDropbox(shelf_dir)
+            shelf._put("/Apps/Longbox/state.json", json.dumps({"version": 1, "settings": {"roots": ["/Comics"], "gapStart": "one", "updatedAt": 1}, "reading": {}, "comicOverrides": {}, "seriesOverrides": {}}).encode())
+            ctx = r.browser.new_context(service_workers="block", viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
+            ctx.route(DROPBOX_API, shelf.handle)
+            ctx.route(DROPBOX_AUTH, shelf.authorize)
+            ctx.route(COMICVINE_API, r.cv.handle)
+            ctx.route(COMICVINE_IMAGES, r.cv.image)
+            ctx.route(SUPABASE_API, r.sb.handle)
+            ctx.add_init_script(
+                """
+                localStorage.setItem('longbox.dropbox.appKey', 'abcdefghij12345');
+                localStorage.setItem('longbox.dropbox.tokens', JSON.stringify({accessToken: 'token-x', expiresAt: 0, refreshToken: 'refresh-fake'}));
+                """
+            )
+            pg = r.page(ctx)
+            CURRENT["pages"].append(pg)
+            pg.goto(BASE + "#/series")
+            expect(pg.locator(".series-card")).to_have_count(30, timeout=30000)
+            rail = pg.get_by_role("navigation", name="Jump to series by letter")
+            expect(rail).to_be_visible()
+            expect(rail.locator(".letter-rail-slot")).to_have_count(27)
+            expect(rail.get_by_role("button")).to_have_count(24)
+            # One stop for the keyboard: only the first letter is in the tab order.
+            assert rail.locator("button[tabindex='0']").count() == 1
+
+            def landed(name):
+                """The card for `name` sits just below the masthead, or as near as the page scrolls (the last rows can't reach the top)."""
+                card = pg.locator(".series-card", has=pg.get_by_role("heading", name=name, exact=True))
+                for _try in range(40):
+                    box, mast = card.bounding_box(), pg.locator(".masthead").bounding_box()
+                    y, most = pg.evaluate("[window.scrollY, document.documentElement.scrollHeight - window.innerHeight]")
+                    want = max(0, min(box["y"] + y - (mast["y"] + mast["height"]) - 12, most)) if box else -1
+                    if box and abs(y - want) <= 3:
+                        return card
+                    time.sleep(0.05)
+                raise AssertionError(f"{name} isn't where a jump lands: {card.bounding_box()} under {pg.locator('.masthead').bounding_box()}, scrolled {y} of {most}")
+
+            # A tap on a letter: the first series under it (The Maxx files under M), with focus.
+            rail.get_by_role("button", name="M", exact=True).click()
+            expect(landed("The Maxx")).to_be_focused()
+            r.shot(pg, "80-letter-rail")
+            # Nothing under Q: the next letter that has something.
+            rail.locator(".letter-rail-slot.is-empty").nth(0).click()
+            landed("Rat Queens")
+            # Élan Vital files under E, numbers under #.
+            rail.get_by_role("button", name="E", exact=True).click()
+            expect(landed("East of West")).to_be_focused()
+            rail.get_by_role("button", name="Numbers and symbols").click()
+            landed("100 Bullets")
+
+            # Keys: a letter typed on the page, and the arrows along the rail.
+            pg.locator("h1").first.click()
+            pg.keyboard.press("t")
+            expect(landed("Transmetropolitan")).to_be_focused()
+            rail.get_by_role("button", name="A", exact=True).focus()
+            pg.keyboard.press("ArrowDown")
+            expect(rail.get_by_role("button", name="B", exact=True)).to_be_focused()
+            pg.keyboard.press("End")
+            expect(rail.get_by_role("button", name="Y", exact=True)).to_be_focused()
+            pg.keyboard.press("Enter")
+            expect(landed("Yorick Tales")).to_be_focused()
+            pg.get_by_label("Filter series by title").press("s")
+            expect(pg.get_by_label("Filter series by title")).to_have_value("s")
+            pg.get_by_label("Filter series by title").fill("")
+
+            # Sliding along the rail runs through the list, with the letter shown big beside it.
+            pg.evaluate("window.scrollTo(0, 0)")
+            box = rail.bounding_box()
+            x = box["x"] + box["width"] / 2
+            pg.mouse.move(x, box["y"] + 2)
+            pg.mouse.down()
+            for k in range(1, 21):
+                pg.mouse.move(x, box["y"] + 2 + (box["height"] * 0.62) * k / 20)
+            expect(pg.locator(".letter-rail-bubble")).to_have_text("P")
+            r.shot(pg, "81-letter-rail-slide")
+            pg.mouse.up()
+            landed("Paper Girls")
+            expect(pg.locator(".letter-rail-bubble")).to_have_count(0)
+
+            # Only in title order.
+            pg.get_by_label("Sort by").select_option("added")
+            expect(rail).to_have_count(0)
+            pg.get_by_label("Sort by").select_option("name")
+            expect(rail).to_be_visible()
+
+            # A phone: the rail fits beside the two columns, and nothing runs off the side.
+            pg.set_viewport_size({"width": 390, "height": 844})
+            expect(rail).to_be_visible()
+            assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "the page scrolls sideways"
+            rail.get_by_role("button", name="S", exact=True).click()
+            landed("Saga")
+            r.shot(pg, "82-letter-rail-phone")
+            # On its side, the rail is too short for every letter: every other one is a dot, and still there to slide to.
+            pg.set_viewport_size({"width": 844, "height": 390})
+            expect(rail).to_have_class(re.compile("is-compact"))
+            r.shot(pg, "83-letter-rail-landscape")
+            ctx.close()
+            CURRENT["pages"] = [page]
+
+        _()
+
+        @step("Longbox accounts: an invite, sign-in codes, Dropbox kept with the account, and passkeys once they're on")
         def _():
             sb = r.sb
             local = f"http://localhost:{PORT}/"
@@ -1532,6 +1659,8 @@ def main():
 
             owner_code = "owner-" + "k" * 37
             sb.add_invite(owner_code, role="owner", label="Jason")
+            # Passkeys start switched off in Supabase, the way a new Longbox project has them.
+            sb.passkeys_on = False
 
             # The laptop, connected to Dropbox itself the way Longbox has always worked.
             laptop, lp, lcdp, lauth = device(viewport={"width": 1280, "height": 900})
@@ -1549,57 +1678,84 @@ def main():
             lp.get_by_label("Your name").fill("Jason")
             lp.get_by_label("Your email").fill("jason@example.com")
             lp.get_by_role("button", name="Make my account").click()
-            expect(lp.get_by_role("heading", name="Save a passkey")).to_be_visible()
-            lp.get_by_role("button", name="Save a passkey").click()
-            expect(lp.get_by_role("heading", name="Your Dropbox")).to_be_visible()
+            # No passkeys to save while they're off: straight on to Dropbox.
+            expect(lp.get_by_role("heading", name="Your Dropbox")).to_be_visible(timeout=15000)
             expect(lp.locator(".join")).to_contain_text("This device reads Jason Batt’s Dropbox")
             lp.get_by_role("button", name="Keep it with my account").click()
             expect(lp.get_by_role("heading", name="You’re all set")).to_be_visible()
-            r.shot(lp, "75-account-joined")
             kept = next(iter(sb.links.values()))
             assert kept["refresh"] == "refresh-fake" and kept["app_key"] == "abcdefghij12345", kept
             saved = json.loads(lp.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
             assert saved["viaAccount"] and not saved["refreshToken"], saved
+            # A sign-in code for the iPad, made right there.
+            lp.get_by_role("button", name="Make a sign-in code").click()
+            code = lp.locator(".signin-code-value").inner_text()
+            assert re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}", code), code
+            r.shot(lp, "75-account-joined", full=True)
             lp.get_by_role("button", name="Go to Longbox").click()
             expect(lp.locator(".collection-line")).to_be_visible(timeout=15000)
 
-            # Settings: the account, its passkey, and an invite for someone else.
-            lp.goto(local + "#/settings")
-            acct = lp.locator(".settings-section", has=lp.get_by_role("heading", name="Longbox account"))
-            expect(acct).to_contain_text("Owner", timeout=15000)
-            expect(acct).to_contain_text("through your account")
-            expect(acct.locator(".account-list").first).to_contain_text("Virtual authenticator")
-            acct.get_by_placeholder("Who it’s for (optional)").fill("Becca")
-            acct.get_by_role("button", name="Make an invite link").click()
-            becca_link = acct.get_by_label("Invite link").inner_text()
-            assert becca_link.startswith(local + "#/join/"), becca_link
-            expect(acct.locator(".account-list").nth(1)).to_contain_text("Invite for Becca")
-            r.shot(lp, "76-account-settings", full=True)
-
-            # The iPad: nothing on it but Longbox. The passkey arrives the way iCloud Keychain brings it.
-            creds = lcdp.send("WebAuthn.getCredentials", {"authenticatorId": lauth})["credentials"]
-            assert len(creds) == 1, creds
-            ipad, ip, icdp, iauth = device(viewport={"width": 820, "height": 1180}, is_mobile=True, has_touch=True)
-            for c in creds:
-                icdp.send("WebAuthn.addCredential", {"authenticatorId": iauth, "credential": c})
+            # The iPad's Home Screen app: nothing on it but Longbox, and it can't open a link. The code is typed.
+            ipad, ip, _icdp, _iauth = device(viewport={"width": 820, "height": 1180}, is_mobile=True, has_touch=True)
             ip.goto(local)
-            expect(ip.get_by_role("heading", name="Sign in to Longbox")).to_be_visible(timeout=15000)
+            expect(ip.get_by_role("heading", name="Sign in to Longbox", level=1)).to_be_visible(timeout=15000)
+            expect(ip.get_by_role("button", name="Sign in with a passkey")).to_have_count(0)
             r.shot(ip, "77-account-new-device", full=True)
-            ip.get_by_role("button", name="Sign in with a passkey").click()
+            ip.get_by_label("Sign-in code").fill(code.lower().replace("-", " "))
+            ip.get_by_role("button", name="Sign in", exact=True).click()
             expect(ip.locator(".collection-line")).to_be_visible(timeout=30000)
             ip.goto(local + "#/series")
             expect(ip.locator(".series-card")).to_have_count(4, timeout=30000)
             assert ip.evaluate("localStorage.getItem('longbox.dropbox.appKey')") is None, "the iPad never needed the app key"
             itokens = json.loads(ip.evaluate("localStorage.getItem('longbox.dropbox.tokens')"))
             assert itokens["viaAccount"] and not itokens["refreshToken"], itokens
+            # A code works once.
+            again, ap, _acdp, _aauth = device(viewport={"width": 820, "height": 1180})
+            ap.goto(local)
+            ap.get_by_label("Sign-in code").fill(code)
+            ap.get_by_role("button", name="Sign in", exact=True).click()
+            expect(ap.get_by_role("alert")).to_contain_text("has been used already")
+            again.close()
             # Signing the iPad out leaves the account's Dropbox for the laptop.
             ip.goto(local + "#/settings")
             ip.locator(".settings-section", has=ip.get_by_role("heading", name="Longbox account")).get_by_role("button", name="Sign out on this device").click()
-            expect(ip.get_by_role("heading", name="Sign in to Longbox")).to_be_visible(timeout=15000)
+            expect(ip.get_by_role("heading", name="Sign in to Longbox", level=1)).to_be_visible(timeout=15000)
             assert sb.links, "the account kept its Dropbox"
             ipad.close()
 
-            # Becca opens her invite on her own device and connects her Dropbox for her account.
+            # Settings: the account, why there are no passkeys yet, and an invite for someone else.
+            lp.goto(local + "#/settings")
+            acct = lp.locator(".settings-section", has=lp.get_by_role("heading", name="Longbox account"))
+            expect(acct).to_contain_text("Owner", timeout=15000)
+            expect(acct).to_contain_text("through your account")
+            expect(acct).to_contain_text("Passkeys aren’t switched on for this Longbox")
+            people = acct.locator(".account-block", has=lp.get_by_role("heading", name="People"))
+            people.get_by_placeholder("Who it’s for (optional)").fill("Becca")
+            people.get_by_role("button", name="Make an invite link").click()
+            becca_link = people.get_by_label("Invite link").inner_text()
+            assert becca_link.startswith(local + "#/join/"), becca_link
+            expect(people.locator(".account-list")).to_contain_text("Invite for Becca")
+            r.shot(lp, "76-account-settings", full=True)
+
+            # Passkeys switched on in Supabase: the laptop saves one, and the iPad signs in with it.
+            sb.passkeys_on = True
+            lp.reload()
+            acct = lp.locator(".settings-section", has=lp.get_by_role("heading", name="Longbox account"))
+            keys = acct.locator(".account-block", has=lp.get_by_role("heading", name="Passkeys"))
+            keys.get_by_role("button", name="Add a passkey on this device").click()
+            expect(keys.locator(".account-list")).to_contain_text("Virtual authenticator", timeout=15000)
+            creds = lcdp.send("WebAuthn.getCredentials", {"authenticatorId": lauth})["credentials"]
+            assert len(creds) == 1, creds
+            # The passkey reaches the iPad the way iCloud Keychain brings it.
+            ipad, ip, icdp, iauth = device(viewport={"width": 820, "height": 1180}, is_mobile=True, has_touch=True)
+            for c in creds:
+                icdp.send("WebAuthn.addCredential", {"authenticatorId": iauth, "credential": c})
+            ip.goto(local)
+            ip.get_by_role("button", name="Sign in with a passkey").click()
+            expect(ip.locator(".collection-line")).to_be_visible(timeout=30000)
+            ipad.close()
+
+            # Becca opens her invite on her own device, saves a passkey and connects her Dropbox for her account.
             becca, bp, _bcdp, _bauth = device(viewport={"width": 1280, "height": 900})
             bp.goto(becca_link)
             expect(bp.get_by_role("heading", name="You’re invited to Longbox")).to_be_visible(timeout=15000)
@@ -1618,14 +1774,16 @@ def main():
             assert btokens["viaAccount"] and not btokens["refreshToken"], btokens
             becca.close()
 
-            # A computer without the passkey (say, one outside iCloud Keychain): a sign-in link made on the laptop.
+            # A computer outside iCloud Keychain: the link that goes with a sign-in code, opened there, then a passkey of its own.
             lp.goto(local + "#/settings")
-            other = lp.locator(".account-block", has=lp.get_by_role("heading", name="Another device"))
-            other.get_by_role("button", name="Make a sign-in link").click()
-            signin_link = other.get_by_label("Sign-in link for another device").inner_text()
+            other = lp.locator(".account-block", has=lp.get_by_role("heading", name="Sign in another device"))
+            other.get_by_role("button", name="Make a sign-in code").click()
+            other.get_by_text("A link instead").click()
+            signin_link = other.get_by_label("Sign-in link").inner_text()
+            assert re.fullmatch(re.escape(local) + r"#/join/[0-9A-HJKMNP-TV-Z]{8}", signin_link), signin_link
             pc, pcp, _pcdp, _pauth = device(viewport={"width": 1280, "height": 900})
             pcp.goto(signin_link)
-            expect(pcp.get_by_role("heading", name="Sign in to Longbox again")).to_be_visible(timeout=15000)
+            expect(pcp.get_by_role("heading", name="Sign in to Longbox")).to_be_visible(timeout=15000)
             pcp.get_by_role("button", name="Sign me in").click()
             pcp.get_by_role("button", name="Save a passkey").click()
             expect(pcp.get_by_role("heading", name="You’re all set")).to_be_visible(timeout=15000)

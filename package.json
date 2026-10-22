@@ -1,7 +1,7 @@
 {
   "name": "longbox",
   "private": true,
-  "version": "1.6.0-beta.5",
+  "version": "1.6.0-beta.6",
   "type": "module",
   "description": "A browser comic reader and collection tracker for comics (CBR, CBZ, CB7, CBT and PDF) stored in Dropbox.",
   "scripts": {

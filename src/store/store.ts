@@ -9,6 +9,7 @@ import { configureCovers, forgetCustomCovers, META_VERSION, refreshCustomCovers,
 import { configureDetails, stopLookups } from '../lib/cvDetails';
 import { dropbox, DropboxError } from '../lib/dropbox/api';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey } from '../lib/dropbox/auth';
+import { readCode } from '../lib/account/codes';
 import { hasAccountSession } from '../lib/account/config';
 import { applyScan, normalizeRoots, scanRoot, tidyFiles } from '../lib/dropbox/scan';
 import { MetaFiles } from '../lib/dropbox/metaFiles';
@@ -625,7 +626,7 @@ export const useStore = create<Store>()((set, get) => {
       if (err instanceof acct.AccountError && err.code === 'dropbox_not_linked') return false;
       if (err instanceof acct.AccountError && err.signedOut) {
         await acct.signOutHere();
-        set({ member: null, authError: 'Your Longbox account was signed out on this device. Sign in again with your passkey.' });
+        set({ member: null, authError: 'Your Longbox account was signed out on this device. Sign in again, with a sign-in code from a device that’s still signed in.' });
         return false;
       }
       set({ authError: messageOf(err) });
@@ -903,6 +904,17 @@ export const useStore = create<Store>()((set, get) => {
       set({ authError: null });
       await (await accountCode()).signInWithPasskey();
       await get().accountSignedIn();
+    },
+
+    async signInWithCode(input) {
+      const read = readCode(input);
+      if (!read) throw new Error('That isn’t a whole sign-in code. A code has 8 letters and numbers, like K7QM-4XWD.');
+      set({ authError: null });
+      const acct = await accountCode();
+      if ((await acct.checkInvite(read.code)).kind === 'join') return 'join';
+      await acct.acceptInvite(read.code);
+      await get().accountSignedIn();
+      return 'signed-in';
     },
 
     async accountSignedIn() {

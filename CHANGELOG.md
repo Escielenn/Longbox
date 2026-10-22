@@ -3,6 +3,14 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.6.0-beta.6 (2026-10-21)
+
+- Signing in a new device needs only a sign-in code: make one on a device that's signed in (Settings, Longbox account, Make a sign-in code) and type it into Longbox on the other one. A code has 8 letters and numbers, works once and lasts 15 minutes, so an iPad's Home Screen app, which can't open a link, signs in without the Dropbox app key.
+- A new device opens on Sign in to Longbox. Setting up a Longbox of your own with a Dropbox app key is still there, folded away beneath it.
+- Accounts work with passkeys switched off in Supabase: joining skips the passkey, and Sign in with a passkey appears once they're on. Settings tells the owner where to switch them on.
+- The You're all set screen after joining makes a sign-in code for your next device, and an invite link pasted into the sign-in box works too.
+- A to Z down the side of Series (in title order), Creators and Characters: tap a letter to jump to it, or slide along the letters to run through the list. A letter with nothing under it lands on the next one; on a keyboard, type a letter to jump.
+
 ## 1.6.0-beta.5 (2026-10-20)
 
 - Longbox accounts: sign in with a passkey (Face ID, Touch ID or your device's PIN). Your account keeps your Dropbox connection, so a new device, your iPad say, only signs in, with no app key and no connecting Dropbox again.

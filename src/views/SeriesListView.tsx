@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
+import { LetterRail } from '../components/LetterRail';
 import { Menu } from '../components/Menu';
 import { Modal } from '../components/Modal';
 import { moveComicsWithUndo } from '../components/moveComics';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural, seriesTitle } from '../lib/format';
+import { firstOfEachLetter, initialLetter } from '../lib/letters';
 import { naturalCompare } from '../lib/naturalSort';
 import { sortableName, type Series } from '../lib/library';
 import { useStore } from '../store/store';
@@ -24,6 +26,13 @@ const SORTS: Record<SortKey, { label: string; fn: (a: Series, b: Series) => numb
   },
   missing: { label: 'Most missing', fn: (a, b) => b.run.missing.length - a.run.missing.length },
 };
+
+/** Enough series that jumping by letter beats scrolling. */
+const RAIL_FROM = 24;
+
+const letterOf = (s: Series) => initialLetter(sortableName(s.name));
+const anchorId = (letter: string) => `series-letter-${letter === '#' ? 'num' : letter}`;
+const anchorFor = (letter: string) => document.getElementById(anchorId(letter));
 
 const FILTERS: Record<FilterKey, { label: string; test: (s: Series) => boolean }> = {
   all: { label: 'All', test: () => true },
@@ -54,6 +63,13 @@ export function SeriesListView() {
       .filter((s) => !needle || s.name.toLowerCase().includes(needle))
       .sort((a, b) => SORTS[sort].fn(a, b) || naturalCompare(sortableName(a.name), sortableName(b.name)));
   }, [series, sort, filter, publisher, q]);
+
+  // In title order, the first series under each letter is where the A to Z rail lands.
+  const anchors = useMemo(() => {
+    if (sort !== 'name' || shown.length < RAIL_FROM) return null;
+    const firsts = firstOfEachLetter(shown, letterOf);
+    return { letters: new Set(firsts.keys()), byKey: new Map([...firsts].map(([letter, s]) => [s.key, anchorId(letter)])) };
+  }, [shown, sort]);
 
   return (
     <div className="page">
@@ -116,6 +132,7 @@ export function SeriesListView() {
       <p className="drag-hint muted" aria-hidden="true">
         Drag a series onto another to file its issues there.
       </p>
+      {anchors ? <LetterRail present={anchors.letters} target={anchorFor} label="Jump to series by letter" /> : null}
       {shown.length ? (
         <div className="series-grid">
           {shown.map((s) => (
@@ -123,6 +140,7 @@ export function SeriesListView() {
               level={2}
               key={s.key}
               series={s}
+              anchor={anchors?.byKey.get(s.key)}
               onDropSeries={(fromKey, into) => {
                 const from = seriesByKey.get(fromKey);
                 if (from) setMerge({ from, into });

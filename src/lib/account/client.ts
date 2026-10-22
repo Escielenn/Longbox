@@ -209,6 +209,8 @@ export interface PendingInvite {
   usedAt: string | null;
   usedBy: string | null;
   forName: string | null;
+  /** A member's sign-in code for their own device, rather than a link the owner sent. */
+  own?: boolean;
   expired: boolean;
 }
 

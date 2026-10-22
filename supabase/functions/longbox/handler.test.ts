@@ -298,7 +298,7 @@ describe('the owner’s people', () => {
     expect([...w.members.values()].find((m) => m.name === 'Becca')).toMatchObject({ role: 'member', invited_by: OWNER });
   });
 
-  it('lets anyone make a sign-in link for themselves, and only the owner one for someone else', async () => {
+  it('lets anyone make a sign-in code for themselves, and only the owner a link for someone else', async () => {
     w.users.set('u-2', { id: 'u-2', email: 'two@example.com' });
     w.members.set('u-2', { user_id: 'u-2', name: 'Two', role: 'member', invited_by: OWNER, created_at: '' });
     const t2 = tokenFor('u-2');
@@ -308,6 +308,35 @@ describe('the owner’s people', () => {
     expect((await call('/invite/accept', { code: own.body.code })).body).toMatchObject({ email: 'two@example.com' });
     const mine = await call('/invites/create', { kind: 'recover' }, tokenFor(OWNER));
     expect((await call('/invite/accept', { code: mine.body.code })).body).toMatchObject({ email: 'jason@example.com' });
+  });
+
+  it('makes your own sign-in code short enough to type, good once for 15 minutes', async () => {
+    const t = tokenFor(OWNER);
+    const made = await call('/invites/create', { kind: 'recover' }, t);
+    const code = made.body.code as string;
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/);
+    expect(made.body.expiresAt).toBe(new Date(T0 + 15 * 60_000).toISOString());
+    expect(JSON.stringify(w.invites)).not.toContain(code);
+    // Typed any way at all: lower case, a dash, spaces, an O for a 0 or an l for a 1.
+    const typed = ` ${code.slice(0, 4).toLowerCase().replace(/0/g, 'o').replace(/1/g, 'l')} - ${code.slice(4)} `;
+    expect((await call('/invite/check', { code: typed })).body).toMatchObject({ kind: 'recover' });
+    w.now = T0 + 14 * 60_000;
+    expect((await call('/invite/accept', { code: typed })).body).toEqual({ email: 'jason@example.com', tokenHash: 'hash-for-jason@example.com' });
+    const again = await call('/invite/accept', { code });
+    expect(again.body).toMatchObject({ error: 'invite_used', message: expect.stringMatching(/sign-in code has been used/) });
+
+    const late = await call('/invites/create', { kind: 'recover' }, t);
+    w.now += 15 * 60_000 + 1;
+    expect((await call('/invite/accept', { code: late.body.code })).body).toMatchObject({ error: 'invite_expired', message: expect.stringMatching(/15 minutes/) });
+    expect((await call('/invite/check', { code: 'ZZZZ-ZZZZ' })).body).toMatchObject({ error: 'invite_not_found', message: expect.stringMatching(/typed it right/) });
+    expect((await call('/invite/check', { code: 'UUUU-UUUU' })).status).toBe(400);
+  });
+
+  it('takes a whole invite link pasted in place of the code', async () => {
+    await addInvite(CODE, { label: 'For Becca' });
+    expect((await call('/invite/check', { code: `Here you go: https://longbox-six.vercel.app/#/join/${CODE}` })).body).toMatchObject({ kind: 'join', label: 'For Becca' });
+    const mine = await call('/invites/create', { kind: 'recover' }, tokenFor(OWNER));
+    expect((await call('/invite/accept', { code: `https://longbox-six.vercel.app/#/join/${mine.body.code}` })).status).toBe(200);
   });
 
   it('makes a sign-in link for a member, good for a day', async () => {
@@ -326,11 +355,13 @@ describe('the owner’s people', () => {
     const a = await call('/invites/create', { label: 'Becca' }, t);
     await call('/invite/accept', { code: a.body.code, name: 'Becca', email: 'becca@example.com' });
     const b = await call('/invites/create', { label: 'Sam' }, t);
+    await call('/invites/create', { kind: 'recover' }, t);
     const list = await call('/invites/list', {}, t);
     const becca = (list.body.members as Array<{ name: string; email: string; userId: string }>).find((m) => m.name === 'Becca')!;
     expect(becca.email).toBe('becca@example.com');
     expect(list.body.invites).toEqual([
-      expect.objectContaining({ label: 'Sam', usedAt: null, expired: false }),
+      expect.objectContaining({ kind: 'recover', forName: 'Jason', own: true }),
+      expect.objectContaining({ label: 'Sam', usedAt: null, expired: false, own: false }),
       expect.objectContaining({ label: 'Becca', usedBy: 'Becca' }),
     ]);
     await call('/invites/revoke', { id: b.body.id }, t);

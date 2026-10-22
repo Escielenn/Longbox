@@ -91,6 +91,14 @@ vi.mock('../lib/account/client', () => {
       acct.calls.push('passkey');
       acct.session = true;
     },
+    async checkInvite(code: string) {
+      acct.calls.push(`check ${code}`);
+      return { kind: code.length === 8 ? 'recover' : 'join', label: null, expiresAt: '' };
+    },
+    async acceptInvite(code: string) {
+      acct.calls.push(`accept ${code}`);
+      acct.session = true;
+    },
     async signOutHere() {
       acct.calls.push('sign out');
       acct.session = false;
@@ -135,6 +143,31 @@ describe('Longbox accounts on a device', () => {
     await useStore.getState().saveNow();
   });
 
+  it('a device signs in with a code made on another, and reads the account’s Dropbox', async () => {
+    library();
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(useStore.getState().phase).toBe('setup');
+    await expect(useStore.getState().signInWithCode('nope')).rejects.toThrow(/8 letters and numbers/);
+    expect(acct.calls).toEqual([]);
+    expect(await useStore.getState().signInWithCode(' k7qm-4xwd ')).toBe('signed-in');
+    expect(acct.calls.slice(0, 2)).toEqual(['check K7QM4XWD', 'accept K7QM4XWD']);
+    await vi.waitFor(() => expect(useStore.getState().phase).toBe('ready'));
+    expect(acct.set).toMatchObject({ accessToken: 'from-account', viaAccount: true });
+    await vi.waitFor(() => expect(useStore.getState().files.map((f) => f.id)).toEqual(['id:s1']));
+    await useStore.getState().saveNow();
+  });
+
+  it('leaves an invite link pasted in place of a code to the join screen, signing nothing in', async () => {
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    const invite = 'j'.repeat(43);
+    expect(await useStore.getState().signInWithCode(`Join me: https://longbox-six.vercel.app/#/join/${invite}`)).toBe('join');
+    expect(acct.calls).toEqual([`check ${invite}`]);
+    expect(acct.session).toBe(false);
+    expect(useStore.getState().phase).toBe('setup');
+  });
+
   it('a reload carries on through the account, and signing out leaves its Dropbox for the other devices', async () => {
     library();
     acct.session = true;
@@ -172,7 +205,7 @@ describe('Longbox accounts on a device', () => {
     await useStore.getState().boot();
     expect(acct.calls).toContain('sign out');
     expect(useStore.getState().phase).toBe('setup');
-    expect(useStore.getState().authError).toMatch(/Sign in again with your passkey/);
+    expect(useStore.getState().authError).toMatch(/Sign in again, with a sign-in code/);
   });
 
   it('leaves a device’s own connection alone until it’s kept with the account', async () => {

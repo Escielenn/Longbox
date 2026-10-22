@@ -1,11 +1,14 @@
 /**
  * Opening an invite link: make a Longbox account (or, with a sign-in link,
- * sign in to yours again), save a passkey, and give the account its Dropbox.
+ * sign in to yours), save a passkey where this Longbox has them switched on,
+ * give the account its Dropbox, and make a sign-in code for the next device.
  */
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { SignInCodeMaker } from '../components/SignInCode';
 import type { InviteInfo } from '../lib/account/client';
-import { hasAccountSession, passkeysSupported } from '../lib/account/config';
+import { hasAccountSession, passkeysOffered } from '../lib/account/config';
+import { suggestHomeScreen } from '../lib/device';
 import { dropbox } from '../lib/dropbox/api';
 import { navigate } from '../router';
 import { useStore } from '../store/store';
@@ -72,6 +75,12 @@ export function JoinView({ code }: { code: string }) {
     }
   };
 
+  /** Signed in: save a passkey next, where this Longbox offers them, or go straight on to Dropbox. */
+  const afterSignIn = async () => {
+    if (await passkeysOffered()) setStep('passkey');
+    else await afterPasskey();
+  };
+
   const afterPasskey = async () => {
     const m = await useStore.getState().loadMember();
     // The account already has a Dropbox and this device has none: read it, and that's everything.
@@ -99,8 +108,8 @@ export function JoinView({ code }: { code: string }) {
   } else if (step === 'details' && info?.kind === 'recover') {
     body = (
       <>
-        <h1>Sign in to Longbox again</h1>
-        <p>This link signs you in on this device once, so you can save a new passkey. It works one time.</p>
+        <h1>Sign in to Longbox</h1>
+        <p>This signs you in to your Longbox account on this device. It works once.</p>
         <Problem text={error} />
         <button
           type="button"
@@ -109,7 +118,7 @@ export function JoinView({ code }: { code: string }) {
           onClick={() =>
             void run(async () => {
               await (await accountCode()).acceptInvite(code);
-              setStep('passkey');
+              await afterSignIn();
             })
           }
         >
@@ -135,7 +144,7 @@ export function JoinView({ code }: { code: string }) {
             if (!valid) return;
             void run(async () => {
               await (await accountCode()).acceptInvite(code, name.trim(), email.trim());
-              setStep('passkey');
+              await afterSignIn();
             });
           }}
         >
@@ -164,13 +173,12 @@ export function JoinView({ code }: { code: string }) {
           A passkey signs you in to Longbox with Face ID, Touch ID or your device’s PIN. If your passwords sync (iCloud Keychain, Google Password Manager), your
           other devices have it too.
         </p>
-        {!passkeysSupported() ? <p className="notice">This browser can’t save passkeys. You can add one later from Settings on another device.</p> : null}
         <Problem text={error} />
         <div className="button-row">
           <button
             type="button"
             className="button button-primary button-large"
-            disabled={busy || !passkeysSupported()}
+            disabled={busy}
             onClick={() =>
               void run(async () => {
                 await (await accountCode()).registerPasskey();
@@ -249,9 +257,16 @@ export function JoinView({ code }: { code: string }) {
       <>
         <h1>You’re all set</h1>
         <p>
-          On your other devices, open Longbox and choose Sign in with a passkey. A device that doesn’t have your passkey can sign in with a link you make in
-          Settings, Longbox account, where your passkeys and your Dropbox connection are too.
+          To use Longbox on your iPad or another device, make a sign-in code here and type it into Longbox there. You can make one any time in Settings, Longbox
+          account.
         </p>
+        {suggestHomeScreen() ? (
+          <p className="notice">
+            For this {/iPhone/.test(navigator.userAgent) ? 'iPhone' : 'iPad'}: add Longbox to your Home Screen (Share, then Add to Home Screen), open it from there, and type
+            a code from here. The Home Screen app keeps its own data, apart from Safari, so it signs in once itself.
+          </p>
+        ) : null}
+        <SignInCodeMaker />
         <button type="button" className="button button-primary button-large" onClick={() => navigate({ name: 'home' }, true)}>
           Go to Longbox
         </button>

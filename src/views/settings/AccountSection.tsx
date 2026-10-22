@@ -1,13 +1,16 @@
 /**
  * Settings, Longbox account: who's signed in here, the Dropbox the account
- * keeps, passkeys, and (for the owner) the people who use this Longbox and
+ * keeps, sign-in codes for other devices, passkeys (where this Longbox has
+ * them switched on), and for the owner the people who use this Longbox and
  * their invite links.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { AccountSignIn, usePasskeysOffered } from '../../components/AccountSignIn';
 import { Icon } from '../../components/Icon';
+import { SignInCodeMaker } from '../../components/SignInCode';
 import { toast } from '../../components/Toast';
 import type { MadeInvite, Passkey, PendingInvite, Person } from '../../lib/account/client';
-import { hasAccountSession, passkeysSupported } from '../../lib/account/config';
+import { hasAccountSession, serverInfo } from '../../lib/account/config';
 import { dropbox } from '../../lib/dropbox/api';
 import { useStore } from '../../store/store';
 import { CopyField } from '../Onboarding';
@@ -43,10 +46,41 @@ async function attempt(work: () => Promise<void>, fail: (text: string | null) =>
   }
 }
 
-function Passkeys() {
+/** Passkeys aren't switched on for this Longbox: say so, and (to the owner) where they're switched on. */
+function PasskeysOff({ owner }: { owner: boolean }) {
+  return (
+    <div className="account-block">
+      <h3 className="account-heading">Passkeys</h3>
+      <p className="muted">
+        Passkeys aren’t switched on for this Longbox, so other devices sign in with a code.
+        {owner
+          ? ` To sign in with Face ID or Touch ID as well, switch on Passkeys in this Longbox’s Supabase project (Authentication, then Passkeys, with ${window.location.host} as the site), then come back here to save one.`
+          : ''}
+      </p>
+    </div>
+  );
+}
+
+function Passkeys({ owner }: { owner: boolean }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void serverInfo().then((i) => {
+      if (live) setOn(i.passkeys);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (on === null) return null;
+  return on ? <PasskeyList /> : <PasskeysOff owner={owner} />;
+}
+
+function PasskeyList() {
   const [list, setList] = useState<Passkey[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const supported = usePasskeysOffered();
   const load = useCallback(async () => {
     try {
       setList(await (await accountCode()).passkeys());
@@ -61,7 +95,7 @@ function Passkeys() {
     <div className="account-block">
       <h3 className="account-heading">Passkeys</h3>
       {list === null && !error ? <p className="muted">Looking up your passkeys…</p> : null}
-      {list?.length === 0 ? <p className="muted">No passkeys yet. Without one, only this device is signed in.</p> : null}
+      {list?.length === 0 ? <p className="muted">No passkeys yet. Other devices sign in with a code.</p> : null}
       {list?.length ? (
         <ul className="account-list" role="list">
           {list.map((p) => (
@@ -80,7 +114,7 @@ function Passkeys() {
                 disabled={busy}
                 aria-label={`Remove the passkey ${p.friendly_name || ''} saved ${shortDate(p.created_at)}`}
                 onClick={() => {
-                  if (list.length === 1 && !window.confirm('This is your only passkey. Without it, signing in on another device needs a sign-in link from the owner. Remove it?')) return;
+                  if (list.length === 1 && !window.confirm('This is your only passkey. Without it, other devices sign in with a code from a device that’s signed in. Remove it?')) return;
                   void attempt(async () => {
                     await (await accountCode()).removePasskey(p.id);
                     await load();
@@ -94,7 +128,7 @@ function Passkeys() {
         </ul>
       ) : null}
       <Problem text={error} />
-      {passkeysSupported() ? (
+      {supported ? (
         <button
           type="button"
           className="button button-small"
@@ -114,43 +148,17 @@ function Passkeys() {
   );
 }
 
-/** A one-time link for signing in on a device that doesn't have your passkey. */
+/** A sign-in code for a device that isn't signed in yet: typed there, it signs in once. */
 function AnotherDevice() {
-  const [made, setMade] = useState<(MadeInvite & { link: string }) | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const passkeys = usePasskeysOffered();
   return (
     <div className="account-block">
-      <h3 className="account-heading">Another device</h3>
+      <h3 className="account-heading">Sign in another device</h3>
       <p className="muted">
-        A device that has your passkey (through iCloud Keychain or Google Password Manager) only needs Sign in with a passkey. For one that doesn’t, make a sign-in
-        link and open it there: it signs you in once, within a day, so you can save a passkey on that device.
+        Make a sign-in code here and type it into Longbox on the other device, your iPad say. It works once, for 15 minutes.
+        {passkeys ? ' A device that has your passkey (through iCloud Keychain or Google Password Manager) can choose Sign in with a passkey instead.' : ''}
       </p>
-      <Problem text={error} />
-      {made ? (
-        <div className="notice account-made" role="status">
-          <p>Open this link on the other device by {shortDate(made.expiresAt)}. It works once.</p>
-          <CopyField value={made.link} label="Sign-in link for another device" />
-        </div>
-      ) : null}
-      <button
-        type="button"
-        className="button button-small"
-        disabled={busy}
-        onClick={() =>
-          void attempt(
-            async () => {
-              const a = await accountCode();
-              const inv = await a.createInvite('recover');
-              setMade({ ...inv, link: a.inviteLink(inv.code) });
-            },
-            setError,
-            setBusy,
-          )
-        }
-      >
-        Make a sign-in link
-      </button>
+      <SignInCodeMaker />
     </div>
   );
 }
@@ -229,7 +237,9 @@ function People({ lockOn }: { lockOn: boolean }) {
           {open.map((i) => (
             <li key={i.id}>
               <span>
-                <strong>{i.kind === 'recover' ? `Sign-in link for ${i.forName ?? 'a member'}` : i.label ? `Invite for ${i.label}` : 'Invite link'}</strong>
+                <strong>
+                  {i.kind === 'recover' ? `Sign-in ${i.own ? 'code' : 'link'} for ${i.forName ?? 'a member'}` : i.label ? `Invite for ${i.label}` : 'Invite link'}
+                </strong>
                 <span className="muted"> · not used yet, until {shortDate(i.expiresAt)}</span>
               </span>
               <button
@@ -255,7 +265,7 @@ function People({ lockOn }: { lockOn: boolean }) {
         <div className="notice account-made" role="status">
           <p>
             {made.kind === 'recover'
-              ? `This link signs ${made.forName ?? 'them'} in once, until ${shortDate(made.expiresAt)}, so they can save a new passkey.`
+              ? `Send this to ${made.forName ?? 'them'}. It signs them in once, until ${shortDate(made.expiresAt)}: they open it, or paste it into Longbox under Sign in to Longbox.`
               : `Send this link to the person you’re inviting. It works once, until ${shortDate(made.expiresAt)}.`}
           </p>
           <CopyField value={made.link} label={made.kind === 'recover' ? 'Sign-in link' : 'Invite link'} />
@@ -290,33 +300,17 @@ export function AccountSection({ lockOn }: { lockOn: boolean }) {
   const signedIn = hasAccountSession();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [, rerender] = useState(0);
 
   useEffect(() => {
     if (signedIn) void useStore.getState().loadMember().catch((err) => setError(errorText(err)));
   }, [signedIn]);
 
-  const description = 'Your account keeps your Dropbox connection, so each device you use signs in with a passkey and needs nothing else.';
+  const description = 'Your account keeps your Dropbox connection, so each device you use only signs in, and needs nothing else.';
   if (!signedIn) {
     return (
       <Section title="Longbox account" description={description}>
         <p className="muted">This device isn’t signed in to a Longbox account. Accounts are by invitation.</p>
-        <Problem text={error} />
-        {passkeysSupported() ? (
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() =>
-              void attempt(async () => {
-                await useStore.getState().signInWithPasskey();
-                rerender((n) => n + 1);
-              }, setError, setBusy)
-            }
-          >
-            Sign in with a passkey
-          </button>
-        ) : null}
+        <AccountSignIn level={3} />
       </Section>
     );
   }
@@ -394,8 +388,8 @@ export function AccountSection({ lockOn }: { lockOn: boolean }) {
               ) : null}
             </div>
           </div>
-          <Passkeys />
           <AnotherDevice />
+          <Passkeys owner={member.role === 'owner'} />
           {member.role === 'owner' ? <People lockOn={lockOn} /> : null}
         </>
       ) : error ? (

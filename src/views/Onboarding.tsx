@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AccountSignIn } from '../components/AccountSignIn';
 import { FolderPicker } from '../components/FolderPicker';
 import { Icon, Mark } from '../components/Icon';
-import { hasAccountSession, passkeysSupported } from '../lib/account/config';
+import { hasAccountSession } from '../lib/account/config';
 import { configuredAppKey, getAppKey, redirectUri } from '../lib/dropbox/auth';
 import { STATE_DIR, useStore } from '../store/store';
 import { HomeScreenTip } from './settings/OtherDevices';
@@ -39,69 +39,106 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** First run: Longbox needs a Dropbox app key, which only the owner can create. */
+/** Signed in to a Longbox account whose Dropbox isn't kept yet, with no app key to connect one here. */
+function AccountWithoutDropbox() {
+  const member = useStore((s) => s.member);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="account-signin is-lead" aria-labelledby="no-dropbox-title">
+      <h1 id="no-dropbox-title">Your account has no Dropbox yet</h1>
+      <p>
+        {member ? `Signed in as ${member.name}. ` : ''}On the device where Longbox already shows your comics, open Settings, Longbox account, and choose Keep this device’s
+        Dropbox with my account. Then this device reads your comics too.
+      </p>
+      <div className="button-row">
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void useStore
+              .getState()
+              .accountSignedIn()
+              .catch(() => undefined)
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? 'Looking' : 'I’ve done that'}
+        </button>
+        <button type="button" className="button" onClick={() => void useStore.getState().signOut(true)}>
+          Sign out of this account
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * First run: sign in to a Longbox account, which brings everything. Setting
+ * up a Longbox from scratch (a Dropbox app key, which only its owner can
+ * make) waits behind a disclosure.
+ */
 export function SetupView() {
   const saveAppKey = useStore((s) => s.saveAppKey);
   const authError = useStore((s) => s.authError);
   const [key, setKey] = useState(getAppKey() ?? '');
   const valid = /^[a-z0-9]{10,20}$/i.test(key.trim());
-  // With an account to sign in to, setting Longbox up from scratch is the second choice.
-  const accounts = passkeysSupported();
-  const Heading = accounts ? 'h2' : 'h1';
   return (
     <Frame>
-      {accounts ? (
-        <>
-          <h1 className="visually-hidden">Welcome to Longbox</h1>
-          {authError ? (
-            <p className="notice notice-error" role="alert">
-              <Icon name="alert" size={18} /> {authError}
-            </p>
-          ) : null}
-          <AccountSignIn lead />
-          <HomeScreenTip />
-          <hr className="onboard-rule" />
-        </>
+      {authError ? (
+        <p className="notice notice-error" role="alert">
+          <Icon name="alert" size={18} /> {authError}
+        </p>
       ) : null}
-      <Heading>Connect Longbox to your Dropbox</Heading>
-      <p>
-        {accounts ? 'Setting up a Longbox of your own? ' : ''}Longbox reads your comics straight from Dropbox in this browser. Dropbox asks every app for its own key, so this
-        one-time setup creates yours. It takes about two minutes.
-      </p>
-      <ol className="setup-steps">
-        <li>
-          Open the{' '}
-          <a className="text-link" href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener noreferrer">
-            Dropbox App Console
-          </a>{' '}
-          and create an app. Choose <strong>Scoped access</strong> and <strong>Full Dropbox</strong>, and name it anything you like.
-        </li>
-        <li>
-          On the app’s <strong>Permissions</strong> tab, tick <code>files.metadata.read</code>, <code>files.content.read</code> and{' '}
-          <code>files.content.write</code>, then press Submit.
-        </li>
-        <li>
-          On the <strong>Settings</strong> tab, add this under OAuth 2 Redirect URIs:
-          <CopyField value={redirectUri()} label="Redirect URI" />
-        </li>
-        <li>Copy the App key from the same Settings tab and paste it here.</li>
-      </ol>
-      <form
-        className="inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (valid) saveAppKey(key.trim());
-        }}
-      >
-        <label className="visually-hidden" htmlFor="app-key">
-          Dropbox app key
-        </label>
-        <input id="app-key" className="input" value={key} onChange={(e) => setKey(e.target.value)} placeholder="App key" autoComplete="off" spellCheck={false} />
-        <button type="submit" className="button button-primary" disabled={!valid}>
-          Save key
-        </button>
-      </form>
-      <p className="fine-print">The key is not a secret and only works with the redirect address above. Write access is used for one folder, {STATE_DIR}, where your reading progress is kept.</p>
+      {hasAccountSession() ? <AccountWithoutDropbox /> : <AccountSignIn lead />}
+      <HomeScreenTip />
+      <details className="own-longbox" open={!!getAppKey()}>
+        <summary>Setting up a Longbox of your own?</summary>
+        <div className="own-longbox-body">
+          <h2>Connect Longbox to your Dropbox</h2>
+          <p>
+            Longbox reads your comics straight from Dropbox in this browser. Dropbox asks every app for its own key, so this one-time setup creates yours. It takes about
+            two minutes.
+          </p>
+          <ol className="setup-steps">
+            <li>
+              Open the{' '}
+              <a className="text-link" href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener noreferrer">
+                Dropbox App Console
+              </a>{' '}
+              and create an app. Choose <strong>Scoped access</strong> and <strong>Full Dropbox</strong>, and name it anything you like.
+            </li>
+            <li>
+              On the app’s <strong>Permissions</strong> tab, tick <code>files.metadata.read</code>, <code>files.content.read</code> and{' '}
+              <code>files.content.write</code>, then press Submit.
+            </li>
+            <li>
+              On the <strong>Settings</strong> tab, add this under OAuth 2 Redirect URIs:
+              <CopyField value={redirectUri()} label="Redirect URI" />
+            </li>
+            <li>Copy the App key from the same Settings tab and paste it here.</li>
+          </ol>
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) saveAppKey(key.trim());
+            }}
+          >
+            <label className="visually-hidden" htmlFor="app-key">
+              Dropbox app key
+            </label>
+            <input id="app-key" className="input" value={key} onChange={(e) => setKey(e.target.value)} placeholder="App key" autoComplete="off" spellCheck={false} />
+            <button type="submit" className="button button-primary" disabled={!valid}>
+              Save key
+            </button>
+          </form>
+          <p className="fine-print">
+            The key is not a secret and only works with the redirect address above. Write access is used for one folder, {STATE_DIR}, where your reading progress is kept.
+          </p>
+        </div>
+      </details>
     </Frame>
   );
 }

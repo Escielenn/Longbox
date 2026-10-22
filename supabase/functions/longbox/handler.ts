@@ -6,17 +6,21 @@
  * email sent) and saves a passkey. Each member's Dropbox connection is kept
  * here: the refresh token goes into Vault and never leaves this function,
  * which hands signed-in devices short-lived access tokens instead. So a new
- * device only signs in with a passkey; it never asks for the Dropbox app key
- * or connects Dropbox again.
+ * device only signs in (with a passkey, or a sign-in code made on a device
+ * that's signed in already); it never asks for the Dropbox app key or
+ * connects Dropbox again.
+ *
+ * A code is an invite link's long code or a typed sign-in code (codes.ts);
+ * check and accept take either, or a pasted link with one inside.
  *
  *   GET|POST /health                          anyone       { ok, passkeys }
- *   POST /invite/check   { code }             anyone       { kind, label }
+ *   POST /invite/check   { code }             anyone       { kind, label, expiresAt }
  *   POST /invite/accept  { code, name, email } anyone      { email, tokenHash }
  *   POST /me                                  signed in    { user, member, dropbox, appKey }
  *   POST /dropbox/link   { refreshToken, appKey } signed in { accessToken, expiresIn, dropbox }
  *   POST /dropbox/token                       signed in    { accessToken, expiresIn, accountId }
  *   POST /dropbox/unlink                      signed in    { ok }
- *   POST /invites/create { kind, label?, userId? } owner (or a member's own sign-in link) { code, id, expiresAt }
+ *   POST /invites/create { kind, label?, userId? } owner (or a member's own sign-in code) { code, id, kind, expiresAt }
  *   POST /invites/list                        owner        { invites, members }
  *   POST /invites/revoke { id }               owner        { ok }
  *   POST /members/remove { userId }           owner        { ok }
@@ -24,6 +28,7 @@
  * Everything it touches comes in through Deps, so the logic runs (and is
  * tested) without Supabase or Dropbox. index.ts wires up the real ones.
  */
+import { newCode, newShortCode, readCode, SIGN_IN_CODE_MINUTES } from './codes.ts';
 
 export type Role = 'owner' | 'member';
 
@@ -119,7 +124,6 @@ export interface DropboxAccount {
 export const APP_KEY_SETTING = 'dropbox_app_key';
 const DAY = 24 * 60 * 60 * 1000;
 export const INVITE_DAYS = { join: 7, recover: 1 } as const;
-const CODE_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const APP_KEY_RE = /^[a-z0-9]{10,20}$/i;
 
@@ -141,14 +145,6 @@ export async function hashCode(code: string): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)));
 }
 
-/** A new invite code: 32 random bytes, base64url. */
-export function newCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 function corsHeaders(origin: string | null, allowed: string[]): Record<string, string> {
   const h: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -166,12 +162,26 @@ function text(v: unknown, max: number): string | null {
   return t && t.length <= max ? t : null;
 }
 
-async function inviteProblem(deps: Deps, hash: string): Promise<Problem> {
+/** Why a code doesn't work, in the words for what the person has: a typed sign-in code, or a link. */
+async function inviteProblem(deps: Deps, hash: string, typed: boolean): Promise<Problem> {
   const inv = await deps.db.findInvite(hash);
+  if (typed) {
+    if (!inv) return new Problem(404, 'invite_not_found', 'That sign-in code isn’t one Longbox knows. Check you typed it right.');
+    if (inv.revoked_at) return new Problem(410, 'invite_revoked', 'That sign-in code was withdrawn. Make a new one.');
+    if (inv.used_at) return new Problem(410, 'invite_used', 'That sign-in code has been used already. Make a new one.');
+    return new Problem(410, 'invite_expired', `That sign-in code has run out (each one lasts ${SIGN_IN_CODE_MINUTES} minutes). Make a new one.`);
+  }
   if (!inv) return new Problem(404, 'invite_not_found', 'This invite link isn’t one Longbox knows. Check you have the whole link.');
   if (inv.revoked_at) return new Problem(410, 'invite_revoked', 'This invite link was withdrawn. Ask for a new one.');
   if (inv.used_at) return new Problem(410, 'invite_used', 'This invite link has already been used. Ask for a new one.');
   return new Problem(410, 'invite_expired', 'This invite link has expired. Ask for a new one.');
+}
+
+/** The code a request carries, or why there isn't one. */
+function codeOf(body: Body) {
+  const read = readCode(body.code);
+  if (!read) throw new Problem(400, 'invite_not_found', 'That isn’t a whole sign-in code or invite link. A sign-in code has 8 letters and numbers, like K7QM-4XWD.');
+  return read;
 }
 
 function goodInvite(inv: InviteRow, now: number): boolean {
@@ -216,20 +226,18 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       return { ok: true, passkeys: await deps.passkeysEnabled() };
 
     case '/invite/check': {
-      const code = text(body.code, 64);
-      if (!code || !CODE_RE.test(code)) throw new Problem(400, 'invite_not_found', 'This invite link isn’t complete. Check you have the whole link.');
+      const { code, typed } = codeOf(body);
       const hash = await hashCode(code);
       const inv = await deps.db.findInvite(hash);
-      if (!inv || !goodInvite(inv, now)) throw await inviteProblem(deps, hash);
+      if (!inv || !goodInvite(inv, now)) throw await inviteProblem(deps, hash, typed);
       return { kind: inv.kind, label: inv.label, expiresAt: inv.expires_at };
     }
 
     case '/invite/accept': {
-      const code = text(body.code, 64);
-      if (!code || !CODE_RE.test(code)) throw new Problem(400, 'invite_not_found', 'This invite link isn’t complete. Check you have the whole link.');
+      const { code, typed } = codeOf(body);
       const hash = await hashCode(code);
       const peek = await deps.db.findInvite(hash);
-      if (!peek || !goodInvite(peek, now)) throw await inviteProblem(deps, hash);
+      if (!peek || !goodInvite(peek, now)) throw await inviteProblem(deps, hash, typed);
       let name: string | null = null;
       let email: string | null = null;
       if (peek.kind === 'join') {
@@ -240,13 +248,13 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       }
       // Claimed before anything is created, so the same link can't make two accounts.
       const inv = await deps.db.claimInvite(hash, nowIso);
-      if (!inv) throw await inviteProblem(deps, hash);
+      if (!inv) throw await inviteProblem(deps, hash, typed);
       let created: string | null = null;
       try {
         let userId: string;
         if (inv.kind === 'join') {
           const made = await deps.auth.createUser(email!, name!);
-          if (made === 'exists') throw new Problem(409, 'email_exists', 'That email already has a Longbox account. Sign in with your passkey, or ask for a sign-in link.');
+          if (made === 'exists') throw new Problem(409, 'email_exists', 'That email already has a Longbox account. Sign in to it instead, with a sign-in code from a device that’s signed in (Settings, Longbox account).');
           userId = created = made.id;
           await deps.db.insertMember({ user_id: userId, name: name!, role: inv.role, invited_by: inv.created_by });
         } else {
@@ -315,11 +323,14 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       let forUser: string | null = null;
       if (kind === 'recover') {
         forUser = text(body.userId, 64) ?? user.id;
-        // Anyone can make a sign-in link for themselves, to sign in on a device without their passkey.
+        // Anyone can make a sign-in code for themselves, to sign in on a device without their passkey.
         if (forUser !== user.id) ownerOnly(member);
         if (!(await deps.db.member(forUser))) throw new Problem(404, 'member_not_found', 'That person isn’t a member.');
       } else ownerOnly(member);
-      const code = newCode();
+      // Your own: a short code to type on the device in your hand, good for minutes.
+      // For someone else: a link to send them, good for a day (or a week, to join).
+      const own = kind === 'recover' && forUser === user.id;
+      const code = own ? newShortCode() : newCode();
       const inv = await deps.db.insertInvite({
         code_hash: await hashCode(code),
         kind,
@@ -327,7 +338,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
         role: 'member',
         user_id: forUser,
         created_by: user.id,
-        expires_at: new Date(now + INVITE_DAYS[kind] * DAY).toISOString(),
+        expires_at: new Date(now + (own ? SIGN_IN_CODE_MINUTES * 60_000 : INVITE_DAYS[kind] * DAY)).toISOString(),
       });
       return { code, id: inv.id, kind, expiresAt: inv.expires_at };
     }
@@ -350,6 +361,8 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
             usedAt: i.used_at,
             usedBy: i.used_by ? (names.get(i.used_by) ?? null) : null,
             forName: i.user_id ? (names.get(i.user_id) ?? null) : null,
+            // A member's sign-in code for their own device, rather than a link the owner sent.
+            own: i.kind === 'recover' && !!i.user_id && i.user_id === i.created_by,
             expired: !i.used_at && Date.parse(i.expires_at) <= now,
           })),
         members: members.map((m) => ({

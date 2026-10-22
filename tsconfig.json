@@ -17,14 +17,16 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "useDefineForClassFields": true,
-    "noEmit": true
+    "noEmit": true,
+    "allowImportingTsExtensions": true
   },
   "include": [
     "src",
     "api",
     "server",
     "middleware.ts",
-    "supabase/functions/longbox/handler.ts"
+    "supabase/functions/longbox/handler.ts",
+    "supabase/functions/longbox/codes.ts"
   ],
   "exclude": [
     "src/**/*.test.ts",

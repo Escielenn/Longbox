@@ -9,9 +9,10 @@ credential ids it was told about and doesn't check signatures.
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 HOST = "https://jlplwgbjsakkemzyhwor.supabase.co"
 CORS = {
@@ -19,6 +20,26 @@ CORS = {
     "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-supabase-api-version",
     "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
 }
+
+
+SHORT = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+LONG_CODE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
+
+
+def read_code(text):
+    """What the longbox function's readCode does: a typed sign-in code, a long invite code, or either inside a pasted link."""
+    if not isinstance(text, str):
+        return None, False
+    s = text.strip()
+    m = re.search(r"#/join/([^\s?#&]+)", s)
+    if m:
+        s = unquote(m.group(1))
+    if LONG_CODE.match(s):
+        return s, False
+    c = re.sub(r"[\s-]+", "", s).upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    if len(c) == 8 and all(ch in SHORT for ch in c):
+        return c, True
+    return None, False
 
 
 def b64url(data: bytes) -> str:
@@ -44,9 +65,10 @@ class FakeSupabase:
         self.settings = {}
         self.calls = []
         self.issued = 0
+        self.passkeys_on = True  # the Passkeys switch in Supabase Authentication
 
     # -- setup from the test --------------------------------------------------
-    def add_invite(self, code, role="member", kind="join", user_id=None, label=None):
+    def add_invite(self, code, role="member", kind="join", user_id=None, label=None, lasts=7 * 86400, created_by=None):
         self.invites.append(
             {
                 "id": f"inv-{len(self.invites) + 1}",
@@ -55,9 +77,10 @@ class FakeSupabase:
                 "label": label,
                 "role": role,
                 "user_id": user_id,
+                "created_by": created_by,
                 "used": False,
                 "revoked": False,
-                "expires": time.time() + 7 * 86400,
+                "expires": time.time() + lasts,
                 "created": now_iso(),
             }
         )
@@ -225,30 +248,36 @@ class FakeSupabase:
         h = hashlib.sha256((code or "").encode()).hexdigest()
         return next((i for i in self.invites if i["hash"] == h), None)
 
-    def _invite_problem(self, route, inv):
+    def _invite_problem(self, route, inv, typed=False):
+        what = "That sign-in code" if typed else "This invite link"
         if not inv:
-            return self._problem(route, 404, "invite_not_found", "This invite link isn’t one Longbox knows.")
+            return self._problem(route, 404, "invite_not_found", f"{what} isn’t one Longbox knows.")
         if inv["revoked"]:
-            return self._problem(route, 410, "invite_revoked", "This invite link was withdrawn.")
+            return self._problem(route, 410, "invite_revoked", f"{what} was withdrawn.")
         if inv["used"]:
-            return self._problem(route, 410, "invite_used", "This invite link has already been used.")
-        return self._problem(route, 410, "invite_expired", "This invite link has expired.")
+            return self._problem(route, 410, "invite_used", f"{what} has been used already. Make a new one." if typed else f"{what} has already been used.")
+        return self._problem(route, 410, "invite_expired", f"{what} has expired.")
 
     def _good(self, inv):
         return inv and not inv["used"] and not inv["revoked"] and inv["expires"] > time.time()
 
     def _function(self, route, req, path, body):
         if path == "/health":
-            return self._json(route, 200, {"ok": True, "passkeys": True})
+            return self._json(route, 200, {"ok": True, "passkeys": self.passkeys_on})
+        if path in ("/invite/check", "/invite/accept"):
+            code, typed = read_code(body.get("code"))
+            if not code:
+                return self._problem(route, 400, "invite_not_found", "That isn’t a whole sign-in code or invite link.")
+            body = {**body, "code": code}
         if path == "/invite/check":
             inv = self._invite(body.get("code"))
             if not self._good(inv):
-                return self._invite_problem(route, inv)
+                return self._invite_problem(route, inv, typed)
             return self._json(route, 200, {"kind": inv["kind"], "label": inv["label"], "expiresAt": now_iso(7 * 86400)})
         if path == "/invite/accept":
             inv = self._invite(body.get("code"))
             if not self._good(inv):
-                return self._invite_problem(route, inv)
+                return self._invite_problem(route, inv, typed)
             if inv["kind"] == "join":
                 email = (body.get("email") or "").strip().lower()
                 name = (body.get("name") or "").strip()
@@ -307,11 +336,14 @@ class FakeSupabase:
         if member["role"] != "owner" and not own_link:
             return self._problem(route, 403, "owner_only", "Only the owner of this Longbox can do that.")
         if path == "/invites/create":
-            code = secrets.token_urlsafe(32)
             kind = "recover" if body.get("kind") == "recover" else "join"
-            self.add_invite(code, kind=kind, user_id=body.get("userId") or (user if kind == "recover" else None), label=body.get("label"))
+            # Your own device: a short code to type, for 15 minutes. Someone else: a link.
+            own = kind == "recover" and body.get("userId") in (None, user)
+            code = "".join(secrets.choice(SHORT) for _ in range(8)) if own else secrets.token_urlsafe(32)
+            lasts = 15 * 60 if own else (86400 if kind == "recover" else 7 * 86400)
+            self.add_invite(code, kind=kind, user_id=body.get("userId") or (user if kind == "recover" else None), label=body.get("label"), lasts=lasts, created_by=user)
             inv = self.invites[-1]
-            return self._json(route, 200, {"code": code, "id": inv["id"], "kind": kind, "expiresAt": now_iso(7 * 86400)})
+            return self._json(route, 200, {"code": code, "id": inv["id"], "kind": kind, "expiresAt": now_iso(lasts)})
         if path == "/invites/list":
             names = {uid: m["name"] for uid, m in self.members.items()}
             return self._json(
@@ -328,6 +360,7 @@ class FakeSupabase:
                             "usedAt": now_iso() if i["used"] else None,
                             "usedBy": names.get(i.get("used_by")),
                             "forName": names.get(i["user_id"]),
+                            "own": i["kind"] == "recover" and i["user_id"] is not None and i["user_id"] == i.get("created_by"),
                             "expired": False,
                         }
                         for i in reversed(self.invites)

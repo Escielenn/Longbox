@@ -131,6 +131,22 @@ function UpdateBanner() {
 export function Shell({ children }: { children: ReactNode }) {
   const loc = useLocation();
   const name = loc.route.name;
+  const masthead = useRef<HTMLElement>(null);
+  // The masthead's real height (it wraps onto two rows on a narrow screen), for what sits or lands below it.
+  useEffect(() => {
+    const el = masthead.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--masthead-now', `${Math.round(el.getBoundingClientRect().height)}px`);
+    set();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty('--masthead-now');
+    };
+  }, []);
   useEffect(() => {
     if (justUpdated(useStore.getState().files.length > 0)) {
       toast(`Longbox updated to ${versionLabel()}.`, 'info', { label: 'What’s new', run: openWhatsNew });
@@ -163,7 +179,7 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
-      <header className="masthead">
+      <header className="masthead" ref={masthead}>
         <div className="brand-block">
           <a className="brand" href="#/" aria-label="Longbox home">
             <Mark size={26} />
