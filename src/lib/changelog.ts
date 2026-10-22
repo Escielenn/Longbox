@@ -26,32 +26,26 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    version: '1.6.0-beta.6',
+    version: '1.6.0',
     date: '2026-10-21',
     changes: [
-      'Signing in a new device needs only a sign-in code: make one on a device that’s signed in (Settings, Longbox account, Make a sign-in code) and type it into Longbox on the other one. A code has 8 letters and numbers, works once and lasts 15 minutes, so an iPad’s Home Screen app, which can’t open a link, signs in without the Dropbox app key.',
-      'A new device opens on Sign in to Longbox. Setting up a Longbox of your own with a Dropbox app key is still there, folded away beneath it.',
-      'Accounts work with passkeys switched off in Supabase: joining skips the passkey, and Sign in with a passkey appears once they’re on. Settings tells the owner where to switch them on.',
-      'The You’re all set screen after joining makes a sign-in code for your next device, and an invite link pasted into the sign-in box works too.',
-      'A to Z down the side of Series (in title order), Creators and Characters: tap a letter to jump to it, or slide along the letters to run through the list. A letter with nothing under it lands on the next one; on a keyboard, type a letter to jump.',
-    ],
-  },
-  {
-    version: '1.6.0-beta.5',
-    date: '2026-10-20',
-    changes: [
-      'Longbox accounts: sign in with a passkey (Face ID, Touch ID or your device’s PIN). Your account keeps your Dropbox connection, so a new device, your iPad say, only signs in, with no app key and no connecting Dropbox again.',
-      'Accounts are by invitation. The owner makes invite links in Settings, Longbox account; whoever opens one makes an account, saves a passkey and connects their own Dropbox.',
-      'Settings, Longbox account lists your passkeys, so you can add one on each device or remove one. The owner also sees the people who use this Longbox and their invite links, and can send a sign-in link to someone who lost their passkey, or remove them.',
-      'Your Dropbox refresh token is kept encrypted with your account and never sent to your devices; they get short-lived access tokens instead. Signing out on one device leaves your other devices connected, and taking Dropbox off your account turns the connection off everywhere.',
-      'A device without your passkey (one outside iCloud Keychain or Google Password Manager) signs in with a one-time link you make in Settings, Longbox account, then saves a passkey of its own.',
-      'A device connected to Dropbox itself keeps working as before, and Settings offers to keep its connection with your account.',
-    ],
-  },
-  {
-    version: '1.6.0-beta.4',
-    date: '2026-10-20',
-    changes: [
+      {
+        heading: 'Longbox accounts',
+        changes: [
+          'Longbox accounts: sign in on any device and your library, your reading and your Dropbox come with you. Your account keeps your Dropbox connection, so a new device, your iPad say, never asks for the Dropbox app key or connects to Dropbox again.',
+          'A new device signs in with a sign-in code: make one in Settings, Longbox account (or on the screen after you join) and type it into Longbox on the other device. A code has 8 letters and numbers, works once and lasts 15 minutes, so an iPad’s Home Screen app, which can’t open a link, signs in too. Where passkeys are switched on, Face ID, Touch ID or your device’s PIN signs you in as well.',
+          'Accounts are by invitation. The owner makes invite links in Settings, Longbox account; whoever opens one makes an account and connects their own Dropbox. The owner also sees the people who use this Longbox and their links, and can send someone a sign-in link or remove them.',
+          'Your Dropbox refresh token is kept encrypted with your account and never sent to your devices, which get short-lived access tokens instead. Signing out on one device leaves your other devices connected, and taking Dropbox off your account turns the connection off everywhere.',
+          'A new device opens on Sign in to Longbox, with setting up a Longbox of your own (a Dropbox app key) folded away beneath it. A device connected to Dropbox itself keeps working as before, and Settings offers to keep its connection with your account.',
+        ],
+      },
+      {
+        heading: 'Finding your way',
+        changes: [
+          'A to Z down the side of Series (in title order), Creators and Characters: tap a letter to jump to it, or slide along the letters to run through the list. A letter with nothing under it lands on the next one; on a keyboard, type a letter to jump.',
+          'Press ? for every keyboard shortcut, in the library and in the reader. In the reader, type a page number and press Enter to go straight to it.',
+        ],
+      },
       {
         heading: 'More kinds of comic',
         changes: [
@@ -67,21 +61,6 @@ export const CHANGELOG: ChangelogEntry[] = [
           'From this version Longbox notes how many pages you read each day. Before it, pages count each finished issue whole.',
         ],
       },
-    ],
-  },
-  {
-    version: '1.6.0-beta.3',
-    date: '2026-10-20',
-    changes: [
-      'Settings, Dropbox explains what another device needs. Until the Dropbox app key is built into Longbox, each new device asks for it, so Settings shows the key with a Copy button and how to build it in once; after that a new device only needs Connect Dropbox.',
-      'On an iPad or iPhone, Longbox suggests adding it to the Home Screen: Safari clears a website’s data after a week without a visit, which signs Longbox out of Dropbox, while a Home Screen app keeps its own.',
-      'Longbox asks the browser to keep its data (your library and your Dropbox sign-in) rather than clear it to free space.',
-    ],
-  },
-  {
-    version: '1.6.0-beta.2',
-    date: '2026-10-19',
-    changes: [
       {
         heading: 'Backups',
         changes: [
@@ -91,35 +70,19 @@ export const CHANGELOG: ChangelogEntry[] = [
         ],
       },
       {
-        heading: 'Saving',
+        heading: 'Saving and your devices',
         changes: [
           'What Longbox learns about your comics is kept in 17 small files instead of one big metadata.json, so a change saves only its own part. A device still on 1.5 keeps working from the old file until it updates, and what it learns is merged in.',
-        ],
-      },
-    ],
-  },
-  {
-    version: '1.6.0-beta.1',
-    date: '2026-10-19',
-    changes: [
-      {
-        heading: 'Keyboard',
-        changes: [
-          'Press ? for every keyboard shortcut, in the library and in the reader. In the reader, type a page number and press Enter to go straight to it.',
+          'metadata.json no longer grows forever: what Longbox learned about a comic (its tags, page count and any cover you chose) goes a month after the file leaves your folders. A file that comes back sooner keeps all of it.',
+          'Settings, Dropbox says how big Longbox’s files there are, and warns long before metadata.json nears the 150 MB Dropbox takes from Longbox.',
+          'On an iPad or iPhone, Longbox suggests adding it to the Home Screen, since Safari clears a website’s data after a week without a visit while a Home Screen app keeps its own. Longbox also asks the browser to keep its data rather than clear it to free space.',
         ],
       },
       {
-        heading: 'Covers and file names',
+        heading: 'Covers, names and help',
         changes: [
           'A CBR that keeps its cover after its pages gets the right cover once you open it: the first page replaces a quick cover made from another one, on your other devices too. A cover you chose stays.',
           'A file named like “Saga 054.jpg.cbz” files as Saga #54: an image or archive ending left inside a name is dropped.',
-        ],
-      },
-      {
-        heading: 'Settings and Dropbox',
-        changes: [
-          'metadata.json no longer grows forever: what Longbox learned about a comic (its tags, page count and any cover you chose) goes a month after the file leaves your folders. A file that comes back sooner keeps all of it.',
-          'Settings, Dropbox says how big Longbox’s files there are, and warns long before metadata.json nears the 150 MB Dropbox takes from Longbox.',
           'Copy diagnostics also counts reading lists and offline downloads, and gives the size of each of Longbox’s files in Dropbox.',
           'What’s new puts a big release’s notes under a few headings, like these.',
         ],
