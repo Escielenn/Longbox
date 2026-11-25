@@ -6,6 +6,7 @@ import { parseComicFilename, parseSeriesFolder } from '../lib/parseFilename';
 import { useStore } from '../store/store';
 import { Icon } from './Icon';
 import { Modal } from './Modal';
+import { canSaveToFile, saveDetailsWithToasts } from './saveToFiles';
 import { toast } from './Toast';
 
 /** Correct what Longbox guessed about one comic. Corrections sync to every device. */
@@ -37,7 +38,19 @@ export function EditComicDialog({ comic, onClose }: { comic: Comic; onClose: () 
     const patch = editPatch(initial, { series, number, volumeYear, title, publisher, creators });
     if (Object.keys(patch).length) {
       patchComicOverrides([comic.id], patch);
-      toast('Saved');
+      toast(
+        'Saved',
+        'info',
+        canSaveToFile(comic)
+          ? {
+              label: 'Save into the file too',
+              run: () => {
+                const now = useStore.getState().library.byId.get(comic.id);
+                if (now) void saveDetailsWithToasts([now]);
+              },
+            }
+          : undefined,
+      );
     }
     onClose();
   };

@@ -232,6 +232,38 @@ export class DropboxClient {
     return (await res.json()) as DbxFileMetadata;
   }
 
+  /**
+   * Upload a file of any size: in one request up to 140 MB (Dropbox takes at
+   * most 150 MB that way), otherwise in 64 MB pieces through an upload
+   * session. `mode` works as for upload.
+   */
+  async uploadFile(path: string, data: Uint8Array, mode: 'overwrite' | 'add' | { rev: string } = 'overwrite'): Promise<DbxFileMetadata> {
+    const SINGLE = 140 * 1024 * 1024;
+    const CHUNK = 64 * 1024 * 1024;
+    if (data.byteLength <= SINGLE) return this.upload(path, data, mode);
+    const content = (endpoint: string, args: unknown, body: Uint8Array) =>
+      this.send((token) =>
+        fetch(`${CONTENT}/${endpoint}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': httpHeaderSafeJson(args) },
+          body: new Blob([body as BlobPart]),
+        }),
+      );
+    const started = (await (await content('files/upload_session/start', { close: false }, data.subarray(0, CHUNK))).json()) as { session_id: string };
+    let offset = CHUNK;
+    while (data.byteLength - offset > CHUNK) {
+      await content('files/upload_session/append_v2', { cursor: { session_id: started.session_id, offset }, close: false }, data.subarray(offset, offset + CHUNK));
+      offset += CHUNK;
+    }
+    const modeArg = typeof mode === 'string' ? mode : { '.tag': 'update', update: mode.rev };
+    const res = await content(
+      'files/upload_session/finish',
+      { cursor: { session_id: started.session_id, offset }, commit: { path, mode: modeArg, autorename: false, mute: true, strict_conflict: true } },
+      data.subarray(offset),
+    );
+    return (await res.json()) as DbxFileMetadata;
+  }
+
   async getMetadata(path: string): Promise<DbxMetadata | null> {
     try {
       return await this.rpc<DbxMetadata>('files/get_metadata', { path });

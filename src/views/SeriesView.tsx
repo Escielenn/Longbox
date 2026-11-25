@@ -8,6 +8,7 @@ import { openAddToList, openMoveToSeries, openPrintCopies } from '../components/
 import { GapTile, IssueTile, dropboxWebUrl } from '../components/IssueTile';
 import { MatchDialog } from '../components/MatchDialog';
 import { useOffline } from '../components/OfflineControls';
+import { pendingTags, saveDetailsWithToasts } from '../components/saveToFiles';
 import { Menu } from '../components/Menu';
 import { RenameSeriesDialog } from '../components/RenameSeriesDialog';
 import { ChecklistLegend, RunChecklist } from '../components/RunChecklist';
@@ -246,6 +247,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const letter = (sortableName(series.name).match(/[a-z0-9]/i)?.[0] ?? '#').toUpperCase();
   const cast = seriesCast(series);
   const lookupIds = series.cv ? series.comics.filter((c) => c.cvIssueId && !c.cvDetail).map((c) => c.cvIssueId!) : [];
+  const toSave = pendingTags(series.comics);
   const reading = action.comic.status === 'reading' && action.comic.reading ? `, page ${action.comic.reading.page + 1}` : '';
 
   return (
@@ -410,6 +412,18 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                       ]
                     : []),
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
+                  ...(toSave.length
+                    ? [
+                        {
+                          label: `Save details into ${plural(toSave.length, 'file')}`,
+                          icon: 'download' as const,
+                          onSelect: () => {
+                            if (toSave.length > 1 && !window.confirm(`Write Longbox’s details into the ComicInfo.xml of ${plural(toSave.length, 'CBZ file')} in Dropbox, so other comic apps see them? The pages stay as they are.`)) return;
+                            void saveDetailsWithToasts(toSave.map((x) => x.comic));
+                          },
+                        },
+                      ]
+                    : []),
                   { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
                   { label: 'Add the series to a reading list', icon: 'list', onSelect: () => openAddToList(series.comics, series.name) },
                   ...(offline.item ? [offline.item] : []),
