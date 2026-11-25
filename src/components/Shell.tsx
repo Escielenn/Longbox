@@ -11,7 +11,7 @@ import { openShortcuts, openWhatsNew } from './IssueSheet';
 import { toast } from './Toast';
 
 const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['name'][] }> = [
-  { route: { name: 'home' }, label: 'Reading', icon: 'book', match: ['home', 'stats'] },
+  { route: { name: 'home' }, label: 'Reading', icon: 'book', match: ['home', 'stats', 'new'] },
   { route: { name: 'series' }, label: 'Series', icon: 'grid', match: ['series', 'seriesDetail', 'match'] },
   { route: { name: 'storylines' }, label: 'Storylines', icon: 'storyline', match: ['storylines', 'storylineDetail', 'lists', 'listDetail'] },
   { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail', 'characters', 'characterDetail'] },

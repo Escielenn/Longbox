@@ -26,6 +26,11 @@ describe('parseHash', () => {
     expect(parseHash('#/join').route).toEqual({ name: 'join', code: '' });
   });
 
+  it('knows the new issues page', () => {
+    expect(parseHash('#/new').route).toEqual({ name: 'new' });
+    expect(routeHref({ name: 'new' })).toBe('#/new');
+  });
+
   it('knows the reading stats page (F9)', () => {
     expect(parseHash('#/stats').route).toEqual({ name: 'stats' });
     expect(routeHref({ name: 'stats' })).toBe('#/stats');

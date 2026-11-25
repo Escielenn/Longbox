@@ -20,7 +20,7 @@ import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { describeMissing, type RunCell } from '../lib/gaps';
 import { creatorKey, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
-import { openReader, routeHref } from '../router';
+import { navigate, openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
@@ -355,6 +355,21 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   Mark all unread
                 </button>
               )}
+              {series.cvId ? (
+                <button
+                  type="button"
+                  className="button"
+                  aria-pressed={!!series.override?.follow}
+                  onClick={() => {
+                    const follow = !series.override?.follow;
+                    setSeriesOverride(series.key, { follow: follow || undefined });
+                    toast(follow ? `Following ${series.name}: its new issues show under New issues` : `Stopped following ${series.name}`, 'info', follow ? { label: 'New issues', run: () => navigate({ name: 'new' }) } : undefined);
+                  }}
+                >
+                  <Icon name={series.override?.follow ? 'check' : 'plus'} size={18} />
+                  {series.override?.follow ? 'Following' : 'Follow'}
+                </button>
+              ) : null}
               <Menu
                 label="More series options"
                 items={[
