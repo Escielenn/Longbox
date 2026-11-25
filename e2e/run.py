@@ -979,7 +979,7 @@ def main():
         def _():
             page.goto(BASE + "#/settings")
             about = page.locator(".settings-section", has=page.get_by_role("heading", name="About"))
-            expect(about).to_contain_text(re.compile(r"Longbox 1\.6"))
+            expect(about).to_contain_text(re.compile(r"Longbox 1\.7"))
             about.get_by_role("button", name="What’s new").click()
             news = page.get_by_role("dialog", name=re.compile(r"What’s new in Longbox"))
             expect(news.locator(".whats-new-list li").first).to_be_visible()
@@ -992,11 +992,13 @@ def main():
             before = len(r.cv.calls)
             section.get_by_role("button", name="Test ComicVine").click()
             items = section.locator(".self-test-item")
-            expect(items).to_have_count(5)
+            expect(items).to_have_count(6)
             expect(section.locator(".self-test-item.is-running")).to_have_count(0, timeout=15000)
             # Key, the cast and creators (under character_credits and person_credits), issues by id, and
             # storylines by name (through ComicVine's list of them; its search finds none) all work.
-            expect(section.locator(".self-test-item.is-ok")).to_have_count(4)
+            # And so does finding a series' issues by on-sale date (New issues).
+            expect(section.locator(".self-test-item.is-ok")).to_have_count(5)
+            expect(items.nth(5)).to_contain_text("2 issues from the last year came back, newest first.")
             expect(items.nth(1)).to_contain_text("5 characters and 2 creators came back")
             expect(items.nth(3)).to_contain_text("ComicVine’s list of storylines has 1 by that name, where Longbox looks first. Its search found none.")
             expect(items.nth(4)).to_contain_text(re.compile(r"Longbox (keeps ComicVine’s order|sorts by cover date)"))
