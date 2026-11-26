@@ -26,6 +26,7 @@ type StateActions = Pick<
   | 'mergePublishers'
   | 'separatePublishers'
   | 'setSeriesOverride'
+  | 'setSeriesOverrides'
   | 'setSettings'
   | 'settleReading'
 >;
@@ -175,6 +176,16 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         const prev = s.seriesOverrides[key];
         const next: SeriesOverride = patch == null ? { updatedAt: Date.now() } : { ...prev, ...patch, updatedAt: Date.now() };
         return { ...s, seriesOverrides: { ...s.seriesOverrides, [key]: next } };
+      });
+    },
+
+    setSeriesOverrides(keys, patch) {
+      if (!keys.length) return;
+      const now = Date.now();
+      updateState((s) => {
+        const seriesOverrides = { ...s.seriesOverrides };
+        for (const key of keys) seriesOverrides[key] = { ...seriesOverrides[key], ...patch, updatedAt: now };
+        return { ...s, seriesOverrides };
       });
     },
 

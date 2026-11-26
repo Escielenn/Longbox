@@ -65,7 +65,7 @@ export function SeriesCard({
 
   return (
     <a id={anchor} className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
-      <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} />
+      <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} prefer={series.cover.preferCvCover} />
       <div className="series-card-body">
         <Title className="series-card-title">{series.name}</Title>
         <p className="series-card-meta">

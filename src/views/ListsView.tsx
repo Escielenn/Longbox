@@ -33,7 +33,7 @@ function ListCard({ list }: { list: ReadingListView }) {
           {covers.length ? (
             covers.map((c) => (
               <span key={c.id} className="storyline-cover">
-                <Cover file={c.file} title={c.seriesName} number={issueLabel(c)} fallback={c.cvCover} />
+                <Cover file={c.file} title={c.seriesName} number={issueLabel(c)} fallback={c.cvCover} prefer={c.preferCvCover} />
               </span>
             ))
           ) : (

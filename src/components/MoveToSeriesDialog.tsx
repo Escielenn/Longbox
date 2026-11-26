@@ -77,7 +77,7 @@ export function MoveToSeriesDialog({ comicIds, onClose }: { comicIds: string[]; 
           {options.map((s) => (
             <li key={s.key}>
               <button type="button" className="move-option" onClick={() => pick(s)}>
-                <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} />
+                <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} prefer={s.cover.preferCvCover} />
                 <span className="move-option-text">
                   <strong>{s.name}</strong>
                   <span className="muted">{[s.volumeLabel, s.publisher, plural(s.comics.length, 'issue')].filter(Boolean).join(' · ')}</span>

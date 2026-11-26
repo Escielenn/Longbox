@@ -68,7 +68,7 @@ export function DuplicatesDialog({ onClose }: { onClose: () => void }) {
                     {g.series.map((s) => (
                       <label key={s.key} className={`dup-choice${s === target ? ' is-kept' : ''}`}>
                         <input type="radio" name={g.id} checked={s === target} onChange={() => setKeep({ ...keep, [g.id]: s.key })} />
-                        <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} />
+                        <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} prefer={s.cover.preferCvCover} />
                         <span className="dup-text">
                           <strong>{seriesTitle(s)}</strong>
                           <span className="muted">{[s.publisher, range(s)].filter(Boolean).join(' · ')}</span>

@@ -44,6 +44,8 @@ export interface LocalSettings {
   offlineMB: number;
   shareCovers: boolean;
   reader: ReaderPrefs;
+  /** Your Metron sign-in, for each issue's credits. Kept on this device only, never in Dropbox. */
+  metron?: { user: string; password: string };
 }
 
 export interface ScanStatus {
@@ -139,6 +141,8 @@ export interface StoreActions {
   /** Undo a merge: let these publisher keys show under their own names again. */
   separatePublishers(keys: string[]): void;
   setSeriesOverride(key: string, patch: Partial<Omit<SeriesOverride, 'updatedAt'>> | null): void;
+  /** The same change to many series at once, in one rebuild. */
+  setSeriesOverrides(keys: string[], patch: Partial<Omit<SeriesOverride, 'updatedAt'>>): void;
   setSettings(patch: Partial<Omit<SyncedSettings, 'updatedAt'>>): void;
   setLocal(patch: Partial<LocalSettings>): void;
   setReaderPrefs(patch: Partial<ReaderPrefs>): void;

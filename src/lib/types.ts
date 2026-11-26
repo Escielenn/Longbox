@@ -39,6 +39,18 @@ export interface ComicMeta {
   coverFrom?: string;
   /** When opening the comic put its cover right: a device whose copy of the cover is older fetches the new one. */
   coverAt?: number;
+  /** Who worked on the issue, from Metron. Merges on its own `at`, apart from what was learned from the file. */
+  metron?: MetronCredits;
+}
+
+/** An issue's credits from Metron (metron.cloud). */
+export interface MetronCredits {
+  /** Metron's issue id. */
+  id: number;
+  creators: Creators;
+  /** Story arcs Metron puts the issue in, by name. */
+  arcs?: string[];
+  at: number;
 }
 
 export interface ReadingRecord {
@@ -85,6 +97,8 @@ export interface SeriesOverride {
   manga?: boolean;
   /** You follow the series: its new issues show under New issues (it needs a ComicVine match). */
   follow?: boolean;
+  /** Show ComicVine's official cover for your issues instead of each file's first page (a cover you chose still wins). */
+  officialCovers?: boolean;
   updatedAt: number;
 }
 

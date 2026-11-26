@@ -6128,3 +6128,83 @@ a.order-title:hover {
   color: var(--ink-2);
   max-width: 62ch;
 }
+
+/* ---------- Shopping for missing issues ---------- */
+
+.sheet-shop,
+.gap-shop {
+  font-size: 13px;
+  color: var(--ink-3);
+}
+
+/* ---------- Official covers (Settings) ---------- */
+
+.official-covers {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.official-covers h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* ---------- Suggested storylines ---------- */
+
+.storyline-suggestions {
+  margin-bottom: 28px;
+}
+
+.suggestion-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.suggestion-kind {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ballpoint);
+}
+
+.suggestion-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-title:hover {
+  text-decoration: underline;
+}
+
+.suggestion .muted {
+  font-size: 13.5px;
+}
+
+.suggestion .button-row {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}

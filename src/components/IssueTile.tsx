@@ -43,7 +43,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
     <article className={`issue status-${comic.status}`}>
       <button type="button" className="issue-open" onClick={() => openReader(comic.id)} aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.seriesName} ${label}`}>
         <span className="issue-mat">
-          <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} fallback={comic.cvCover} />
+          <Cover file={comic.file} title={comic.seriesName} number={label} priority={priority} fallback={comic.cvCover} prefer={comic.preferCvCover} />
           <Ribbon count={comic.bookmarks.length} />
           {comic.status === 'reading' ? (
             <span className="issue-progress" title={`${pct}% read`}>

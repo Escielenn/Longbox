@@ -93,7 +93,7 @@ function ComicRow({ n, comic, context, edit, look }: { n: number; comic: Comic; 
         {n}
       </span>
       <button type="button" className="order-cover" onClick={() => openReader(comic.id, undefined, context)} aria-label={`${verb} ${comic.label}`}>
-        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} fallback={comic.cvCover} />
+        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} fallback={comic.cvCover} prefer={comic.preferCvCover} />
       </button>
       <span className="order-body">
         <a className="order-title" href={routeHref({ name: 'seriesDetail', key: comic.seriesKey })}>

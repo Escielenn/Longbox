@@ -56,6 +56,8 @@ export interface Comic {
   bookmarks: Bookmark[];
   /** ComicVine's cover for this issue, when the series is matched (a fallback for files that can't give one). */
   cvCover: string | null;
+  /** Show cvCover in place of the file's own cover: the series is set to official covers, and you haven't chosen one yourself. */
+  preferCvCover: boolean;
   /** ComicVine's id for this issue: from the matched series, or else from the file's own tags. */
   cvIssueId: number | null;
   /** ComicVine's id for this issue as ComicTagger or Mylar wrote it into the file's tags. */
@@ -393,7 +395,8 @@ export function buildLibrary(input: LibraryInput): Library {
       const ik = comicIssueKey({ number: i.number, numberValue: i.numberValue, id: i.file.id });
       const note = newer(seriesNotes?.get(ik), notesByFile.get(i.file.id));
       const { status, progress } = statusOf(rec, note);
-      const creators: Creators = { ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
+      // Metron's credits fill in; the file's own tags and your edits come first.
+      const creators: Creators = { ...(input.meta[i.file.hash]?.metron?.creators ?? {}), ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
       const publisher = resolvePublisher(i.override?.publisher ?? i.info?.publisher);
       const label = i.number != null ? `${displayName} #${i.number}` : displayName;
       const taggedCvId = taggedCvIssueId(i.info);
@@ -428,6 +431,7 @@ export function buildLibrary(input: LibraryInput): Library {
         print: !!note?.print,
         bookmarks: bookmarksByFile.get(i.file.id) ?? [],
         cvCover: i.number != null ? (cvCovers?.[ik] ?? null) : null,
+        preferCvCover: !!so?.officialCovers && i.number != null && !!cvCovers?.[ik] && !input.meta[i.file.hash]?.customCover,
         cvIssueId,
         taggedCvId,
         cvDetail,

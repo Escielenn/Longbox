@@ -377,6 +377,10 @@ export function mergeComicMeta(a: ComicMeta | undefined, b: ComicMeta): ComicMet
     out.coverFrom = fixed.coverFrom;
   } else if (out.coverFrom == null && other.coverFrom != null) out.coverFrom = other.coverFrom;
   if (out.coverFrom == null) delete out.coverFrom;
+  // Credits from Metron: the more recently fetched.
+  const credits = (b.metron?.at ?? 0) > (a.metron?.at ?? 0) ? b.metron : a.metron;
+  if (credits) out.metron = credits;
+  else delete out.metron;
   return out;
 }
 
