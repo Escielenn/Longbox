@@ -22,6 +22,8 @@ import { describeMissing, type RunCell } from '../lib/gaps';
 import { creatorKey, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
 import { navigate, openReader, routeHref } from '../router';
+import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
+import { creditsSummary } from './settings/MetronSection';
 import { useStore } from '../store/store';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
@@ -180,6 +182,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const items = useMemo(() => (series ? gridItems(series) : []), [series]);
   const cvKey = useStore((s) => s.state.settings.comicvineKey);
   const loadCvCovers = useStore((s) => s.loadCvCovers);
+  const metronOn = useStore((s) => !!s.local.metron);
   const refreshCvVolume = useStore((s) => s.refreshCvVolume);
   const ensureCvDetails = useStore((s) => s.ensureCvDetails);
   const allStorylines = useStore((s) => s.library.storylines);
@@ -378,6 +381,26 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   { label: 'Note print copies', icon: 'print', onSelect: () => openPrintCopies(series.key) },
                   { label: 'Set the run', icon: 'gaps', onSelect: () => setDialog('run') },
                   { label: series.cv ? 'Change ComicVine match' : 'Match on ComicVine', icon: 'link', onSelect: () => setDialog('match') },
+                  ...(series.cv && metronOn
+                    ? [
+                        {
+                          label: 'Fill in credits from Metron',
+                          icon: 'users' as const,
+                          onSelect: () => {
+                            const n = creditsToFill([series.key]).issues;
+                            if (!n) {
+                              toast('Every issue here already has its credits from Metron');
+                              return;
+                            }
+                            toast(`Looking up credits for ${plural(n, 'issue')} on Metron`);
+                            fillMetronCredits([series.key]).then(
+                              (p) => toast(creditsSummary(p), p.error ? 'error' : 'info'),
+                              (err) => toast((err as Error).message, 'error'),
+                            );
+                          },
+                        },
+                      ]
+                    : []),
                   ...(series.cv
                     ? [
                         {

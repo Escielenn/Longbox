@@ -44,6 +44,8 @@ export interface LocalSettings {
   offlineMB: number;
   shareCovers: boolean;
   reader: ReaderPrefs;
+  /** Your Metron sign-in, for each issue's credits. Kept on this device only, never in Dropbox. */
+  metron?: { user: string; password: string };
 }
 
 export interface ScanStatus {

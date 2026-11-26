@@ -15,6 +15,7 @@ import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/sto
 import { BackupsSection } from './settings/BackupsSection';
 import { ComicVineSelfTest } from './settings/ComicVineSelfTest';
 import { CoversSection } from './settings/CoversSection';
+import { MetronSection } from './settings/MetronSection';
 import { IssueDetails } from './settings/IssueDetails';
 import { OfflineSection } from './settings/OfflineSection';
 import { OtherDevices } from './settings/OtherDevices';
@@ -227,6 +228,8 @@ export function SettingsView() {
         ) : null}
         <ComicVineSelfTest />
       </Section>
+
+      <MetronSection />
 
       <Section title="Issue details" description="What each issue is about, who’s in it and the storylines it’s part of, from ComicVine, for series you’ve matched.">
         <IssueDetails />

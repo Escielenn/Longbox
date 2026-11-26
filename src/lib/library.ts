@@ -395,7 +395,8 @@ export function buildLibrary(input: LibraryInput): Library {
       const ik = comicIssueKey({ number: i.number, numberValue: i.numberValue, id: i.file.id });
       const note = newer(seriesNotes?.get(ik), notesByFile.get(i.file.id));
       const { status, progress } = statusOf(rec, note);
-      const creators: Creators = { ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
+      // Metron's credits fill in; the file's own tags and your edits come first.
+      const creators: Creators = { ...(input.meta[i.file.hash]?.metron?.creators ?? {}), ...(i.info?.creators ?? {}), ...(i.override?.creators ?? {}) };
       const publisher = resolvePublisher(i.override?.publisher ?? i.info?.publisher);
       const label = i.number != null ? `${displayName} #${i.number}` : displayName;
       const taggedCvId = taggedCvIssueId(i.info);
