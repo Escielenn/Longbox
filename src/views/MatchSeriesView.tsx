@@ -203,7 +203,7 @@ export function MatchSeriesView() {
                 <li key={s.key} className="match-row">
                   <a className="match-series" href={routeHref({ name: 'seriesDetail', key: s.key })}>
                     <span className="match-thumb" aria-hidden="true">
-                      <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} />
+                      <Cover file={s.cover.file} title={s.name} number={issueLabel(s.cover)} fallback={s.cover.cvCover} prefer={s.cover.preferCvCover} />
                     </span>
                     <span className="match-text">
                       <strong>{s.name}</strong>

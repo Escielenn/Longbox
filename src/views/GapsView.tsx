@@ -11,6 +11,7 @@ import { naturalCompare } from '../lib/naturalSort';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
 import { saveBlob, toCsv } from '../lib/saveFile';
+import { SHOP_NAME, shopCollectedUrl, shopIssueUrl } from '../lib/shop';
 
 type SortKey = 'complete' | 'fewest' | 'most' | 'name';
 type FilterKey = 'all' | 'close' | 'few';
@@ -239,6 +240,17 @@ export function GapsView() {
                 <p className="gap-missing">
                   {s.run.wanted.length ? <span className="is-wanted">Wanted {describeMissing(s.run.wanted, 12)}</span> : null}
                   {!skipPrint && s.run.printOnly.length ? <span className="is-print">In print {describeMissing(s.run.printOnly, 8)}</span> : null}
+                  {s.run.wanted.length ? (
+                    <span className="gap-shop">
+                      <a className="text-link" href={shopIssueUrl(s.name, null)} target="_blank" rel="noopener noreferrer">
+                        Shop at {SHOP_NAME}
+                      </a>
+                      {' · '}
+                      <a className="text-link" href={shopCollectedUrl(s.name)} target="_blank" rel="noopener noreferrer">
+                        collected editions
+                      </a>
+                    </span>
+                  ) : null}
                 </p>
                 <button
                   type="button"

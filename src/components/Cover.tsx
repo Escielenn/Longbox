@@ -12,6 +12,7 @@ export function Cover({
   number,
   priority = 0,
   fallback,
+  prefer = false,
 }: {
   file: FileEntry;
   title: string;
@@ -19,10 +20,13 @@ export function Cover({
   priority?: number;
   /** An image to use if the file can't give a cover (ComicVine's, when the series is matched). */
   fallback?: string | null;
+  /** Show the fallback first (official covers), and the file's own cover only if it won't load (offline, say). */
+  prefer?: boolean;
 }) {
   const { ref, url, failed } = useCover(file, priority);
   const [broken, setBroken] = useState<string | null>(null);
-  const shown = url ?? (failed && fallback && fallback !== broken ? fallback : null);
+  const official = prefer && fallback && fallback !== broken ? fallback : null;
+  const shown = official ?? url ?? (failed && fallback && fallback !== broken ? fallback : null);
   return (
     <div className={`cover${shown ? ' has-image' : ''}`} ref={ref as React.RefObject<HTMLDivElement>}>
       {shown ? (

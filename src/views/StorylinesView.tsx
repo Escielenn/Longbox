@@ -5,7 +5,9 @@ import { Icon } from '../components/Icon';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { issueLabel, plural } from '../lib/format';
 import type { ComicEntry, Storyline } from '../lib/library';
-import { routeHref } from '../router';
+import { openReader, routeHref } from '../router';
+import { suggestStorylines, type StorylineSuggestion } from '../lib/suggestStorylines';
+import { toast } from '../components/Toast';
 import { useStore } from '../store/store';
 
 type Show = 'all' | 'missing' | 'unread';
@@ -49,7 +51,7 @@ function StorylineCard({ storyline: st }: { storyline: Storyline }) {
           {covers.length ? (
             covers.map((c) => (
               <span key={c.id} className="storyline-cover">
-                <Cover file={c.file} title={c.seriesName} number={issueLabel(c)} fallback={c.cvCover} />
+                <Cover file={c.file} title={c.seriesName} number={issueLabel(c)} fallback={c.cvCover} prefer={c.preferCvCover} />
               </span>
             ))
           ) : st.image ? (
@@ -80,11 +82,67 @@ function StorylineCard({ storyline: st }: { storyline: Storyline }) {
   );
 }
 
+const SUGGESTION_LABEL: Record<StorylineSuggestion['kind'], string> = {
+  continue: 'Pick up',
+  ready: 'Ready to read',
+  add: 'Fill in',
+  tagged: 'Read together',
+};
+
+function SuggestedStorylines({ suggestions }: { suggestions: StorylineSuggestion[] }) {
+  const addStoryline = useStore((s) => s.addStoryline);
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const [adding, setAdding] = useState<number | null>(null);
+  if (!suggestions.length) return null;
+  return (
+    <section className="storyline-suggestions" aria-labelledby="storyline-suggestions-title">
+      <div className="section-head">
+        <h2 id="storyline-suggestions-title">Suggested for you</h2>
+      </div>
+      <ul className="suggestion-list">
+        {suggestions.map(({ storyline: st, kind, reason, next }) => (
+          <li key={st.key} className="suggestion">
+            <span className="suggestion-kind">{SUGGESTION_LABEL[kind]}</span>
+            <a className="suggestion-title" href={routeHref({ name: 'storylineDetail', key: st.key })}>
+              {st.name}
+            </a>
+            <span className="muted">{reason}</span>
+            <span className="button-row">
+              {next ? (
+                <button type="button" className="button button-small" onClick={() => openReader(next.comic.id)}>
+                  <Icon name="play" size={16} /> Read {issueLabel(next.comic) ? `${next.comic.seriesName} ${issueLabel(next.comic)}` : next.comic.seriesName}
+                </button>
+              ) : null}
+              {kind === 'add' && st.cvId != null && cvKey ? (
+                <button
+                  type="button"
+                  className="button button-small"
+                  disabled={adding === st.cvId}
+                  onClick={() => {
+                    setAdding(st.cvId);
+                    addStoryline(st.cvId!).then(
+                      (arc) => toast(`Added ${arc.name}: ${plural(arc.issues.length, 'issue')} in reading order`),
+                      (err) => toast((err as Error).message, 'error'),
+                    ).finally(() => setAdding(null));
+                  }}
+                >
+                  <Icon name="plus" size={16} /> {adding === st.cvId ? 'Adding' : 'Add the whole storyline'}
+                </button>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function StorylinesView() {
   const storylines = useStore((s) => s.library.storylines);
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
   const [show, setShow] = useState<Show>('all');
+  const suggestions = useMemo(() => suggestStorylines(storylines), [storylines]);
 
   const shown = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -125,6 +183,7 @@ export function StorylinesView() {
         </EmptyState>
       ) : (
         <>
+          <SuggestedStorylines suggestions={suggestions} />
           <div className="toolbar">
             <div className="segmented" role="radiogroup" aria-label="Show">
               {(

@@ -1182,6 +1182,16 @@ export const useStore = create<Store>()((set, get) => {
       });
     },
 
+    setSeriesOverrides(keys, patch) {
+      if (!keys.length) return;
+      const now = Date.now();
+      updateState((s) => {
+        const seriesOverrides = { ...s.seriesOverrides };
+        for (const key of keys) seriesOverrides[key] = { ...seriesOverrides[key], ...patch, updatedAt: now };
+        return { ...s, seriesOverrides };
+      });
+    },
+
     setSettings(patch) {
       const now = Date.now();
       updateState((s) => {

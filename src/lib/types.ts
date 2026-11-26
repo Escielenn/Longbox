@@ -85,6 +85,8 @@ export interface SeriesOverride {
   manga?: boolean;
   /** You follow the series: its new issues show under New issues (it needs a ComicVine match). */
   follow?: boolean;
+  /** Show ComicVine's official cover for your issues instead of each file's first page (a cover you chose still wins). */
+  officialCovers?: boolean;
   updatedAt: number;
 }
 

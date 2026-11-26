@@ -73,7 +73,7 @@ function Highlight({ kicker, finish, rated = false }: { kicker: string; finish: 
     <li className="stats-highlight">
       <button type="button" className="stats-highlight-open" onClick={() => openIssueSheet({ kind: 'comic', id: c.id })}>
         <span className="stats-highlight-cover">
-          <Cover file={c.file} title={c.seriesName} number={label} fallback={c.cvCover} />
+          <Cover file={c.file} title={c.seriesName} number={label} fallback={c.cvCover} prefer={c.preferCvCover} />
         </span>
         <span className="stats-highlight-text">
           <span className="kicker">{kicker}</span>

@@ -10,6 +10,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { CREATOR_ROLES } from '../lib/comicInfo';
 import { clearCustomCover, setCustomCover } from '../lib/covers';
+import { SHOP_NAME, shopCollectedUrl, shopIssueUrl } from '../lib/shop';
 import { DropboxError } from '../lib/dropbox/api';
 import { coverDate, issueLabel, plural } from '../lib/format';
 import { lookUpIssue } from '../lib/cvDetails';
@@ -373,7 +374,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
       <div className="sheet-head">
         {shown ? (
           <div className="sheet-cover">
-            <Cover file={shown.file} title={series.name} number={issueLabel(shown)} priority={20} fallback={shown.cvCover} />
+            <Cover file={shown.file} title={series.name} number={issueLabel(shown)} priority={20} fallback={shown.cvCover} prefer={shown.preferCvCover} />
           </div>
         ) : (
           <div className={`sheet-cover sheet-cover-missing${print ? ' is-print' : ''}${gapCover ? ' has-cover' : ''}`} aria-hidden="true">
@@ -388,6 +389,18 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
           <EditableTitle comic={shown} fallback={`${series.name} ${title}`} />
           {creators ? <p className="muted">{creators}</p> : null}
           {!shown ? <p className={`sheet-status${print ? '' : ' is-wanted'}`}>{print ? 'Print copy only. Not in your Dropbox.' : 'Wanted. Not in your Dropbox.'}</p> : null}
+          {!shown && target.kind === 'gap' ? (
+            <p className="sheet-shop">
+              Buy at {SHOP_NAME}:{' '}
+              <a className="text-link" href={shopIssueUrl(series.name, target.label)} target="_blank" rel="noopener noreferrer">
+                this issue
+              </a>
+              {' · '}
+              <a className="text-link" href={shopCollectedUrl(series.name)} target="_blank" rel="noopener noreferrer">
+                collected editions
+              </a>
+            </p>
+          ) : null}
           {coverIssue ? <p className="sheet-cover-note">{shown?.cvCover ? `Cover from ComicVine. ${coverIssue}` : `No cover: ${coverIssue}`}</p> : null}
           {gapCover ? <p className="sheet-cover-note">Cover from ComicVine</p> : null}
         </div>

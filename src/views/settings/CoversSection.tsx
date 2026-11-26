@@ -120,10 +120,112 @@ export function CoversSection() {
           {problems.length > PROBLEMS_SHOWN ? <li className="muted">and {plural(problems.length - PROBLEMS_SHOWN, 'more')}</li> : null}
         </ul>
       ) : null}
+      <OfficialCovers />
       <label className="check">
         <input type="checkbox" checked={shareCovers} onChange={(e) => setLocal({ shareCovers: e.target.checked })} />
         <span>Save cover thumbnails to Dropbox so other devices skip making them</span>
       </label>
     </Section>
+  );
+}
+
+/**
+ * Official covers across the library: every series matched on ComicVine shows
+ * ComicVine's cover for each issue instead of the file's first page (scanner
+ * credits, ads, a cover kept after the pages). It's a per-series choice that
+ * syncs, so this sets or clears it for all matched series at once, and fetches
+ * the covers of any matched series that hasn't had them yet.
+ */
+function OfficialCovers() {
+  const series = useStore((s) => s.library.series);
+  const cvKey = useStore((s) => s.state.settings.comicvineKey);
+  const setSeriesOverrides = useStore((s) => s.setSeriesOverrides);
+  const loadCvCovers = useStore((s) => s.loadCvCovers);
+  const [fetching, setFetching] = useState<{ done: number; total: number } | null>(null);
+
+  const matched = series.filter((s) => s.cv);
+  const on = matched.filter((s) => s.override?.officialCovers);
+  if (!matched.length) {
+    return (
+      <div className="official-covers">
+        <h3>Official covers</h3>
+        <p className="muted">Match series on ComicVine to show their official covers in place of each file’s first page.</p>
+      </div>
+    );
+  }
+
+  async function useOfficial() {
+    setSeriesOverrides(
+      matched.map((s) => s.key),
+      { officialCovers: true },
+    );
+    const need = cvKey ? [...new Set(matched.filter((s) => !s.cv!.covers).map((s) => s.cv!.id))] : [];
+    if (!need.length) {
+      toast(`${plural(matched.length, 'series', 'series')} now show official covers, on all your devices`);
+      return;
+    }
+    setFetching({ done: 0, total: need.length });
+    let failed = 0;
+    for (const [at, id] of need.entries()) {
+      try {
+        await loadCvCovers(id);
+      } catch (err) {
+        failed++;
+        // The hour's limit is spent: the rest load as each series is opened.
+        if ((err as { status?: number }).status === 429) break;
+      }
+      setFetching({ done: at + 1, total: need.length });
+    }
+    setFetching(null);
+    toast(
+      failed
+        ? `Official covers are on. ${plural(failed, 'series', 'series')} couldn’t fetch covers yet; they’ll try again when opened.`
+        : `${plural(matched.length, 'series', 'series')} now show official covers, on all your devices`,
+    );
+  }
+
+  return (
+    <div className="official-covers">
+      <h3>Official covers</h3>
+      <p>
+        {on.length === matched.length
+          ? `All ${plural(matched.length, 'matched series', 'matched series')} show ComicVine’s official covers.`
+          : on.length
+            ? `${on.length.toLocaleString()} of ${plural(matched.length, 'matched series', 'matched series')} show ComicVine’s official covers.`
+            : `Your ${plural(matched.length, 'matched series', 'matched series')} show each file’s first page as the cover.`}
+      </p>
+      <p className="muted">
+        Official covers replace first pages that are scanner credits, ads or the wrong page, and look the same on every device. A cover you chose for an issue stays.
+        Without a connection, each file’s own cover shows instead.
+      </p>
+      {fetching ? (
+        <p className="muted" role="status">
+          Fetching covers from ComicVine: {fetching.done} of {plural(fetching.total, 'series', 'series')}
+        </p>
+      ) : (
+        <div className="button-row">
+          {on.length < matched.length ? (
+            <button type="button" className="button" onClick={() => void useOfficial()}>
+              <Icon name="image" size={18} /> Use official covers everywhere
+            </button>
+          ) : null}
+          {on.length ? (
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                setSeriesOverrides(
+                  on.map((s) => s.key),
+                  { officialCovers: undefined },
+                );
+                toast('Back to each file’s first page as its cover');
+              }}
+            >
+              Use first pages again
+            </button>
+          ) : null}
+        </div>
+      )}
+    </div>
   );
 }

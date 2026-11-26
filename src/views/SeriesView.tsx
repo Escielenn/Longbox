@@ -264,7 +264,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         <div className="index-card-body">
           <div className="series-head-cover">
             <span className="mat">
-              <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} priority={10} fallback={series.cover.cvCover} />
+              <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} priority={10} fallback={series.cover.cvCover} prefer={series.cover.preferCvCover} />
             </span>
           </div>
           <div className="series-head-body">
@@ -378,6 +378,20 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   { label: 'Note print copies', icon: 'print', onSelect: () => openPrintCopies(series.key) },
                   { label: 'Set the run', icon: 'gaps', onSelect: () => setDialog('run') },
                   { label: series.cv ? 'Change ComicVine match' : 'Match on ComicVine', icon: 'link', onSelect: () => setDialog('match') },
+                  ...(series.cv
+                    ? [
+                        {
+                          label: series.override?.officialCovers ? 'Use first pages as covers' : 'Use official covers',
+                          icon: 'image' as const,
+                          onSelect: () => {
+                            const on = !series.override?.officialCovers;
+                            setSeriesOverride(series.key, { officialCovers: on || undefined });
+                            if (on && cvKey && !series.cv!.covers) loadCvCovers(series.cv!.id).catch(() => undefined);
+                            toast(on ? `${series.name} shows ComicVine’s official covers, on all your devices` : `${series.name} shows each file’s first page again`);
+                          },
+                        },
+                      ]
+                    : []),
                   ...(series.cv && cvKey
                     ? [
                         {

@@ -95,7 +95,7 @@ function NextInTile({ item }: { item: NextIn }) {
         aria-label={`${comic.status === 'reading' ? 'Continue' : 'Read'} ${comic.seriesName} ${label}, next in ${name}`}
       >
         <span className="issue-mat">
-          <Cover file={comic.file} title={comic.seriesName} number={label} fallback={comic.cvCover} />
+          <Cover file={comic.file} title={comic.seriesName} number={label} fallback={comic.cvCover} prefer={comic.preferCvCover} />
           {comic.status === 'reading' ? (
             <span className="issue-progress" title={`${pct}% read`}>
               <span style={{ width: `${pct}%` }} />
@@ -125,7 +125,7 @@ function Feature({ comic, kind }: { comic: Comic; kind: 'continue' | 'next' | 's
   return (
     <section className="feature" aria-label={verb}>
       <button type="button" className="feature-cover" onClick={() => openReader(comic.id)} aria-label={`${verb}: ${comic.label}`}>
-        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} priority={10} fallback={comic.cvCover} />
+        <Cover file={comic.file} title={comic.seriesName} number={issueLabel(comic)} priority={10} fallback={comic.cvCover} prefer={comic.preferCvCover} />
       </button>
       <div className="feature-body">
         <p className="feature-kicker">{kind === 'continue' ? 'You were reading' : kind === 'next' ? 'Next in your run' : 'Waiting for you'}</p>
