@@ -8,6 +8,7 @@ import { openAddToList, openMoveToSeries, openPrintCopies } from '../components/
 import { GapTile, IssueTile, dropboxWebUrl } from '../components/IssueTile';
 import { MatchDialog } from '../components/MatchDialog';
 import { useOffline } from '../components/OfflineControls';
+import { pendingTags, saveDetailsWithToasts } from '../components/saveToFiles';
 import { Menu } from '../components/Menu';
 import { RenameSeriesDialog } from '../components/RenameSeriesDialog';
 import { ChecklistLegend, RunChecklist } from '../components/RunChecklist';
@@ -20,7 +21,7 @@ import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { describeMissing, type RunCell } from '../lib/gaps';
 import { creatorKey, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
-import { openReader, routeHref } from '../router';
+import { navigate, openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
@@ -246,6 +247,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const letter = (sortableName(series.name).match(/[a-z0-9]/i)?.[0] ?? '#').toUpperCase();
   const cast = seriesCast(series);
   const lookupIds = series.cv ? series.comics.filter((c) => c.cvIssueId && !c.cvDetail).map((c) => c.cvIssueId!) : [];
+  const toSave = pendingTags(series.comics);
   const reading = action.comic.status === 'reading' && action.comic.reading ? `, page ${action.comic.reading.page + 1}` : '';
 
   return (
@@ -355,6 +357,21 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   Mark all unread
                 </button>
               )}
+              {series.cvId ? (
+                <button
+                  type="button"
+                  className="button"
+                  aria-pressed={!!series.override?.follow}
+                  onClick={() => {
+                    const follow = !series.override?.follow;
+                    setSeriesOverride(series.key, { follow: follow || undefined });
+                    toast(follow ? `Following ${series.name}: its new issues show under New issues` : `Stopped following ${series.name}`, 'info', follow ? { label: 'New issues', run: () => navigate({ name: 'new' }) } : undefined);
+                  }}
+                >
+                  <Icon name={series.override?.follow ? 'check' : 'plus'} size={18} />
+                  {series.override?.follow ? 'Following' : 'Follow'}
+                </button>
+              ) : null}
               <Menu
                 label="More series options"
                 items={[
@@ -395,6 +412,18 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                       ]
                     : []),
                   { label: 'Rename series', icon: 'edit', onSelect: () => setDialog('rename') },
+                  ...(toSave.length
+                    ? [
+                        {
+                          label: `Save details into ${plural(toSave.length, 'file')}`,
+                          icon: 'download' as const,
+                          onSelect: () => {
+                            if (toSave.length > 1 && !window.confirm(`Write Longbox’s details into the ComicInfo.xml of ${plural(toSave.length, 'CBZ file')} in Dropbox, so other comic apps see them? The pages stay as they are.`)) return;
+                            void saveDetailsWithToasts(toSave.map((x) => x.comic));
+                          },
+                        },
+                      ]
+                    : []),
                   { label: 'Move all issues to another series', icon: 'move', onSelect: () => openMoveToSeries(series.comics.map((c) => c.id)) },
                   { label: 'Add the series to a reading list', icon: 'list', onSelect: () => openAddToList(series.comics, series.name) },
                   ...(offline.item ? [offline.item] : []),

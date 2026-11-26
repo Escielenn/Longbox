@@ -26,6 +26,16 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.1',
+    date: '2026-11-25',
+    changes: [
+      "New issues: follow a series from its page (Follow, next to Mark all read; it needs a ComicVine match) and New issues, from Home, lists what the series you follow put out in the last four weeks and what’s due in the next four, week by week, with the issues you don’t have yet picked out. Longbox asks ComicVine at most twice a day, one lookup for up to 100 series, and the page offers to follow the matched series you’ve read in the last three months.",
+      "Save details into the file: from an issue’s ⋯ menu, after saving in Edit details, or for a whole series from its ⋯ menu, Longbox writes your corrections into the CBZ’s ComicInfo.xml in Dropbox, so other comic apps see them too. ComicVine’s characters, teams, storylines, link and issue id go in where the file has none. Everything else in the file’s tags stays as it was, and the pages are copied as they are, not packed again.",
+      "Only CBZ files can take new details (CBR, CB7, CBT and PDF can’t be written in a browser). Longbox checks the new file reads back before it replaces the old one, and won’t write over a file that changed in Dropbox meanwhile. An issue stays in its series afterwards, with its cover and reading.",
+      "The ComicVine self-test in Settings also checks finding a series’ issues by on-sale date, which New issues depends on.",
+    ],
+  },
+  {
     version: '1.6.0',
     date: '2026-10-21',
     changes: [

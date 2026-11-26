@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Cover } from '../components/Cover';
 import { Icon } from '../components/Icon';
 import { IssueTile } from '../components/IssueTile';
@@ -9,6 +9,34 @@ import { openReader, routeHref, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { BookmarkCard } from './BookmarksView';
 import { suggestHomeScreen } from '../lib/device';
+import { cachedReleases, followedSeries, localDay, newThisWeek, releaseWeeks } from '../lib/newIssues';
+import type { Library } from '../lib/library';
+
+/** A line linking to New issues, with what this week brought when this device has checked already (Home never asks ComicVine itself). */
+function NewIssuesLine({ library }: { library: Library }) {
+  const followed = useMemo(() => followedSeries(library), [library]);
+  const [count, setCount] = useState<number | null>(null);
+  const idsKey = followed.map((s) => s.cvId).join('|');
+  useEffect(() => {
+    let live = true;
+    const today = localDay();
+    void cachedReleases(followed.map((s) => s.cvId!), today).then((c) => {
+      if (live) setCount(c ? newThisWeek(releaseWeeks(c.releases, library, today), today) : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!followed.length) return null;
+  return (
+    <p className="collection-line">
+      <a className="text-link" href={routeHref({ name: 'new' })}>
+        {count ? `${plural(count, 'new issue')} this week` : 'New issues'}
+      </a>{' '}
+      from the {plural(followed.length, 'series', 'series')} you follow.
+    </p>
+  );
+}
 
 function Shelf({ title, comics, more }: { title: string; comics: Comic[]; more?: { href: string; label: string } }) {
   if (!comics.length) return null;
@@ -277,6 +305,7 @@ export function HomeView() {
       <Shelf title="Your favorites" comics={data.favorites} />
       <Shelf title="Recently added" comics={data.added} more={{ href: '#/series', label: 'All series' }} />
       <Shelf title="Recently finished" comics={data.finished} more={{ href: routeHref({ name: 'stats' }), label: 'Reading stats' }} />
+      <NewIssuesLine library={library} />
       <p className="collection-line">
         {plural(library.comics.length, 'comic')} in {plural(library.series.length, 'series', 'series')}, {data.read.toLocaleString()} read.{' '}
         {data.missing ? (

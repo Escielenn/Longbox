@@ -4,7 +4,8 @@
  * couldn't: which names ComicVine gives a series' cast and creators, whether
  * looking up a storyline's issues by id works, whether storylines can be found
  * by name (by ComicVine's search, or its list of storylines), and whether
- * ComicVine lists a storyline's issues in reading order. About eight lookups
+ * ComicVine lists a storyline's issues in reading order, and whether it finds a
+ * series' issues by on-sale date (for New issues). About nine lookups
  * in all, each sent on to ComicVine rather than answered from the relay's cache.
  */
 import { cvLookup, readingOrder } from './comicvine';
@@ -13,7 +14,7 @@ import type { CvArcIssue } from './types';
 export type CheckStatus = 'running' | 'ok' | 'problem' | 'info' | 'skipped';
 
 export interface SelfTestCheck {
-  id: 'key' | 'series' | 'issues' | 'arcSearch' | 'storyline';
+  id: 'key' | 'series' | 'issues' | 'arcSearch' | 'storyline' | 'released';
   label: string;
   status: CheckStatus;
   /** One line on what came back. */
@@ -47,6 +48,7 @@ const LABELS: Record<SelfTestCheck['id'], string> = {
   issues: 'Looking up issues by id',
   arcSearch: 'Finding a storyline by name',
   storyline: 'A storyline’s reading order',
+  released: 'New issues by on-sale date',
 };
 
 function messageOf(err: unknown): string {
@@ -85,7 +87,7 @@ export async function runComicVineSelfTest(
   sample: { volumeId?: number | null; arcId?: number | null },
   onProgress: (checks: SelfTestCheck[]) => void,
 ): Promise<SelfTestCheck[]> {
-  const checks: SelfTestCheck[] = (['key', 'series', 'issues', 'arcSearch', 'storyline'] as const).map((id) => ({
+  const checks: SelfTestCheck[] = (['key', 'series', 'issues', 'arcSearch', 'storyline', 'released'] as const).map((id) => ({
     id,
     label: LABELS[id],
     status: 'running',
@@ -111,7 +113,7 @@ export async function runComicVineSelfTest(
     update('key', { status: results.length ? 'ok' : 'problem', summary: results.length ? `Found ${results.length} series for “Saga”.` : 'The search came back empty.', details: [`results: ${count(body.results)}`] });
   } catch (err) {
     update('key', { status: 'problem', summary: messageOf(err) });
-    skipRest(['series', 'issues', 'arcSearch', 'storyline'], 'Skipped: the key or connection failed.');
+    skipRest(['series', 'issues', 'arcSearch', 'storyline', 'released'], 'Skipped: the key or connection failed.');
     return checks;
   }
 
@@ -195,7 +197,7 @@ export async function runComicVineSelfTest(
 
   // 5. Whether ComicVine lists a storyline's issues in reading order: one of yours, else the one
   //    just found by name, else one an issue of the series above is part of.
-  try {
+  storyline: try {
     let arcId = sample.arcId ?? foundArc;
     let from = sample.arcId ? 'one of your storylines' : foundArc ? 'found by name' : '';
     for (const id of arcId ? [] : issueIds.slice(0, 3)) {
@@ -209,14 +211,14 @@ export async function runComicVineSelfTest(
     }
     if (!arcId) {
       update('storyline', { status: 'skipped', summary: 'No storyline to look at.' });
-      return checks;
+      break storyline;
     }
     const body = await cvLookup(key, { kind: 'arc', id: String(arcId), t: String(Date.now()) });
     const arc = (body.results ?? {}) as { name?: string; issues?: RawRef[] };
     const refs = (arc.issues ?? []).filter((r) => r?.id).slice(0, 100);
     if (!refs.length) {
       update('storyline', { status: 'problem', summary: 'ComicVine listed no issues for it.', details: [`storyline: ${arcId} ${arc.name ? `“${arc.name}”` : ''}`.trim(), `chosen: ${from}`] });
-      return checks;
+      break storyline;
     }
     const page = await cvLookup(key, { kind: 'issues', ids: refs.map((r) => r.id).join('|'), t: String(Date.now()) });
     const byId = new Map((Array.isArray(page.results) ? (page.results as RawIssue[]) : []).filter((r) => r?.id).map((r) => [r.id!, r]));
@@ -246,6 +248,32 @@ export async function runComicVineSelfTest(
     });
   } catch (err) {
     update('storyline', { status: 'problem', summary: messageOf(err) });
+  }
+  // 6. Issues of a series on sale between two dates (New issues): whether ComicVine applies the
+  //    date filter and the newest-first order Longbox asks for.
+  if (!volumeId) {
+    update('released', { status: 'skipped', summary: 'No series to look at.' });
+  } else {
+    try {
+      const to = new Date().toISOString().slice(0, 10);
+      const from = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+      const body = await cvLookup(key, { kind: 'released', volumes: String(volumeId), from, to, t: String(Date.now()) });
+      const got = (Array.isArray(body.results) ? (body.results as RawIssue[]) : []).filter((r) => r?.id);
+      const days = got.map((r) => r.store_date?.slice(0, 10) ?? null);
+      const inside = days.filter((d) => d && d >= from && d <= to).length;
+      const newestFirst = days.every((d, k) => k === 0 || !d || !days[k - 1] || days[k - 1]! >= d);
+      update('released', {
+        status: !got.length ? 'info' : inside === got.length && newestFirst ? 'ok' : 'problem',
+        summary: !got.length
+          ? 'ComicVine lists no issues of this series on sale in the last year, so the date filter couldn’t be checked.'
+          : inside === got.length && newestFirst
+            ? `${got.length} issues from the last year came back, newest first.`
+            : `${inside} of ${got.length} issues fell in the dates asked for${newestFirst ? '' : ', and they weren’t newest first'}.`,
+        details: [`series: ${volumeId}`, `dates: ${from} to ${to}`, `returned: ${count(body.results)}${total(body)}`, ...got.slice(0, 5).map((r) => `#${r.issue_number ?? '?'} on sale ${r.store_date ?? 'no date'}`)],
+      });
+    } catch (err) {
+      update('released', { status: 'problem', summary: messageOf(err) });
+    }
   }
   return checks;
 }

@@ -6,6 +6,7 @@ of those issues, and two storylines: "Saga Chapter One" (Saga 1 to 4) and
 "Days of Future Past" (Uncanny X-Men 141 and 142, which the library has but
 hasn't matched, plus Excalibur 52, which it doesn't have).
 """
+import datetime
 import json
 import os
 import re
@@ -180,6 +181,16 @@ class FakeComicVine:
         if kind == "issues" and q.get("volume") == str(VOLUME_ID):
             offset = int(q.get("offset", "0"))
             return self._json(route, 200, {"status_code": 1, "number_of_total_results": len(ISSUES), "offset": offset, "results": ISSUES[offset : offset + 100]})
+        if kind == "released":
+            # Saga #5 on sale a week into the dates asked for, #6 the day they end.
+            volumes = q.get("volumes", "").split("|")
+            start = datetime.date.fromisoformat(q.get("from", "2026-01-01"))
+            end = datetime.date.fromisoformat(q.get("to", "2026-01-31"))
+            hits = []
+            if str(VOLUME_ID) in volumes:
+                for n, day in ((6, end), (5, start + datetime.timedelta(days=7))):
+                    hits.append({**issue(n, "{size}/6/67663/saga-%d.jpg" % n), "name": None, "store_date": day.isoformat(), "cover_date": None, "volume": {"id": VOLUME_ID, "name": "Saga"}})
+            return self._json(route, 200, {"status_code": 1, "number_of_total_results": len(hits), "results": hits})
         return self._json(route, 502, {"error": "ComicVine reported an error."})
 
     def image(self, route):

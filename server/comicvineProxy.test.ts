@@ -139,3 +139,33 @@ describe('ComicVine proxy: slow answers (C4)', () => {
     }
   });
 });
+
+describe('ComicVine proxy: new issues for followed series', () => {
+  it("asks for several series' issues on sale between two dates, newest first", async () => {
+    const seen: URL[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (target: URL) => {
+        seen.push(new URL(target));
+        return new Response(JSON.stringify({ status_code: 1, results: [] }));
+      }),
+    );
+    const res = await ask('kind=released&volumes=4050|18166&from=2026-10-25&to=2026-12-26');
+    expect(res.status).toBe(200);
+    const url = seen[0];
+    expect(url.origin + url.pathname).toBe('https://comicvine.gamespot.com/api/issues/');
+    expect(url.searchParams.get('filter')).toBe('volume:4050|18166,store_date:2026-10-25|2026-12-26');
+    expect(url.searchParams.get('sort')).toBe('store_date:desc');
+    expect(url.searchParams.get('limit')).toBe('100');
+  });
+
+  it('turns away bad series ids or dates before calling ComicVine', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    expect((await ask('kind=released&volumes=&from=2026-10-25&to=2026-12-26')).status).toBe(400);
+    expect((await ask('kind=released&volumes=1,2&from=2026-10-25&to=2026-12-26')).status).toBe(400);
+    expect((await ask('kind=released&volumes=1&from=2026-12-26&to=2026-10-25')).status).toBe(400);
+    expect((await ask('kind=released&volumes=1&from=yesterday&to=2026-10-25')).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

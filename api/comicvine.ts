@@ -6,7 +6,8 @@
  * nothing is stored server-side. Only these read-only lookups are allowed:
  * series search, one series (volume), one issue, a series' issues (with cover
  * images), issues by id, storyline (story arc) search, storylines by name from
- * ComicVine's list of them, and one storyline.
+ * ComicVine's list of them, one storyline, and the issues several series put
+ * out between two dates (new issues for the series you follow).
  *
  * Answers are cached only in the asking browser (never on Vercel's shared
  * cache, where they'd be handed out by address to anyone), and a lookup that
@@ -97,6 +98,19 @@ export async function GET(request: Request): Promise<Response> {
       target.searchParams.set('field_list', COVER_FIELDS);
       target.searchParams.set('offset', offset);
     }
+  } else if (kind === 'released') {
+    // Issues of up to 100 series that went on sale between two dates, newest first.
+    const volumes = url.searchParams.get('volumes') ?? '';
+    const from = url.searchParams.get('from') ?? '';
+    const to = url.searchParams.get('to') ?? '';
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    if (!/^\d{1,9}(\|\d{1,9}){0,99}$/.test(volumes)) return json({ error: 'Missing or invalid series ids.' }, 400);
+    if (!day.test(from) || !day.test(to) || from > to) return json({ error: 'Missing or invalid dates.' }, 400);
+    target = new URL(`${BASE}/issues/`);
+    target.searchParams.set('filter', `volume:${volumes},store_date:${from}|${to}`);
+    target.searchParams.set('sort', 'store_date:desc');
+    target.searchParams.set('limit', '100');
+    target.searchParams.set('field_list', ISSUE_LIST_FIELDS);
   } else {
     return json({ error: 'Unknown lookup.' }, 400);
   }

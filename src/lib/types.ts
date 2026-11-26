@@ -83,6 +83,8 @@ export interface SeriesOverride {
   noAutoMatch?: boolean;
   publisher?: string;
   manga?: boolean;
+  /** You follow the series: its new issues show under New issues (it needs a ComicVine match). */
+  follow?: boolean;
   updatedAt: number;
 }
 

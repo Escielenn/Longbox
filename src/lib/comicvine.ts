@@ -422,3 +422,49 @@ export function rankCandidates(cands: CvCandidate[], name: string, year: number 
     return b.count - a.count;
   });
 }
+
+/** An issue that went on sale (or will) in a series you follow. */
+export interface CvRelease {
+  id: number;
+  volumeId: number;
+  volumeName: string | null;
+  number: string | null;
+  name: string | null;
+  /** The day it goes on sale, YYYY-MM-DD. */
+  storeDate: string;
+  coverDate: string | null;
+  /** Packed cover URL (see packCvImage). */
+  image: string | null;
+}
+
+/**
+ * The issues these series put out between two days (YYYY-MM-DD, both
+ * included), newest first: 100 series per lookup. Issues without an on-sale
+ * date are left out, and so is anything outside the dates, in case ComicVine
+ * ever stops applying its date filter.
+ */
+export async function fetchReleases(key: string, volumeIds: number[], from: string, to: string, fresh?: boolean): Promise<CvRelease[]> {
+  const ids = [...new Set(volumeIds.filter((id) => Number.isInteger(id) && id > 0))];
+  const out = new Map<number, CvRelease>();
+  for (let at = 0; at < ids.length; at += 100) {
+    const batch = ids.slice(at, at + 100);
+    const results = await call<RawIssueListItem[]>(key, { kind: 'released', volumes: batch.join('|'), from, to, ...freshness(fresh) });
+    for (const r of Array.isArray(results) ? results : []) {
+      const day = r?.store_date?.slice(0, 10);
+      const volumeId = r?.volume?.id;
+      if (!r?.id || !day || !volumeId || day < from || day > to || !batch.includes(volumeId)) continue;
+      const raw = r.issue_number?.trim() || null;
+      out.set(r.id, {
+        id: r.id,
+        volumeId,
+        volumeName: r.volume?.name?.trim() || null,
+        number: raw ? (normalizeIssueNumber(raw)?.number ?? raw) : null,
+        name: r.name?.trim() || null,
+        storeDate: day,
+        coverDate: r.cover_date ?? null,
+        image: imageOf(r.image),
+      });
+    }
+  }
+  return [...out.values()].sort((a, b) => (a.storeDate < b.storeDate ? 1 : a.storeDate > b.storeDate ? -1 : a.id - b.id));
+}
