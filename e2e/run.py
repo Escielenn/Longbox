@@ -696,6 +696,25 @@ def main():
             expect(gap).to_have_count(1)
             fake.unreadable.discard(saga4)
 
+            # Official covers: the issues you have show ComicVine's cover instead of their first page.
+            tile1 = page.locator(".issue", has=page.get_by_role("button", name=re.compile(r"^(Read|Continue) Saga No\. 1$")))
+            expect(tile1.locator(".cover img")).to_have_attribute("src", re.compile(r"^blob:"))
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Use official covers").click()
+            expect(tile1.locator(".cover img")).to_have_attribute("src", re.compile(r"/scale_medium/6/67663/saga-1\.jpg$"), timeout=10000)
+            page.wait_for_timeout(500)
+            r.shot(page, "38b-official-covers", full=True)
+            # A missing issue links to Midtown Comics for the issue and its collected editions.
+            page.locator(".issue.is-missing .missing-slot").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 3")
+            expect(sheet.get_by_role("link", name="this issue")).to_have_attribute("href", "https://www.midtowncomics.com/search?q=Saga%20%233")
+            expect(sheet.get_by_role("link", name="collected editions")).to_have_attribute("href", "https://www.midtowncomics.com/search?q=Saga%20TP")
+            r.shot(page, "39b-buy-missing")
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="More series options").click()
+            page.get_by_role("menuitem", name="Use first pages as covers").click()
+            expect(tile1.locator(".cover img")).to_have_attribute("src", re.compile(r"^blob:"), timeout=10000)
+
         _()
 
         @step("ComicVine descriptions, characters, and storylines across series")
@@ -806,6 +825,8 @@ def main():
             page.goto(BASE + "#/storylines")
             expect(page.locator(".storyline-card")).to_have_count(3)
             expect(page.locator(".storyline-card", has_text="Days of Future Past")).to_contain_text("2 series")
+            # Suggestions: storylines you've started come first.
+            expect(page.get_by_role("heading", name="Suggested for you")).to_be_visible()
             page.wait_for_timeout(600)
             r.shot(page, "43-storylines", full=True)
             page.goto(BASE + "#/settings")
