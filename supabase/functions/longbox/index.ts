@@ -22,6 +22,13 @@ function namedKey(env: string, legacy: string): string {
 const SECRET_KEY = namedKey('SUPABASE_SECRET_KEYS', 'SUPABASE_SERVICE_ROLE_KEY');
 const PUBLISHABLE_KEY = namedKey('SUPABASE_PUBLISHABLE_KEYS', 'SUPABASE_ANON_KEY');
 const ORIGINS = (Deno.env.get('LONGBOX_ORIGINS') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+// The key codes are hashed with: LONGBOX_CODE_SECRET if it's set, otherwise the project's secret key
+// (which only this function has). Changing it only stops codes made before the change from working.
+const CODE_SECRET = Deno.env.get('LONGBOX_CODE_SECRET') || SECRET_KEY || null;
+if (!SECRET_KEY) throw new Error('longbox: the project secret key is missing');
+/** No call out of this function waits longer than this. */
+const OUTBOUND_TIMEOUT_MS = 10_000;
+const timeout = () => AbortSignal.timeout(OUTBOUND_TIMEOUT_MS);
 
 const admin = createClient(URL_BASE, SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 
@@ -34,6 +41,25 @@ function fail(what: string, error: { message?: string } | null): never {
 
 const deps: Deps = {
   now: () => Date.now(),
+  codeSecret: CODE_SECRET,
+
+  attempts: {
+    async failures(key, sinceIso) {
+      const { count, error } = await admin.from('code_attempts').select('key', { count: 'exact', head: true }).eq('key', key).gte('at', sinceIso);
+      if (error) fail('code attempts', error);
+      return count ?? 0;
+    },
+    async fail(key, nowIso) {
+      const { error } = await admin.from('code_attempts').insert({ key, at: nowIso });
+      if (error) fail('note code attempt', error);
+      // Old attempts don't count for anything; a day's worth is plenty to look back on.
+      await admin.from('code_attempts').delete().lt('at', new Date(Date.parse(nowIso) - 24 * 60 * 60 * 1000).toISOString());
+    },
+  },
+
+  log(event, data) {
+    console.log(JSON.stringify({ longbox: event, at: new Date().toISOString(), ...data }));
+  },
 
   async userFromToken(token) {
     const { data, error } = await admin.auth.getUser(token);
@@ -47,6 +73,7 @@ const deps: Deps = {
         method: 'POST',
         headers: { apikey: PUBLISHABLE_KEY, 'Content-Type': 'application/json' },
         body: '{}',
+        signal: timeout(),
       });
       return res.ok;
     } catch {
@@ -108,6 +135,18 @@ const deps: Deps = {
     async revokeInvite(id, nowIso) {
       const { error } = await admin.from('invites').update({ revoked_at: nowIso }).eq('id', id).is('used_at', null);
       if (error) fail('revoke invite', error);
+    },
+    async revokeOwnCodes(userId, nowIso) {
+      const { error } = await admin
+        .from('invites')
+        .update({ revoked_at: nowIso })
+        .eq('kind', 'recover')
+        .eq('user_id', userId)
+        .eq('created_by', userId)
+        .is('used_at', null)
+        .is('revoked_at', null)
+        .gt('expires_at', nowIso);
+      if (error) fail('revoke own codes', error);
     },
     async dropboxInfo(userId) {
       const { data, error } = await admin.from('dropbox_links').select('account_id, account_name, account_email, app_key, linked_at').eq('user_id', userId).maybeSingle();
@@ -184,9 +223,10 @@ const deps: Deps = {
         res = await fetch(DROPBOX_TOKEN, {
           method: 'POST',
           body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: appKey }),
+          signal: timeout(),
         });
       } catch (err) {
-        return { error: err instanceof Error ? err.message : 'network', revoked: false };
+        return { error: err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'network', revoked: false };
       }
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (res.ok && typeof json.access_token === 'string') return { accessToken: json.access_token, expiresIn: Number(json.expires_in ?? 14400) };
@@ -194,13 +234,13 @@ const deps: Deps = {
       return { error, revoked: res.status === 400 || res.status === 401 || error === 'invalid_grant' };
     },
     async account(accessToken) {
-      const res = await fetch(`${DROPBOX_API}/users/get_current_account`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` } });
+      const res = await fetch(`${DROPBOX_API}/users/get_current_account`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, signal: timeout() });
       if (!res.ok) throw new Error(`Dropbox account: ${res.status}`);
       const json = (await res.json()) as { account_id: string; email?: string; name?: { display_name?: string } };
       return { accountId: json.account_id, name: json.name?.display_name ?? null, email: json.email ?? null };
     },
     async revoke(accessToken) {
-      await fetch(`${DROPBOX_API}/auth/token/revoke`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => undefined);
+      await fetch(`${DROPBOX_API}/auth/token/revoke`, { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` }, signal: timeout() }).catch(() => undefined);
     },
   },
 };
