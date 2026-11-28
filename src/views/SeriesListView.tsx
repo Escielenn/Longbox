@@ -14,6 +14,7 @@ import { firstOfEachLetter, initialLetter } from '../lib/letters';
 import { naturalCompare } from '../lib/naturalSort';
 import { sortableName, type Series } from '../lib/library';
 import { useStore } from '../store/store';
+import { useRemembered } from '../hooks/useRemembered';
 
 type SortKey = 'name' | 'recent' | 'added' | 'complete' | 'missing';
 type FilterKey = 'all' | 'reading' | 'unread' | 'gaps' | 'complete';
@@ -50,10 +51,10 @@ export function SeriesListView() {
   const series = useStore((s) => s.library.series);
   const seriesByKey = useStore((s) => s.library.seriesByKey);
   const [merge, setMerge] = useState<{ from: Series; into: Series } | null>(null);
-  const [sort, setSort] = useState<SortKey>('name');
-  const [filter, setFilter] = useState<FilterKey>('all');
-  const [publisher, setPublisher] = useState('');
-  const [q, setQ] = useState('');
+  const [sort, setSort] = useRemembered<SortKey>('series.sort', 'name');
+  const [filter, setFilter] = useRemembered<FilterKey>('series.filter', 'all');
+  const [publisher, setPublisher] = useRemembered('series.publisher', '');
+  const [q, setQ] = useRemembered('series.q', '');
   const selection = useSelection();
   const [merging, setMerging] = useState<string[] | null>(null);
 

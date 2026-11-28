@@ -9,6 +9,7 @@ import { openReader, routeHref } from '../router';
 import { suggestStorylines, type StorylineSuggestion } from '../lib/suggestStorylines';
 import { toast } from '../components/Toast';
 import { useStore } from '../store/store';
+import { useRemembered } from '../hooks/useRemembered';
 
 type Show = 'all' | 'missing' | 'unread';
 
@@ -140,8 +141,8 @@ function SuggestedStorylines({ suggestions }: { suggestions: StorylineSuggestion
 export function StorylinesView() {
   const storylines = useStore((s) => s.library.storylines);
   const [adding, setAdding] = useState(false);
-  const [q, setQ] = useState('');
-  const [show, setShow] = useState<Show>('all');
+  const [q, setQ] = useRemembered('storylines.q', '');
+  const [show, setShow] = useRemembered<Show>('storylines.show', 'all');
   const suggestions = useMemo(() => suggestStorylines(storylines), [storylines]);
 
   const shown = useMemo(() => {

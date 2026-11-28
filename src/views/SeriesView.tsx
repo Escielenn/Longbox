@@ -28,6 +28,7 @@ import { SelectionBar, SelectToggle, useSelection, type Selection } from '../com
 import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
 import { creditsSummary } from './settings/MetronSection';
 import { useStore } from '../store/store';
+import { useRemembered } from '../hooks/useRemembered';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
 const coversAsked = new Set<number>();
@@ -206,8 +207,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const markRead = useStore((s) => s.markRead);
   const setSeriesOverride = useStore((s) => s.setSeriesOverride);
   const [dialog, setDialog] = useState<'run' | 'match' | 'rename' | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [order, setOrder] = useState<Order>('issue');
+  const [filter, setFilter] = useRemembered<Filter>(`series:${seriesKey}.filter`, 'all');
+  const [order, setOrder] = useRemembered<Order>(`series:${seriesKey}.order`, 'issue');
   const selection = useSelection();
   const [merging, setMerging] = useState<string[] | null>(null);
   const items = useMemo(() => (series ? (order === 'added' ? addedItems(series) : gridItems(series)) : []), [series, order]);

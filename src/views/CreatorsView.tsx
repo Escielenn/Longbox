@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { LetterRail } from '../components/LetterRail';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { ROLE_LABELS, type CreatorRole } from '../lib/comicInfo';
@@ -7,6 +7,7 @@ import { plural } from '../lib/format';
 import { initialLetter } from '../lib/letters';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
+import { useRemembered } from '../hooks/useRemembered';
 
 type RoleFilter = 'all' | 'writer' | 'artist' | 'coverArtist' | 'colorist' | 'letterer' | 'editor';
 
@@ -46,8 +47,8 @@ const creatorLetter = (letter: string) => document.getElementById(`letter-${lett
 
 export function CreatorsView() {
   const creators = useStore((s) => s.library.creators);
-  const [q, setQ] = useState('');
-  const [role, setRole] = useState<RoleFilter>('all');
+  const [q, setQ] = useRemembered('creators.q', '');
+  const [role, setRole] = useRemembered<RoleFilter>('creators.role', 'all');
 
   const groups = useMemo(() => {
     const needle = q.trim().toLowerCase();
