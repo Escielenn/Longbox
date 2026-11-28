@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { searchVolumes } from '../lib/comicvine';
+import { crashReportsAvailable, crashReportsOn, setCrashReports } from '../lib/crashReport';
 import { configuredAppKey } from '../lib/dropbox/auth';
 import { ago, bytes, plural } from '../lib/format';
 import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
@@ -36,6 +37,7 @@ export function SettingsView() {
   const [cvStatus, setCvStatus] = useState<string | null>(null);
   const [usage, setUsage] = useState<{ count: number; bytes: number } | null>(null);
   const [lock, setLock] = useState<LockStatus | null | undefined>(undefined);
+  const [sendCrashes, setSendCrashes] = useState(crashReportsOn);
 
   useEffect(() => {
     void archiveCacheUsage().then(setUsage);
@@ -368,6 +370,22 @@ export function SettingsView() {
             <Icon name="copy" size={18} /> Copy diagnostics
           </button>
         </div>
+        {crashReportsAvailable() ? (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={sendCrashes}
+              onChange={(e) => {
+                setCrashReports(e.target.checked);
+                setSendCrashes(e.target.checked);
+              }}
+            />
+            <span>
+              Send crash reports from this device: when part of Longbox fails, whoever runs this Longbox hears what went wrong, with names, keys and addresses taken
+              out as above. Nothing about your comics is sent.
+            </span>
+          </label>
+        ) : null}
         <p className="muted">
           Longbox reads CBR (RAR 4 and 5), CBZ, CB7 (7-Zip), CBT (tar) and PDF comics; PDFs show up when they’re inside the folders you chose. Series come from folders, file names and ComicInfo.xml. Press <kbd>/</kbd> to search, and{' '}
           <kbd>?</kbd> for every keyboard shortcut.

@@ -5,9 +5,12 @@ import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { markUpdatePending, reloadSafely, setRegistration, updatePending } from './lib/appUpdate';
+import { setCrashReportNames } from './lib/crashReport';
 import { recordError } from './lib/diagnostics';
+import { namesToScrub } from './lib/diagnosticsReport';
 import { installRadioGroupKeys } from './lib/focus';
 import { parseHash } from './router';
+import { useStore } from './store/store';
 
 const openedAt = Date.now();
 
@@ -58,6 +61,12 @@ window.addEventListener('vite:preloadError', (event) => {
 });
 
 installRadioGroupKeys();
+
+// Crash reports (where this Longbox sends them) never quote a file or folder name.
+setCrashReportNames(() => {
+  const st = useStore.getState();
+  return namesToScrub(st.files, st.state.settings.roots);
+});
 
 window.addEventListener('error', (event) => recordError('window', event.error ?? event.message));
 window.addEventListener('unhandledrejection', (event) => recordError('promise', event.reason));

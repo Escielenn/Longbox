@@ -40,7 +40,8 @@ export default defineConfig({
         // would stop a locked-out device from installing updates. Pages are
         // cached as you visit them instead (network first, see below).
         globPatterns: ['**/*.{js,mjs,css,wasm,woff2,svg,png}'],
-        globIgnores: ['fonts/**', 'sw-upgrade.js'],
+        // Sentry's code is fetched only when a crash report is sent, never pre-cached.
+        globIgnores: ['fonts/**', 'sw-upgrade.js', 'assets/sentryClient-*.js'],
         // Reloads tabs still running a pre-lock offline copy (public/sw-upgrade.js).
         importScripts: ['sw-upgrade.js'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
