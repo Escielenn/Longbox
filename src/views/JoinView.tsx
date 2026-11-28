@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { SignInCodeMaker } from '../components/SignInCode';
 import type { InviteInfo } from '../lib/account/client';
+import { readCode } from '../lib/account/codes';
 import { hasAccountSession, passkeysOffered } from '../lib/account/config';
 import { suggestHomeScreen } from '../lib/device';
 import { dropbox } from '../lib/dropbox/api';
@@ -106,10 +107,23 @@ export function JoinView({ code }: { code: string }) {
       </>
     );
   } else if (step === 'details' && info?.kind === 'recover') {
+    const who = info.account?.name ?? 'a Longbox member';
+    const masked = info.account?.email;
+    // A short sign-in code is made by a member for their own device; arriving as a link from someone else, it would sign you in to their account.
+    const ownCode = readCode(code)?.typed ?? false;
     body = (
       <>
         <h1>Sign in to Longbox</h1>
-        <p>This signs you in to your Longbox account on this device. It works once.</p>
+        <p>
+          This signs this device in to the Longbox account of <strong>{who}</strong>
+          {masked ? ` (${masked})` : ''}. It works once.
+        </p>
+        <p className="notice">
+          {ownCode
+            ? `Only use a sign-in link you made yourself. If someone else sent it to you, it signs you in to their account, and anything you connect (like your Dropbox) would go to them.`
+            : `Only go on if that’s your account. If it isn’t, close this page.`}
+        </p>
+        {hasAccountSession() ? <p className="notice">This device is signed in to a Longbox account now. Going on signs that one out on this device.</p> : null}
         <Problem text={error} />
         <button
           type="button"
@@ -200,6 +214,12 @@ export function JoinView({ code }: { code: string }) {
     body = (
       <>
         <h1>Your Dropbox</h1>
+        {member ? (
+          <p className="muted">
+            Signed in to Longbox as <strong>{member.name}</strong>
+            {member.email ? ` (${member.email})` : ''}. A Dropbox you keep here goes with this account.
+          </p>
+        ) : null}
         {member?.dropbox ? (
           own && !same ? (
             <p>

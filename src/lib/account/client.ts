@@ -62,6 +62,11 @@ export async function session() {
   return data.session;
 }
 
+/** The user id this device is signed in as, or null. */
+export async function currentUserId(): Promise<string | null> {
+  return (await session())?.user.id ?? null;
+}
+
 /** Ask the longbox Edge Function something, signed in as this device's account when `signed` says so. */
 async function call<T>(path: string, body: Record<string, unknown> = {}, signed = true): Promise<T> {
   const headers: Record<string, string> = { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' };
@@ -139,6 +144,8 @@ export interface InviteInfo {
   kind: 'join' | 'recover';
   label: string | null;
   expiresAt: string;
+  /** For a sign-in code or link: whose account it signs in to (the email mostly hidden). */
+  account?: { name: string | null; email: string | null };
 }
 
 export function checkInvite(code: string): Promise<InviteInfo> {

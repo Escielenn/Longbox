@@ -103,7 +103,7 @@ describe('password lock', () => {
     expect(res.headers.get('location')).toBe('/?code=abc&state=xyz');
     const set = res.headers.get('set-cookie')!;
     expect(set).toMatch(new RegExp(`^${SESSION_COOKIE}=v1\\.\\d+\\.[\\w-]{43};`));
-    for (const attr of ['HttpOnly', 'SameSite=Lax', 'Secure', 'Path=/', 'Max-Age=15552000']) expect(set).toContain(attr);
+    for (const attr of ['HttpOnly', 'SameSite=Lax', 'Secure', 'Path=/', 'Max-Age=7776000']) expect(set).toContain(attr);
 
     const cookie = set.split(';')[0];
     expect(await gate(page('/', { cookie }), { password: PASSWORD, now: NOW + DAY })).toBeNull();
@@ -112,12 +112,12 @@ describe('password lock', () => {
     const body = await status!.json();
     expect(body.enabled).toBe(true);
     expect(body.unlocked).toBe(true);
-    expect(body.expires).toBe(NOW + 180 * DAY);
+    expect(body.expires).toBe(NOW + 90 * DAY);
   });
 
   it('expires sessions, rejects tampering and forgets everyone when the password changes', async () => {
     const cookie = await signIn();
-    expect((await gate(page('/', { cookie }), { password: PASSWORD, now: NOW + 181 * DAY }))!.status).toBe(401);
+    expect((await gate(page('/', { cookie }), { password: PASSWORD, now: NOW + 91 * DAY }))!.status).toBe(401);
     expect((await gate(page('/', { cookie }), { password: 'a new password', now: NOW }))!.status).toBe(401);
 
     const token = cookie.split('=')[1];
@@ -127,15 +127,27 @@ describe('password lock', () => {
     const flipped = `${v}.${exp}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;
     expect(await verifySession(flipped, PASSWORD, NOW)).toBeNull();
     expect(await verifySession('garbage', PASSWORD, NOW)).toBeNull();
-    expect(await verifySession(await createSession(PASSWORD, NOW), PASSWORD, NOW)).toBe(NOW / 1000 + 180 * 24 * 3600);
+    expect(await verifySession(await createSession(PASSWORD, NOW), PASSWORD, NOW)).toBe(NOW / 1000 + 90 * 24 * 3600);
   });
 
-  it('locks a device on request', async () => {
+  it('locks a device on request, with a POST only, and drops the cached site', async () => {
     const cookie = await signIn();
-    const res = (await gate(page('/__longbox/lock', { cookie }), { password: PASSWORD, now: NOW }))!;
+    const res = (await gate(new Request(`${SITE}/__longbox/lock`, { method: 'POST', headers: { cookie } }), { password: PASSWORD, now: NOW }))!;
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe('/');
     expect(res.headers.get('set-cookie')).toContain(`${SESSION_COOKIE}=; Path=/; Max-Age=0`);
+    expect(res.headers.get('clear-site-data')).toBe('"cache"');
+    // A link from another site can't do it.
+    const viaLink = (await gate(page('/__longbox/lock', { cookie }), { password: PASSWORD, now: NOW }))!;
+    expect(viaLink.status).toBe(405);
+    expect(viaLink.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('signs every device out when the epoch changes', async () => {
+    const token = await createSession(PASSWORD, NOW, undefined, 'one');
+    expect(await verifySession(token, PASSWORD, NOW, undefined, 'one')).not.toBeNull();
+    expect(await verifySession(token, PASSWORD, NOW, undefined, 'two')).toBeNull();
+    expect(await verifySession(token, PASSWORD, NOW)).toBeNull();
   });
 
   it('never redirects off-site after signing in', () => {
@@ -208,5 +220,18 @@ describe('password lock: a secret of its own and slower guessing (H1)', () => {
     // Ten minutes later the first address may try again.
     const later = NOW + FAILURE_WINDOW_MS + 1000;
     expect((await gate(loginFrom('203.0.113.9', PASSWORD), { password: PASSWORD, now: later, failureDelayMs: 0 }))!.status).toBe(303);
+  });
+});
+
+describe('password lock: guesses sent all at once', () => {
+  it(`counts each one before checking it, so a burst can't get past ${FAILURE_LIMIT}`, async () => {
+    const burst = Array.from({ length: FAILURE_LIMIT * 3 }, () => {
+      const req = login('guess');
+      req.headers.set('x-real-ip', '203.0.113.50');
+      return gate(req, { password: PASSWORD, now: NOW, failureDelayMs: 0 });
+    });
+    const statuses = (await Promise.all(burst)).map((r) => r!.status);
+    expect(statuses.filter((s) => s === 401).length).toBeLessThanOrEqual(FAILURE_LIMIT);
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
   });
 });

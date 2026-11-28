@@ -14,7 +14,7 @@
  * check and accept take either, or a pasted link with one inside.
  *
  *   GET|POST /health                          anyone       { ok, passkeys }
- *   POST /invite/check   { code }             anyone       { kind, label, expiresAt }
+ *   POST /invite/check   { code }             anyone       { kind, label, expiresAt, account? }
  *   POST /invite/accept  { code, name, email } anyone      { email, tokenHash }
  *   POST /me                                  signed in    { user, member, dropbox, appKey }
  *   POST /dropbox/link   { refreshToken, appKey } signed in { accessToken, expiresIn, dropbox }
@@ -24,6 +24,11 @@
  *   POST /invites/list                        owner        { invites, members }
  *   POST /invites/revoke { id }               owner        { ok }
  *   POST /members/remove { userId }           owner        { ok }
+ *
+ * The two "anyone" code routes count failed codes per address and overall
+ * and turn callers away for a while after too many (CODE_LIMITS), so codes
+ * can't be guessed by brute force. Codes are kept as an HMAC keyed with a
+ * server-only secret, so a copy of the invites table doesn't give them away.
  *
  * Everything it touches comes in through Deps, so the logic runs (and is
  * tested) without Supabase or Dropbox. index.ts wires up the real ones.
@@ -77,6 +82,15 @@ export interface AuthUser {
 
 export interface Deps {
   now(): number;
+  /** The server-only key codes are hashed with (HMAC); null for plain SHA-256. */
+  codeSecret: string | null;
+  /** Failed code attempts: how many under a key since a time, and noting one more. */
+  attempts: {
+    failures(key: string, sinceIso: string): Promise<number>;
+    fail(key: string, nowIso: string): Promise<void>;
+  };
+  /** A security event for the logs (failed and used codes, admin actions, Dropbox links). */
+  log(event: string, data: Record<string, unknown>): void;
   /** The signed-in user an access token belongs to, or null. */
   userFromToken(token: string): Promise<AuthUser | null>;
   passkeysEnabled(): Promise<boolean>;
@@ -92,6 +106,8 @@ export interface Deps {
     insertInvite(row: Omit<InviteRow, 'id' | 'created_at' | 'used_at' | 'used_by' | 'revoked_at'>): Promise<InviteRow>;
     invites(): Promise<InviteRow[]>;
     revokeInvite(id: string, nowIso: string): Promise<void>;
+    /** Withdraws a member's own sign-in codes that are still good, so only the newest works. */
+    revokeOwnCodes(userId: string, nowIso: string): Promise<void>;
     dropboxInfo(userId: string): Promise<DropboxInfo | null>;
     dropboxSecret(userId: string): Promise<DropboxSecret | null>;
     saveDropbox(userId: string, refreshToken: string, account: DropboxAccount, appKey: string): Promise<void>;
@@ -127,6 +143,9 @@ export const INVITE_DAYS = { join: 7, recover: 1 } as const;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const APP_KEY_RE = /^[a-z0-9]{10,20}$/i;
 
+/** Failed codes allowed in a window: per address, and from everyone together. */
+export const CODE_LIMITS = { windowMinutes: 15, perAddress: 10, overall: 300 } as const;
+
 export const DEFAULT_ORIGINS = ['https://longbox-six.vercel.app', 'http://localhost:5173', 'http://localhost:4173'];
 
 class Problem extends Error {
@@ -141,8 +160,54 @@ class Problem extends Error {
 
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+/** The plain SHA-256 a code was kept as before codes were keyed; still found, so older links keep working. */
 export async function hashCode(code: string): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code)));
+}
+
+/** How a code is kept: HMAC-SHA-256 with the server-only secret (or plain SHA-256 without one). */
+export async function keyedHash(code: string, secret: string | null): Promise<string> {
+  if (!secret) return hashCode(code);
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(code)));
+}
+
+/** The hash an existing invite is kept under: the keyed one, or the older plain one. */
+async function locate(deps: Deps, code: string): Promise<string> {
+  const keyed = await keyedHash(code, deps.codeSecret);
+  if (!deps.codeSecret || (await deps.db.findInvite(keyed))) return keyed;
+  const plain = await hashCode(code);
+  return (await deps.db.findInvite(plain)) ? plain : keyed;
+}
+
+/** The caller's address as the platform reports it (its first x-forwarded-for entry). */
+function addressOf(req: Request): string {
+  const fwd = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return (fwd || req.headers.get('x-real-ip') || 'unknown').slice(0, 64);
+}
+
+/** Turns the caller away when too many codes have failed lately, from them or from everyone. */
+async function checkCodeLimit(deps: Deps, address: string, now: number) {
+  const since = new Date(now - CODE_LIMITS.windowMinutes * 60_000).toISOString();
+  const [mine, all] = await Promise.all([deps.attempts.failures(`addr:${address}`, since), deps.attempts.failures('all', since)]);
+  if (mine >= CODE_LIMITS.perAddress || all >= CODE_LIMITS.overall) {
+    deps.log('code_limited', { address, mine, all });
+    throw new Problem(429, 'too_many_tries', `Too many codes that didn’t work. Wait ${CODE_LIMITS.windowMinutes} minutes and try again.`);
+  }
+}
+
+async function noteCodeFailure(deps: Deps, address: string, nowIso: string, why: string) {
+  deps.log('code_failed', { address, why });
+  await Promise.all([deps.attempts.fail(`addr:${address}`, nowIso), deps.attempts.fail('all', nowIso)]);
+}
+
+/** An email with most of it hidden, to show whose account a code signs in to: b***@example.com. */
+export function maskEmail(email: string | null): string | null {
+  if (!email) return null;
+  const at = email.lastIndexOf('@');
+  if (at < 1) return null;
+  return `${email[0]}***${email.slice(at)}`;
 }
 
 function corsHeaders(origin: string | null, allowed: string[]): Record<string, string> {
@@ -165,11 +230,13 @@ function text(v: unknown, max: number): string | null {
 /** Why a code doesn't work, in the words for what the person has: a typed sign-in code, or a link. */
 async function inviteProblem(deps: Deps, hash: string, typed: boolean): Promise<Problem> {
   const inv = await deps.db.findInvite(hash);
+  // A typed code gets one answer whatever the reason, so guessing one teaches nothing.
   if (typed) {
-    if (!inv) return new Problem(404, 'invite_not_found', 'That sign-in code isn’t one Longbox knows. Check you typed it right.');
-    if (inv.revoked_at) return new Problem(410, 'invite_revoked', 'That sign-in code was withdrawn. Make a new one.');
-    if (inv.used_at) return new Problem(410, 'invite_used', 'That sign-in code has been used already. Make a new one.');
-    return new Problem(410, 'invite_expired', `That sign-in code has run out (each one lasts ${SIGN_IN_CODE_MINUTES} minutes). Make a new one.`);
+    return new Problem(
+      404,
+      'invite_not_found',
+      `That sign-in code doesn’t work. Check you typed it right; each one works once, for ${SIGN_IN_CODE_MINUTES} minutes. If it still doesn’t, make a new one.`,
+    );
   }
   if (!inv) return new Problem(404, 'invite_not_found', 'This invite link isn’t one Longbox knows. Check you have the whole link.');
   if (inv.revoked_at) return new Problem(410, 'invite_revoked', 'This invite link was withdrawn. Ask for a new one.');
@@ -220,24 +287,39 @@ type Body = Record<string, unknown>;
 
 async function route(path: string, req: Request, body: Body, deps: Deps): Promise<unknown> {
   const now = deps.now();
+  const address = addressOf(req);
   const nowIso = new Date(now).toISOString();
   switch (path) {
     case '/health':
       return { ok: true, passkeys: await deps.passkeysEnabled() };
 
     case '/invite/check': {
+      await checkCodeLimit(deps, address, now);
       const { code, typed } = codeOf(body);
-      const hash = await hashCode(code);
+      const hash = await locate(deps, code);
       const inv = await deps.db.findInvite(hash);
-      if (!inv || !goodInvite(inv, now)) throw await inviteProblem(deps, hash, typed);
-      return { kind: inv.kind, label: inv.label, expiresAt: inv.expires_at };
+      if (!inv || !goodInvite(inv, now)) {
+        await noteCodeFailure(deps, address, nowIso, 'check');
+        throw await inviteProblem(deps, hash, typed);
+      }
+      // A sign-in code says whose account it opens, so nobody is signed in to someone else's without knowing.
+      let account: { name: string | null; email: string | null } | undefined;
+      if (inv.kind === 'recover' && inv.user_id) {
+        const [m, u] = await Promise.all([deps.db.member(inv.user_id), deps.auth.user(inv.user_id)]);
+        account = { name: m?.name ?? null, email: maskEmail(u?.email ?? null) };
+      }
+      return { kind: inv.kind, label: inv.label, expiresAt: inv.expires_at, ...(account ? { account } : {}) };
     }
 
     case '/invite/accept': {
+      await checkCodeLimit(deps, address, now);
       const { code, typed } = codeOf(body);
-      const hash = await hashCode(code);
+      const hash = await locate(deps, code);
       const peek = await deps.db.findInvite(hash);
-      if (!peek || !goodInvite(peek, now)) throw await inviteProblem(deps, hash, typed);
+      if (!peek || !goodInvite(peek, now)) {
+        await noteCodeFailure(deps, address, nowIso, 'accept');
+        throw await inviteProblem(deps, hash, typed);
+      }
       let name: string | null = null;
       let email: string | null = null;
       if (peek.kind === 'join') {
@@ -250,11 +332,21 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       const inv = await deps.db.claimInvite(hash, nowIso);
       if (!inv) throw await inviteProblem(deps, hash, typed);
       let created: string | null = null;
+      let keepClaimed = false;
       try {
         let userId: string;
         if (inv.kind === 'join') {
           const made = await deps.auth.createUser(email!, name!);
-          if (made === 'exists') throw new Problem(409, 'email_exists', 'That email already has a Longbox account. Sign in to it instead, with a sign-in code from a device that’s signed in (Settings, Longbox account).');
+          if (made === 'exists') {
+            // The link is used up either way, so one link can't be used to test which emails have accounts.
+            keepClaimed = true;
+            deps.log('join_email_taken', { address, invite: inv.id });
+            throw new Problem(
+              409,
+              'email_exists',
+              'That email can’t be used for a new Longbox account, so this invite link is used up. If you already have an account, sign in with a sign-in code from a device that’s signed in (Settings, Longbox account); otherwise ask for a new link.',
+            );
+          }
           userId = created = made.id;
           await deps.db.insertMember({ user_id: userId, name: name!, role: inv.role, invited_by: inv.created_by });
         } else {
@@ -264,11 +356,13 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
           email = user.email;
         }
         await deps.db.finishInvite(inv.id, userId);
-        return { email, tokenHash: await deps.auth.signInToken(email!) };
+        const tokenHash = await deps.auth.signInToken(email!);
+        deps.log('code_used', { address, invite: inv.id, kind: inv.kind, user: userId, createdBy: inv.created_by });
+        return { email, tokenHash };
       } catch (err) {
         // Nothing is kept from a try that didn't finish, so the link still works.
         if (created) await deps.auth.deleteUser(created).catch(() => undefined);
-        await deps.db.releaseInvite(inv.id).catch(() => undefined);
+        if (!keepClaimed) await deps.db.releaseInvite(inv.id).catch(() => undefined);
         throw err;
       }
     }
@@ -293,6 +387,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       if ('error' in r) throw new Problem(r.revoked ? 409 : 502, r.revoked ? 'dropbox_revoked' : 'dropbox_unavailable', r.revoked ? 'Dropbox no longer accepts that connection. Connect Dropbox again.' : `Dropbox didn’t answer (${r.error}). Try again in a moment.`);
       const account = await deps.dropbox.account(r.accessToken);
       await deps.db.saveDropbox(user.id, refreshToken, account, appKey);
+      deps.log('dropbox_linked', { address, user: user.id, dropbox: account.accountId });
       // The owner's app key is the one everyone else's devices connect with.
       if (member.role === 'owner' && (await deps.db.setting(APP_KEY_SETTING)) !== appKey) await deps.db.setSetting(APP_KEY_SETTING, appKey);
       return { accessToken: r.accessToken, expiresIn: r.expiresIn, dropbox: { accountId: account.accountId, name: account.name, email: account.email } };
@@ -313,6 +408,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
         if (!(err instanceof Problem) || err.code === 'dropbox_unavailable') throw err;
       }
       await deps.db.forgetDropbox(user.id);
+      deps.log('dropbox_unlinked', { address, user: user.id });
       return { ok: true };
     }
 
@@ -331,8 +427,10 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       // For someone else: a link to send them, good for a day (or a week, to join).
       const own = kind === 'recover' && forUser === user.id;
       const code = own ? newShortCode() : newCode();
+      // Only your newest sign-in code works, so there's never a pile of live ones to guess at.
+      if (own) await deps.db.revokeOwnCodes(user.id, nowIso);
       const inv = await deps.db.insertInvite({
-        code_hash: await hashCode(code),
+        code_hash: await keyedHash(code, deps.codeSecret),
         kind,
         label,
         role: 'member',
@@ -340,6 +438,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
         created_by: user.id,
         expires_at: new Date(now + (own ? SIGN_IN_CODE_MINUTES * 60_000 : INVITE_DAYS[kind] * DAY)).toISOString(),
       });
+      deps.log('code_made', { address, invite: inv.id, kind, by: user.id, for: forUser });
       return { code, id: inv.id, kind, expiresAt: inv.expires_at };
     }
 
@@ -382,6 +481,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
       const id = text(body.id, 64);
       if (!id) throw new Problem(400, 'bad_request', 'Which invite?');
       await deps.db.revokeInvite(id, nowIso);
+      deps.log('invite_revoked', { address, invite: id });
       return { ok: true };
     }
 
@@ -399,6 +499,7 @@ async function route(path: string, req: Request, body: Body, deps: Deps): Promis
         /* not linked, or Dropbox is away: removing the account still drops the token */
       }
       await deps.auth.deleteUser(id);
+      deps.log('member_removed', { address, user: id, by: user.id });
       return { ok: true };
     }
 

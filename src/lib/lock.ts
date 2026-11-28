@@ -24,6 +24,8 @@ export async function fetchLockStatus(): Promise<LockStatus | null> {
 /**
  * Signs this device out of the lock. The offline copy of the app is removed
  * too, otherwise the service worker could still open it without a password.
+ * (The caller disconnects Dropbox and the Longbox account first, so nothing
+ * that opens your library is left in this browser.)
  */
 export async function lockThisDevice(): Promise<void> {
   try {
@@ -38,5 +40,10 @@ export async function lockThisDevice(): Promise<void> {
   } catch {
     /* no cache storage */
   }
-  location.assign('/__longbox/lock');
+  try {
+    await fetch('/__longbox/lock', { method: 'POST', credentials: 'same-origin', redirect: 'manual' });
+  } catch {
+    /* offline: the cookie stays until it's next online, but nothing here opens the library */
+  }
+  location.assign('/');
 }

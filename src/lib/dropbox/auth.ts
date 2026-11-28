@@ -10,6 +10,8 @@ export const TOKEN_URL = 'https://api.dropboxapi.com/oauth2/token';
 const TOKENS_KEY = 'longbox.dropbox.tokens';
 const APP_KEY_KEY = 'longbox.dropbox.appKey';
 const PKCE_KEY = 'longbox.dropbox.pkce';
+/** The Longbox account a Dropbox connect was started for, so the connection only goes to that account. */
+const INTENT_KEY = 'longbox.dropbox.forAccount';
 
 export interface DropboxTokens {
   accessToken: string;
@@ -73,13 +75,18 @@ async function sha256(text: string): Promise<Uint8Array> {
   return new Uint8Array(digest);
 }
 
-/** Send the browser to Dropbox to approve access. Returns when the redirect starts. */
-export async function beginSignIn(appKey: string): Promise<void> {
+/**
+ * Send the browser to Dropbox to approve access. Returns when the redirect starts.
+ * `forAccount` is the Longbox account (user id) the connection is meant for, when there is one.
+ */
+export async function beginSignIn(appKey: string, forAccount: string | null = null): Promise<void> {
   const verifier = randomString(48);
   const challenge = base64url(await sha256(verifier));
   const state = randomString(18);
   safeSet('session', PKCE_KEY, JSON.stringify({ verifier, state, appKey, redirect: redirectUri() }));
   safeSet('local', PKCE_KEY, JSON.stringify({ verifier, state, appKey, redirect: redirectUri() }));
+  if (forAccount) safeSet('local', INTENT_KEY, forAccount);
+  else safeRemove('local', INTENT_KEY);
   const params = new URLSearchParams({
     client_id: appKey,
     response_type: 'code',
@@ -100,14 +107,21 @@ export async function completeSignInFromUrl(): Promise<DropboxTokens | null> {
   if (!code && !error) return null;
   const state = url.searchParams.get('state');
   window.history.replaceState(null, '', `${url.pathname}${url.hash}`);
-  if (error) {
-    const desc = url.searchParams.get('error_description');
-    throw new AuthError(error === 'access_denied' ? 'Dropbox access was declined.' : desc || `Dropbox sign-in failed (${error}).`);
-  }
   const raw = safeGet('session', PKCE_KEY) ?? safeGet('local', PKCE_KEY);
   safeRemove('session', PKCE_KEY);
   safeRemove('local', PKCE_KEY);
-  const saved = raw ? (JSON.parse(raw) as { verifier: string; state: string; appKey: string; redirect: string }) : null;
+  let saved: { verifier: string; state: string; appKey: string; redirect: string } | null = null;
+  try {
+    saved = raw ? JSON.parse(raw) : null;
+  } catch {
+    saved = null;
+  }
+  if (error) {
+    // Dropbox's own description isn't shown: anyone can put words in a link, so only its error code is.
+    if (error === 'access_denied') throw new AuthError('Dropbox access was declined.');
+    const code = error.replace(/[^a-z_]/gi, '').slice(0, 40) || 'error';
+    throw new AuthError(`Dropbox sign-in failed (${code}).`);
+  }
   if (!saved || saved.state !== state) {
     throw new AuthError('This sign-in link doesn’t match the one Longbox started. Connect Dropbox again.');
   }
@@ -134,6 +148,13 @@ export async function completeSignInFromUrl(): Promise<DropboxTokens | null> {
   if (!getAppKey()) setAppKey(saved.appKey);
   saveTokens(tokens);
   return tokens;
+}
+
+/** The Longbox account the last Dropbox connect was started for (read once), or null. */
+export function takeConnectIntent(): string | null {
+  const v = safeGet('local', INTENT_KEY);
+  safeRemove('local', INTENT_KEY);
+  return v;
 }
 
 export async function refreshTokens(tokens: DropboxTokens, appKey: string): Promise<DropboxTokens> {

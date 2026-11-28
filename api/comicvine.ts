@@ -14,7 +14,11 @@
  * ComicVine doesn't answer in 15 seconds is given up.
  */
 
+import { makeGuard } from '../server/apiGuard.js';
+
 const BASE = 'https://comicvine.gamespot.com/api';
+/** Lookups per address a minute, and keys ComicVine turns down per address in 10 minutes. */
+export const guard = makeGuard('ComicVine', { max: 120, windowMs: 60_000 }, { max: 5, windowMs: 10 * 60_000 });
 const TIMEOUT_MS = 15_000;
 const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/longbox)';
 
@@ -51,6 +55,8 @@ function json(body: unknown, status = 200, cache = 'no-store'): Response {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  const refused = guard.check(request);
+  if (refused) return refused;
   const url = new URL(request.url);
   const kind = url.searchParams.get('kind');
   const key = (request.headers.get('x-comicvine-key') ?? '').trim();
@@ -139,6 +145,7 @@ export async function GET(request: Request): Promise<Response> {
   }
   if (body.status_code !== 1) {
     const status = body.status_code === 100 ? 401 : body.status_code === 107 ? 429 : 502;
+    if (status === 401) guard.badCredentials(request);
     return json({ error: body.error || 'ComicVine reported an error.' }, status);
   }
   // This browser may reuse the answer for a day; no shared cache keeps it.

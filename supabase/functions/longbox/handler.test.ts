@@ -1,6 +1,6 @@
 /** Longbox accounts, server side: invite links, members, and Dropbox connections kept for each member. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { APP_KEY_SETTING, handle, hashCode, type AuthUser, type Deps, type DropboxAccount, type InviteRow, type MemberRow } from './handler';
+import { APP_KEY_SETTING, CODE_LIMITS, handle, hashCode, keyedHash, maskEmail, type AuthUser, type Deps, type DropboxAccount, type InviteRow, type MemberRow } from './handler';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.parse('2026-10-21T12:00:00Z');
@@ -19,13 +19,27 @@ interface World {
   revokedAccess: string[];
   failSignIn: boolean;
   nextUser: number;
+  attempts: Array<{ key: string; at: string }>;
+  logs: Array<{ event: string; data: Record<string, unknown> }>;
 }
+
+const SECRET = 'test-code-secret';
 
 let w: World;
 
 function deps(): Deps {
   return {
     now: () => w.now,
+    codeSecret: SECRET,
+    attempts: {
+      failures: async (key, since) => w.attempts.filter((a) => a.key === key && a.at >= since).length,
+      async fail(key, at) {
+        w.attempts.push({ key, at });
+      },
+    },
+    log(event, data) {
+      w.logs.push({ event, data });
+    },
     async userFromToken(token) {
       const id = w.tokens.get(token);
       return id ? (w.users.get(id) ?? null) : null;
@@ -61,6 +75,11 @@ function deps(): Deps {
       async revokeInvite(id, nowIso) {
         const i = w.invites.find((x) => x.id === id && !x.used_at);
         if (i) i.revoked_at = nowIso;
+      },
+      async revokeOwnCodes(userId, nowIso) {
+        for (const i of w.invites) {
+          if (i.kind === 'recover' && i.user_id === userId && i.created_by === userId && !i.used_at && !i.revoked_at && Date.parse(i.expires_at) > Date.parse(nowIso)) i.revoked_at = nowIso;
+        }
       },
       async dropboxInfo(id) {
         const l = w.links.get(id);
@@ -119,11 +138,11 @@ function deps(): Deps {
   };
 }
 
-async function call(path: string, body: unknown = {}, token?: string, origin = 'https://longbox-six.vercel.app') {
+async function call(path: string, body: unknown = {}, token?: string, origin = 'https://longbox-six.vercel.app', address = '203.0.113.7') {
   const res = await handle(
     new Request(`https://x.supabase.co/functions/v1/longbox${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', origin, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      headers: { 'Content-Type': 'application/json', origin, 'x-forwarded-for': address, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body),
     }),
     deps(),
@@ -173,6 +192,8 @@ beforeEach(() => {
     revokedAccess: [],
     failSignIn: false,
     nextUser: 0,
+    attempts: [],
+    logs: [],
   };
 });
 
@@ -201,14 +222,16 @@ describe('invite links', () => {
     expect((await call('/invite/accept', { code: CODE, name: 'Again', email: 'again@example.com' })).body.error).toBe('invite_used');
   });
 
-  it('asks for a name and an email, and leaves the link working when the email is taken', async () => {
+  it('asks for a name and an email, and uses the link up when the email is taken', async () => {
     await addInvite(CODE);
     expect((await call('/invite/accept', { code: CODE, email: 'a@example.com' })).body.error).toBe('name_needed');
     expect((await call('/invite/accept', { code: CODE, name: 'A', email: 'not an email' })).body.error).toBe('email_needed');
     const taken = await call('/invite/accept', { code: CODE, name: 'A', email: 'jason@example.com' });
     expect(taken.status).toBe(409);
     expect(taken.body.error).toBe('email_exists');
-    expect((await call('/invite/check', { code: CODE })).status).toBe(200);
+    // So one link can't be used to find out which emails have accounts.
+    expect((await call('/invite/check', { code: CODE })).body.error).toBe('invite_used');
+    expect((await call('/invite/accept', { code: CODE, name: 'B', email: 'b@example.com' })).body.error).toBe('invite_used');
   });
 
   it('undoes an account it couldn’t sign in, so the link can be tried again', async () => {
@@ -224,7 +247,8 @@ describe('invite links', () => {
     w.users.set('u-9', { id: 'u-9', email: 'becca@example.com' });
     w.members.set('u-9', { user_id: 'u-9', name: 'Becca', role: 'member', invited_by: OWNER, created_at: '' });
     await addInvite(CODE, { kind: 'recover', user_id: 'u-9' });
-    expect((await call('/invite/check', { code: CODE })).body.kind).toBe('recover');
+    // It says whose account it opens, with most of the email hidden.
+    expect((await call('/invite/check', { code: CODE })).body).toMatchObject({ kind: 'recover', account: { name: 'Becca', email: 'b***@example.com' } });
     expect((await call('/invite/accept', { code: CODE })).body).toEqual({ email: 'becca@example.com', tokenHash: 'hash-for-becca@example.com' });
   });
 });
@@ -292,7 +316,9 @@ describe('the owner’s people', () => {
     expect(made.body).toMatchObject({ kind: 'join', expiresAt: new Date(T0 + 7 * DAY).toISOString() });
     const code = made.body.code as string;
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(w.invites[0].code_hash).toBe(await hashCode(code));
+    // Kept as an HMAC with the server's secret, not a plain hash anyone could recompute.
+    expect(w.invites[0].code_hash).toBe(await keyedHash(code, SECRET));
+    expect(w.invites[0].code_hash).not.toBe(await hashCode(code));
     expect(JSON.stringify(w.invites)).not.toContain(code);
     expect((await call('/invite/accept', { code, name: 'Becca', email: 'becca@example.com' })).status).toBe(200);
     expect([...w.members.values()].find((m) => m.name === 'Becca')).toMatchObject({ role: 'member', invited_by: OWNER });
@@ -322,12 +348,13 @@ describe('the owner’s people', () => {
     expect((await call('/invite/check', { code: typed })).body).toMatchObject({ kind: 'recover' });
     w.now = T0 + 14 * 60_000;
     expect((await call('/invite/accept', { code: typed })).body).toEqual({ email: 'jason@example.com', tokenHash: 'hash-for-jason@example.com' });
+    // A typed code that doesn't work gets the same answer whatever the reason, so guesses learn nothing.
     const again = await call('/invite/accept', { code });
-    expect(again.body).toMatchObject({ error: 'invite_used', message: expect.stringMatching(/sign-in code has been used/) });
+    expect(again.body).toMatchObject({ error: 'invite_not_found', message: expect.stringMatching(/doesn’t work/) });
 
     const late = await call('/invites/create', { kind: 'recover' }, t);
     w.now += 15 * 60_000 + 1;
-    expect((await call('/invite/accept', { code: late.body.code })).body).toMatchObject({ error: 'invite_expired', message: expect.stringMatching(/15 minutes/) });
+    expect((await call('/invite/accept', { code: late.body.code })).body).toMatchObject({ error: 'invite_not_found', message: expect.stringMatching(/15 minutes/) });
     expect((await call('/invite/check', { code: 'ZZZZ-ZZZZ' })).body).toMatchObject({ error: 'invite_not_found', message: expect.stringMatching(/typed it right/) });
     expect((await call('/invite/check', { code: 'UUUU-UUUU' })).status).toBe(400);
   });
@@ -391,5 +418,56 @@ describe('requests', () => {
     expect((await call('/nope')).status).toBe(404);
     const bad = await handle(new Request('https://x.supabase.co/longbox/me', { method: 'POST', body: '{nope' }), deps());
     expect(bad.status).toBe(400);
+  });
+});
+
+describe('guessing codes', () => {
+  it('turns an address away after too many codes that didn’t work, and others still get through', async () => {
+    await addInvite(CODE);
+    for (let i = 0; i < CODE_LIMITS.perAddress; i++) {
+      expect((await call('/invite/check', { code: `ABCD-${String(i).padStart(4, '0')}` })).status).toBe(404);
+    }
+    const limited = await call('/invite/check', { code: CODE });
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toBe('too_many_tries');
+    expect((await call('/invite/accept', { code: CODE, name: 'A', email: 'a@example.com' })).status).toBe(429);
+    // Someone else, elsewhere, is unaffected; and the window passes.
+    expect((await call('/invite/check', { code: CODE }, undefined, undefined, '198.51.100.1')).status).toBe(200);
+    w.now += CODE_LIMITS.windowMinutes * 60_000 + 1;
+    expect((await call('/invite/check', { code: CODE })).status).toBe(200);
+    expect(w.logs.filter((l) => l.event === 'code_failed')).toHaveLength(CODE_LIMITS.perAddress);
+  });
+
+  it('stops everyone for a while when codes fail from all over', async () => {
+    await addInvite(CODE);
+    for (let i = 0; i < CODE_LIMITS.overall; i++) w.attempts.push({ key: 'all', at: new Date(w.now).toISOString() });
+    expect((await call('/invite/check', { code: CODE }, undefined, undefined, '198.51.100.9')).status).toBe(429);
+  });
+
+  it('keeps only your newest sign-in code working', async () => {
+    const t = tokenFor(OWNER);
+    const first = await call('/invites/create', { kind: 'recover' }, t);
+    const second = await call('/invites/create', { kind: 'recover' }, t);
+    expect((await call('/invite/check', { code: first.body.code })).status).toBe(404);
+    expect((await call('/invite/check', { code: second.body.code })).status).toBe(200);
+  });
+
+  it('still finds links made before codes were keyed', async () => {
+    await addInvite(CODE); // kept as plain SHA-256, the way older links were
+    expect((await call('/invite/check', { code: CODE })).status).toBe(200);
+    expect((await call('/invite/accept', { code: CODE, name: 'A', email: 'a@example.com' })).status).toBe(200);
+  });
+
+  it('logs codes made and used', async () => {
+    const t = tokenFor(OWNER);
+    const made = await call('/invites/create', { kind: 'recover' }, t);
+    await call('/invite/accept', { code: made.body.code });
+    expect(w.logs.map((l) => l.event)).toEqual(['code_made', 'code_used']);
+  });
+
+  it('hides most of an email', () => {
+    expect(maskEmail('becca@example.com')).toBe('b***@example.com');
+    expect(maskEmail(null)).toBeNull();
+    expect(maskEmail('nope')).toBeNull();
   });
 });

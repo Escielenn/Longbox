@@ -32,7 +32,10 @@ function number(b: Uint8Array, at: number, len: number): number {
     return n;
   }
   const s = text(b, at, len).trim();
-  return s ? parseInt(s, 8) : 0;
+  // Octal digits only: no sign, so a crafted header can't claim a negative size and loop back on itself.
+  if (!s) return 0;
+  if (!/^[0-7]+$/.test(s)) throw new ArchiveError('corrupt', 'This CBT’s tar headers are damaged.');
+  return parseInt(s, 8);
 }
 
 function allZero(b: Uint8Array): boolean {
@@ -96,8 +99,11 @@ async function walk(
     const h = await read(pos, BLOCK, pos > 0);
     if (allZero(h)) return { entries, complete: true };
     const { name, type, size: len } = header(h);
+    if (!Number.isSafeInteger(len) || len < 0 || len > size) throw new ArchiveError('corrupt', 'This CBT’s tar headers are damaged.');
     const dataAt = pos + BLOCK;
     const next = dataAt + Math.ceil(len / BLOCK) * BLOCK;
+    // Always forward: a header that doesn't move on would be read again forever.
+    if (next <= pos) throw new ArchiveError('corrupt', 'This CBT’s tar headers are damaged.');
     if (type === 'L') longName = text(await read(dataAt, len, true), 0, len);
     else if (type === 'x') longName = paxPath(await read(dataAt, len, true)) ?? longName;
     else if (type !== 'g') {

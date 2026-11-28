@@ -21,6 +21,7 @@ const acct = vi.hoisted(() => ({
   linked: true,
   appKey: null as string | null,
   oauth: null as Tokens | null,
+  intent: null as string | null,
   local: null as Tokens | null,
   set: null as Tokens | null,
   calls: [] as string[],
@@ -42,6 +43,11 @@ vi.mock('../lib/dropbox/auth', async (orig) => ({
   ...(await orig<typeof import('../lib/dropbox/auth')>()),
   getAppKey: () => acct.appKey,
   completeSignInFromUrl: async () => acct.oauth,
+  takeConnectIntent: () => {
+    const v = acct.intent;
+    acct.intent = null;
+    return v;
+  },
   revokeToken: async (t: string) => void acct.revoked.push(t),
   loadTokens: () => acct.local,
 }));
@@ -82,6 +88,7 @@ vi.mock('../lib/account/client', () => {
       acct.linked = true;
       return { accessToken: 'linked', expiresAt: Date.now() + 3_600_000, accountId: 'dbid:B' };
     },
+    currentUserId: async () => (acct.session ? 'u1' : null),
     async me() {
       acct.calls.push('me');
       if (acct.serverSignedOut) throw new AccountError('signed_out', 'Sign in again.');
@@ -124,7 +131,7 @@ const library = () => {
 
 beforeEach(() => {
   reset();
-  Object.assign(acct, { session: false, serverSignedOut: false, linked: true, appKey: null, oauth: null, local: null, set: null, calls: [], revoked: [] });
+  Object.assign(acct, { session: false, serverSignedOut: false, linked: true, appKey: null, oauth: null, intent: null, local: null, set: null, calls: [], revoked: [] });
   tokens.signedIn = false;
   tokens.accountId = null;
 });
@@ -191,11 +198,25 @@ describe('Longbox accounts on a device', () => {
     acct.linked = false;
     acct.appKey = 'ownerkey1234'; // kept when the connection came back with the account's key
     acct.oauth = acct.local = { accessToken: 'direct', refreshToken: 'refresh-new', expiresAt: Date.now() + 3_600_000, accountId: 'dbid:B' };
+    acct.intent = 'u1'; // the connect was started for this account
     const useStore = await freshPage();
     await useStore.getState().boot();
     expect(acct.calls).toContain('link refresh-new ownerkey1234');
     expect(acct.set).toMatchObject({ accessToken: 'linked', refreshToken: '', viaAccount: true });
     await vi.waitFor(() => expect(useStore.getState().phase).toBe('ready'));
+  });
+
+  it('keeps a connection on the device when it was started for a different account', async () => {
+    library();
+    acct.session = true;
+    acct.linked = false;
+    acct.appKey = 'ownerkey1234';
+    acct.oauth = acct.local = { accessToken: 'direct', refreshToken: 'refresh-new', expiresAt: Date.now() + 3_600_000, accountId: 'dbid:B' };
+    acct.intent = 'someone-else';
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(acct.calls.some((c) => c.startsWith('link'))).toBe(false);
+    expect(useStore.getState().authError).toMatch(/connected on this device only/);
   });
 
   it('asks a device to sign in again when its account was signed out elsewhere', async () => {

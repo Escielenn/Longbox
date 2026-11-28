@@ -5,7 +5,7 @@
 import { readCode } from '../../lib/account/codes';
 import { hasAccountSession } from '../../lib/account/config';
 import { dropbox } from '../../lib/dropbox/api';
-import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey } from '../../lib/dropbox/auth';
+import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey, takeConnectIntent } from '../../lib/dropbox/auth';
 import { isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState } from '../../lib/merge';
 import { kvGet, kvSet } from '../../lib/storage';
 import { emptyCollection, emptyLists, emptyMeta, emptyState, type FileEntry, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedState } from '../../lib/types';
@@ -134,10 +134,21 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
     async boot() {
       try {
         const tokens = await completeSignInFromUrl();
+        const intended = takeConnectIntent();
         if (tokens) {
           dropbox.setTokens(tokens);
-          // Connected for a Longbox account: the account keeps the connection, for every device.
-          if (hasAccountSession()) await linkThisDropbox();
+          // Connected for a Longbox account: the account keeps the connection, for every device. Only
+          // the account the connect was started for, though: if this device is signed in to another one
+          // now, the connection stays on this device and the person chooses in Settings.
+          if (hasAccountSession()) {
+            const now = await (await accountCode()).currentUserId();
+            if (intended && intended === now) await linkThisDropbox();
+            else
+              set({
+                authError:
+                  'Dropbox is connected on this device only: the Longbox account signed in here isn’t the one you started connecting for. To keep it with this account, use Settings, Longbox account.',
+              });
+          }
         }
       } catch (err) {
         set({ authError: messageOf(err) });
@@ -206,7 +217,8 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
         return;
       }
       set({ authError: null });
-      await beginSignIn(key);
+      const forAccount = hasAccountSession() ? await (await accountCode()).currentUserId() : null;
+      await beginSignIn(key, forAccount);
     },
 
     async signOut(force = false) {
@@ -225,6 +237,8 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
       dropbox.setTokens(null);
       await forgetLocalLibrary();
       if (hasAccountSession()) await (await accountCode()).signOutHere();
+      // The Metron password is kept in this browser only while it's in use.
+      if (get().local.metron) get().setLocal({ metron: undefined });
       set({ phase: getAppKey() ? 'signed-out' : 'setup', account: null, member: null, authError: null });
       return 'done';
     },

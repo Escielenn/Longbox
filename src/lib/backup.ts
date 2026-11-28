@@ -124,13 +124,42 @@ function isObject(x: unknown): x is Record<string, unknown> {
   return !!x && typeof x === 'object' && !Array.isArray(x);
 }
 
+/** Far more than any real library's backup, unpacked; a crafted .gz could unpack to far more. */
+export const MAX_BACKUP_BYTES = 200 * 1024 * 1024;
+const tooBig = () => new BackupError(`This file is too big to be a Longbox backup (over ${MAX_BACKUP_BYTES / 1024 / 1024} MB unpacked).`);
+
+/** Unpack gzip, stopping once the output passes MAX_BACKUP_BYTES. */
+async function gunzipCapped(bytes: Uint8Array): Promise<string> {
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BACKUP_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(out);
+}
+
 /** Read a backup file, compressed or not. Says plainly why when it isn't one Longbox can use. */
 export async function decodeBackup(bytes: Uint8Array): Promise<Backup> {
   let text: string;
+  if (bytes.byteLength > MAX_BACKUP_BYTES) throw tooBig();
   try {
     if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
       if (typeof DecompressionStream === 'undefined') throw new BackupError('This browser can’t open compressed backups. Try another browser.');
-      text = await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      text = await gunzipCapped(bytes);
     } else text = new TextDecoder().decode(bytes);
   } catch (err) {
     if (err instanceof BackupError) throw err;

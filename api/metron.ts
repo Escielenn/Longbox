@@ -11,7 +11,11 @@
  * ComicVine id, a series' issues (a page at a time), and one issue.
  */
 
+import { makeGuard } from '../server/apiGuard.js';
+
 const BASE = 'https://metron.cloud/api';
+/** Lookups per address a minute (Metron allows each account 20), and sign-ins Metron turns down per address in 10 minutes. */
+export const guard = makeGuard('Metron', { max: 40, windowMs: 60_000 }, { max: 5, windowMs: 10 * 60_000 });
 const TIMEOUT_MS = 15_000;
 const UA = 'Longbox/1.0 (personal comic library; https://github.com/Escielenn/longbox)';
 
@@ -23,6 +27,8 @@ function json(body: unknown, status = 200, cache = 'no-store'): Response {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  const refused = guard.check(request);
+  if (refused) return refused;
   const url = new URL(request.url);
   const kind = url.searchParams.get('kind');
   const auth = (request.headers.get('x-metron-auth') ?? '').trim();
@@ -63,7 +69,10 @@ export async function GET(request: Request): Promise<Response> {
   } finally {
     clearTimeout(timer);
   }
-  if (res.status === 401 || res.status === 403) return json({ error: 'Metron didn’t accept that username and password.' }, 401);
+  if (res.status === 401 || res.status === 403) {
+    guard.badCredentials(request);
+    return json({ error: 'Metron didn’t accept that username and password.' }, 401);
+  }
   if (res.status === 429) return json({ error: 'Metron’s limit is used up for now (20 lookups a minute, 5,000 a day). Try again in a little while.' }, 429);
   if (res.status === 404) return json({ error: 'Metron has no record of that.' }, 404);
   let body: unknown;

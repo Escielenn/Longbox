@@ -12,6 +12,7 @@ import { moveKey } from '../lib/lists';
 import { navigate, openReader, type ReaderContext } from '../router';
 import { useStore } from '../store/store';
 import { storylineProgress, storylineYears } from './StorylinesView';
+import { safeCvUrl } from '../lib/safeUrl';
 
 /** ComicVine storylines this session already went to fetch, so a failure isn't retried in a loop. */
 const fetchedOnce = new Set<number>();
@@ -123,7 +124,8 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
       navigate({ name: 'listDetail', id });
     },
   });
-  if (st.url) menu.push({ label: 'Open on ComicVine', icon: 'external', onSelect: () => window.open(st.url!, '_blank', 'noopener') });
+  const cvUrl = safeCvUrl(st.url);
+  if (cvUrl) menu.push({ label: 'Open on ComicVine', icon: 'external', onSelect: () => window.open(cvUrl, '_blank', 'noopener') });
 
   return (
     <div className="page page-storyline">
@@ -223,7 +225,7 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
         {st.complete ? (
           <p className="cv-credit">
             Reading order and covers of issues you don’t have come from{' '}
-            <a className="text-link" href={st.url ?? 'https://comicvine.gamespot.com/'} target="_blank" rel="noopener noreferrer">
+            <a className="text-link" href={safeCvUrl(st.url) ?? 'https://comicvine.gamespot.com/'} target="_blank" rel="noopener noreferrer">
               ComicVine
             </a>
             .

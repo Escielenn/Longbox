@@ -7,6 +7,7 @@ import { paragraphs } from '../lib/cvText';
 import { creatorKey } from '../lib/library';
 import { routeHref } from '../router';
 import { Icon } from './Icon';
+import { safeCvUrl } from '../lib/safeUrl';
 
 function clip(text: string, limit: number): string {
   if (text.length <= limit) return text;
@@ -26,6 +27,7 @@ export function Expandable({
   limit?: number;
 }) {
   const [open, setOpen] = useState(false);
+  url = safeCvUrl(url);
   const paras = paragraphs(text);
   if (!paras.length) return null;
   const long = text.length > limit || paras.length > 1;

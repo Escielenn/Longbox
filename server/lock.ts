@@ -5,18 +5,28 @@
  *
  * Signing in sets an HttpOnly cookie holding an expiry time plus an HMAC of
  * it. The HMAC key comes from LONGBOX_LOCK_SECRET, a random value of its own,
- * when that's set; before then it's derived from the password. Either way,
- * changing it (or the password) signs every device out.
+ * when that's set (it should be: a warning is logged without it); before then
+ * it's derived from the password with PBKDF2, slowly, so a copied cookie
+ * doesn't let anyone test passwords quickly. Changing the secret, the
+ * password, or LONGBOX_LOCK_EPOCH (any value) signs every device out.
  *
  * Wrong passwords slow down: each one from the same address waits longer, and
  * after 15 in ten minutes that address is turned away until the ten minutes
- * are up. Counted on each server instance (they stay warm between requests),
- * so it holds back steady guessing; a firewall rule can add a hard limit.
+ * are up. An attempt is counted before the password is checked, so a burst
+ * sent all at once can't slip past. Counted on each server instance (they stay
+ * warm between requests), so it holds back steady guessing; a Vercel Firewall
+ * rate-limit rule on POSTs adds a hard limit across instances.
+ *
+ * Locking a device is a POST (so another site can't do it with a link) and
+ * tells the browser to drop its cached copy of the site.
  */
 import { lockPage } from './lockPage.js';
 
 export const SESSION_COOKIE = 'longbox_session';
-export const SESSION_DAYS = 180;
+export const SESSION_DAYS = 90;
+/** Shorter than this and a warning is logged: a short password can be guessed. */
+export const MIN_PASSWORD_LENGTH = 12;
+const PBKDF2_ITERATIONS = 210_000;
 export const LOCK_PATH = '/__longbox';
 export const PASSWORD_FIELD = 'longbox-password';
 
@@ -33,11 +43,32 @@ function base64url(bytes: Uint8Array): string {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** The cookie-signing key: the secret when there is one, else derived from the password. */
-async function signature(password: string, payload: string, secret?: string): Promise<string> {
-  const raw = await sha256(secret ? `longbox-session-secret-v1:${secret}` : `longbox-session-v1:${password}`);
-  const key = await crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload))));
+/** Keys derived from a password, kept so the slow derivation runs once per instance. */
+const derived = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
+
+async function passwordKey(password: string): Promise<Uint8Array<ArrayBuffer>> {
+  const base = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: encoder.encode('longbox-session-v2'), iterations: PBKDF2_ITERATIONS }, base, 256);
+  return new Uint8Array(bits);
+}
+
+/** The cookie-signing key: the secret when there is one, else derived (slowly) from the password. */
+async function signingKey(password: string, secret?: string): Promise<Uint8Array<ArrayBuffer>> {
+  if (secret) return sha256(`longbox-session-secret-v1:${secret}`);
+  let key = derived.get(password);
+  if (!key) {
+    if (derived.size > 4) derived.clear();
+    key = passwordKey(password);
+    derived.set(password, key);
+  }
+  return key;
+}
+
+/** What's signed: the token's payload, and the epoch when one is set (changing it signs everyone out). */
+async function signature(password: string, payload: string, secret?: string, epoch?: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', await signingKey(password, secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const data = epoch ? `${payload}|epoch:${epoch}` : payload;
+  return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(data))));
 }
 
 function sameString(a: string, b: string): boolean {
@@ -47,18 +78,18 @@ function sameString(a: string, b: string): boolean {
 }
 
 /** A session token that expires SESSION_DAYS from `now`. */
-export async function createSession(password: string, now: number, secret?: string): Promise<string> {
+export async function createSession(password: string, now: number, secret?: string, epoch?: string): Promise<string> {
   const payload = `v1.${Math.floor(now / 1000) + SESSION_SECONDS}`;
-  return `${payload}.${await signature(password, payload, secret)}`;
+  return `${payload}.${await signature(password, payload, secret, epoch)}`;
 }
 
 /** The token's expiry (seconds since the epoch) if it is genuine and current, else null. */
-export async function verifySession(token: string | undefined, password: string, now: number, secret?: string): Promise<number | null> {
+export async function verifySession(token: string | undefined, password: string, now: number, secret?: string, epoch?: string): Promise<number | null> {
   const m = token ? /^v1\.(\d{9,12})\.([A-Za-z0-9_-]{43})$/.exec(token) : null;
   if (!m) return null;
   const expires = Number(m[1]);
   if (expires * 1000 <= now) return null;
-  return sameString(await signature(password, `v1.${m[1]}`, secret), m[2]) ? expires : null;
+  return sameString(await signature(password, `v1.${m[1]}`, secret, epoch), m[2]) ? expires : null;
 }
 
 /** Compares digests rather than the strings, so timing says nothing about the password. */
@@ -111,6 +142,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const FAILURE_WINDOW_MS = 10 * 60 * 1000;
 export const FAILURE_LIMIT = 15;
+/** Addresses remembered at most; past this the oldest are forgotten first. */
+const FAILURE_CAP = 5000;
 /** Wrong passwords by address in the current window, on this instance. */
 const failures = new Map<string, { count: number; since: number }>();
 
@@ -120,7 +153,9 @@ export function resetFailures(): void {
 }
 
 function clientAddress(request: Request): string {
-  return request.headers.get('x-real-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const addr = request.headers.get('x-real-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  // An IPv6 caller usually has a whole /64 to themselves: count it as one.
+  return addr.includes(':') ? addr.split(':').slice(0, 4).join(':') + '::/64' : addr;
 }
 
 function failuresFor(addr: string, now: number): { count: number; since: number } | undefined {
@@ -133,11 +168,17 @@ function failuresFor(addr: string, now: number): { count: number; since: number 
 }
 
 function noteFailure(addr: string, now: number): number {
-  if (failures.size > 5000) for (const [k, v] of failures) if (now - v.since >= FAILURE_WINDOW_MS) failures.delete(k);
   const rec = failuresFor(addr, now) ?? { count: 0, since: now };
   rec.count++;
+  failures.delete(addr); // re-inserted, so the Map stays oldest first
   failures.set(addr, rec);
+  while (failures.size > FAILURE_CAP) failures.delete(failures.keys().next().value!);
   return rec.count;
+}
+
+/** Take back an attempt counted ahead of a password that turned out right. */
+function unnoteFailure(addr: string): void {
+  failures.delete(addr);
 }
 
 /**
@@ -161,14 +202,26 @@ export interface GateOptions {
   now?: number;
   /** Pause after a wrong password, to slow down guessing; longer for each one in a row. */
   failureDelayMs?: number;
+  /** LONGBOX_LOCK_EPOCH: any value; changing it signs every device out without changing the password. */
+  epoch?: string;
+}
+
+let warned = false;
+function warnOnce(password: string, secret: string | undefined) {
+  if (warned) return;
+  warned = true;
+  if (!secret) console.warn('longbox lock: LONGBOX_LOCK_SECRET is not set; set it to a long random value so sign-ins are signed with a key of their own.');
+  if (password.length < MIN_PASSWORD_LENGTH) console.warn(`longbox lock: LONGBOX_PASSWORD is shorter than ${MIN_PASSWORD_LENGTH} characters, which makes it easier to guess.`);
 }
 
 /** Returns the response to send instead of the page, or null to let the request through. */
-export async function gate(request: Request, { password, secret, now = Date.now(), failureDelayMs = 700 }: GateOptions): Promise<Response | null> {
+export async function gate(request: Request, { password, secret, now = Date.now(), failureDelayMs = 700, epoch }: GateOptions): Promise<Response | null> {
   const url = new URL(request.url);
   const secure = url.protocol === 'https:';
   secret = secret?.trim() || undefined;
-  const session = () => verifySession(readCookie(request.headers.get('cookie'), SESSION_COOKIE), password!, now, secret);
+  epoch = epoch?.trim() || undefined;
+  if (password) warnOnce(password, secret);
+  const session = () => verifySession(readCookie(request.headers.get('cookie'), SESSION_COOKIE), password!, now, secret, epoch);
 
   if (url.pathname === `${LOCK_PATH}/status`) {
     const expires = password ? await session() : null;
@@ -177,7 +230,9 @@ export async function gate(request: Request, { password, secret, now = Date.now(
   if (!password || isPublicPath(url.pathname)) return null;
 
   if (url.pathname === `${LOCK_PATH}/lock`) {
-    return new Response(null, { status: 303, headers: { ...NO_STORE, Location: '/', 'Set-Cookie': cookie('', 0, secure) } });
+    // A POST only, so another site can't lock you out with a link; the browser drops its cached copy of the site too.
+    if (request.method !== 'POST') return new Response('Use the Lock this device button in Settings.', { status: 405, headers: { ...NO_STORE, Allow: 'POST', 'Content-Type': 'text/plain; charset=utf-8' } });
+    return new Response(null, { status: 303, headers: { ...NO_STORE, Location: '/', 'Set-Cookie': cookie('', 0, secure), 'Clear-Site-Data': '"cache"' } });
   }
 
   const type = request.headers.get('content-type') ?? '';
@@ -187,15 +242,16 @@ export async function gate(request: Request, { password, secret, now = Date.now(
       const addr = clientAddress(request);
       // Too many wrong ones from here lately: not even checked until the window is up.
       if ((failuresFor(addr, now)?.count ?? 0) >= FAILURE_LIMIT) return lockScreen(429, true, true);
+      // Counted before the check, so many sent at once can't all get past the limit.
+      const count = noteFailure(addr, now);
       if (await passwordMatches(form.get(PASSWORD_FIELD) ?? '', password)) {
-        failures.delete(addr);
-        const token = await createSession(password, now, secret);
+        unnoteFailure(addr);
+        const token = await createSession(password, now, secret, epoch);
         return new Response(null, {
           status: 303,
           headers: { ...NO_STORE, Location: returnPath(url), 'Set-Cookie': cookie(token, SESSION_SECONDS, secure) },
         });
       }
-      const count = noteFailure(addr, now);
       if (failureDelayMs > 0) await wait(failureDelayMs * Math.min(count, 6));
       return lockScreen(401, true);
     }
