@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET } from '../api/comicvine';
+import { GET, guard } from '../api/comicvine';
 
 const KEY = '0123456789abcdef0123456789abcdef01234567';
 
@@ -7,7 +7,10 @@ function ask(query: string, key = KEY) {
   return GET(new Request(`https://longbox.test/api/comicvine?${query}`, { headers: { 'x-comicvine-key': key } }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  guard.reset();
+});
 
 describe('ComicVine proxy: issue covers', () => {
   it("asks ComicVine for one volume's issues with their images, 100 at a time", async () => {

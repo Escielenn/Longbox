@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET } from '../api/metron';
+import { GET, guard } from '../api/metron';
 
 const AUTH = btoa('reader:secret');
 
@@ -7,7 +7,10 @@ function ask(query: string, auth = AUTH) {
   return GET(new Request(`https://longbox.test/api/metron?${query}`, { headers: { 'x-metron-auth': auth } }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  guard.reset();
+});
 
 describe('Metron proxy', () => {
   it('looks a series up by its ComicVine id, with the caller’s sign-in', async () => {
