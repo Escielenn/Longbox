@@ -1,7 +1,9 @@
 /**
  * Recent problems, kept in memory (and for this tab's session) so a report
- * can say what went wrong. Nothing here leaves the device unless you copy it.
+ * can say what went wrong. They leave the device only when you copy them, or
+ * as a scrubbed crash report where this Longbox sends those (lib/crashReport).
  */
+import { reportCrash } from './crashReport';
 
 export interface RecordedError {
   at: number;
@@ -30,6 +32,7 @@ export function recordError(where: string, error: unknown): void {
   } catch {
     /* storage unavailable */
   }
+  reportCrash(where, error);
 }
 
 export function recentErrors(): RecordedError[] {
