@@ -26,6 +26,17 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.3',
+    date: '2026-11-28',
+    changes: [
+      "Notes and marginalia: write notes on an issue (from its card, also for issues you only have in print) or on a whole series (on its page), in Markdown, with your own tags. Turn them on in Settings, Notes and marginalia; they're off until you do, and turning them off hides them without deleting anything.",
+      "A small pen and a count in the line under a cover, and on a series card, says it has notes. Nothing is drawn on the cover. A series page's issues have a Has notes filter.",
+      "Notes, in the top bar (on a phone, from Bookmarks), lists every note to look through by words, series, tag or whether it's on an issue or a series. Search finds the words in your notes too.",
+      "Export the notes shown as Markdown, each issue and series under its MLA 9 citation (writer, title, artist, series, number, publisher, date, leaving out what Longbox doesn't know and saying so), or as JSON with every field.",
+      "Your notes sync to your other devices and are saved in your Dropbox, in /Apps/Longbox/annotations, and in your backups. If two devices change the same note before syncing, Longbox keeps both versions, so nothing you write is lost.",
+    ],
+  },
+  {
     version: '1.7.0-beta.2',
     date: '2026-11-28',
     changes: [

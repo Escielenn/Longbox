@@ -19,7 +19,8 @@ import type { Library } from '../lib/library';
 import { mergeMeta } from '../lib/merge';
 import { clearOffline } from '../lib/offline';
 import { kvDelMany } from '../lib/storage';
-import { emptyCollection, emptyLists, emptyMeta, emptyState, type FileEntry } from '../lib/types';
+import { emptyAnnotations, emptyCollection, emptyLists, emptyMeta, emptyState, type FileEntry } from '../lib/types';
+import { annotationActions } from './parts/annotationActions';
 import { loadLocal, LOCAL_KEY } from './parts/local';
 import { collectionActions } from './parts/collectionActions';
 import { backupPart } from './parts/backupActions';
@@ -37,7 +38,7 @@ export type { Phase, OverrideSnapshot, NoteTarget, NotePatch, FitMode, LayoutMod
 export { STATE_DIR };
 
 /** Everything cached on this device that belongs to one Dropbox account. */
-const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', 'backupLook', OWNER_KEY];
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'annotations', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', 'backupLook', OWNER_KEY];
 
 const emptyLibrary: Library = {
   comics: [],
@@ -61,7 +62,7 @@ let hashIndex: { files: FileEntry[]; hashes: Set<string> } | null = null;
 
 export const useStore = create<Store>()((set, get) => {
   const sync = syncPart({ get, set });
-  const { rebuildNow, rebuildSoon, persistLocal, scheduleMetaSave, updateState, updateCollection, updateLists } = sync;
+  const { rebuildNow, rebuildSoon, persistLocal, scheduleMetaSave, updateState, updateCollection, updateLists, updateAnnotations } = sync;
 
   function knownHash(hash: string): boolean {
     const files = get().files;
@@ -89,6 +90,7 @@ export const useStore = create<Store>()((set, get) => {
       meta: emptyMeta(),
       collection: emptyCollection(),
       lists: emptyLists(),
+      annotations: emptyAnnotations(),
       library: emptyLibrary,
       account: null,
       scan: { running: false, seen: 0, error: null, lastScan: null },
@@ -152,6 +154,7 @@ export const useStore = create<Store>()((set, get) => {
       sync.scheduleStateSave(800);
       sync.scheduleCollectionSave(800);
       sync.scheduleListsSave(800);
+      sync.scheduleAnnotationsSave(800);
       scheduleMetaSave(1500);
       void refreshCustomCovers(get().files);
     },
@@ -183,6 +186,7 @@ export const useStore = create<Store>()((set, get) => {
     meta: emptyMeta(),
     collection: emptyCollection(),
     lists: emptyLists(),
+    annotations: emptyAnnotations(),
     library: emptyLibrary,
     scan: { running: false, seen: 0, error: null, lastScan: null },
     sync: { status: 'idle', error: null, lastSaved: null },
@@ -192,6 +196,7 @@ export const useStore = create<Store>()((set, get) => {
     ...backups.actions,
     ...collectionActions({ get, updateCollection }),
     ...listActions({ get, updateLists }),
+    ...annotationActions({ get, updateAnnotations }),
     ...sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWeeklyBackup: () => backups.scheduleWeekly() }),
     ...scan.actions,
     ...stateActions({ get, updateState, settleReadingRebuild: sync.settleReadingRebuild }),

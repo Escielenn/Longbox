@@ -202,6 +202,8 @@ export interface SyncedSettings {
   publisherNames?: Record<string, string>;
   /** Save a backup to Dropbox each week, keeping the last four. On unless turned off. */
   weeklyBackups?: boolean;
+  /** Notes and marginalia are turned on (absent: off, the default). */
+  annotations?: boolean;
   updatedAt: number;
   /**
    * When each setting last changed, so settings changed on two devices merge
@@ -217,6 +219,7 @@ export interface SettingsStamps {
   gapStart?: number;
   comicvineKey?: number;
   weeklyBackups?: number;
+  annotations?: number;
   publishers?: Record<string, number>;
 }
 
@@ -305,6 +308,45 @@ export interface SyncedCollection {
   version: number;
   notes: Record<string, IssueNote>;
   bookmarks: Record<string, Bookmark>;
+}
+
+/**
+ * Where a note is attached. Called an annotation in the code, since "notes"
+ * already means ratings and print copies there (IssueNote); the app calls it
+ * a note.
+ */
+export type AnnotationAnchor =
+  /** One issue: its note key (see noteKey), plus the file when there's a digital copy, so the note follows a renamed series. */
+  | { kind: 'issue'; key: string; f?: string; h?: string }
+  /** A whole series, by series key. */
+  | { kind: 'series'; key: string };
+
+/** A note you wrote. Keyed by a random id. */
+export interface Annotation {
+  anchor: AnnotationAnchor;
+  /** What it was attached to when last written ("Watchmen #1"), so it still reads well if the comic goes. */
+  label?: string;
+  /** The note itself, in Markdown. */
+  text: string;
+  tags?: string[];
+  createdAt: number;
+  updatedAt: number;
+  /** When this note changed before, newest first: how a merge tells an edit made on top of another from two made at once. */
+  prev?: number[];
+  /** The id of the note this is the other version of, kept when two devices changed that note at once. */
+  conflictOf?: string;
+  /** Deleted notes stay as tombstones so the deletion syncs. */
+  deleted?: boolean;
+}
+
+/** Your notes, synced as annotations/notes-0.json to notes-f.json (by the first character of each id). */
+export interface SyncedAnnotations {
+  version: number;
+  notes: Record<string, Annotation>;
+}
+
+export function emptyAnnotations(): SyncedAnnotations {
+  return { version: 1, notes: {} };
 }
 
 /** One issue in a reading list: enough to find it in your library, or to show it as missing. */

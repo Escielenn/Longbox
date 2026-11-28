@@ -15,6 +15,7 @@ function holds(s: BackupSummary): string[] {
   if (s.print) lines.push(`${plural(s.print, 'issue')} owned in print`);
   if (s.readElsewhere) lines.push(`${plural(s.readElsewhere, 'issue')} read elsewhere`);
   if (s.bookmarks) lines.push(plural(s.bookmarks, 'bookmark'));
+  if (s.annotations) lines.push(plural(s.annotations, 'note'));
   if (s.lists) lines.push(`${plural(s.lists, 'reading list')} (${plural(s.listIssues, 'issue')})`);
   if (s.orders) lines.push(plural(s.orders, 'storyline order'));
   if (s.corrections) lines.push(plural(s.corrections, 'correction'));
@@ -72,7 +73,7 @@ export function RestoreDialog({ backup, from, onClose }: { backup: Backup; from:
       {confirming ? (
         <div className="restore-confirm" role="alert">
           <p>
-            <strong>Replace everything?</strong> Your reading, ratings and notes, bookmarks, reading lists, storyline orders, corrections, storylines and chosen
+            <strong>Replace everything?</strong> Your reading, ratings, notes, bookmarks, reading lists, storyline orders, corrections, storylines and chosen
             covers become exactly what this backup holds, on every device. Anything you did since it was made is lost, though Undo puts it back for a moment.
           </p>
           <div className="button-row">

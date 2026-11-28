@@ -19,6 +19,7 @@ import type { NewListItem } from '../lib/lists';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
 import { CastChips, Expandable, StorylineChips } from './About';
+import { NotesSection, useAnnotationIndex } from './Annotations';
 import { StarInput } from './Collection';
 import { useCoverProblem } from '../hooks/useCover';
 import { Cover, CvImage } from './Cover';
@@ -350,6 +351,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
   const gapComic = target.kind === 'gap' && series ? series.comics.find((c) => c.noteKey === noteKey(series.key, target.cellKey)) : undefined;
   const shown = comic ?? gapComic;
   const coverIssue = useCoverProblem(shown?.file.hash);
+  const noteIndex = useAnnotationIndex();
 
   if (!series || (target.kind === 'comic' && !comic)) return null;
 
@@ -463,6 +465,12 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
       </div>
 
       <IssueAbout series={series} comic={shown} gapKey={gapKey} onNavigate={close} />
+
+      <NotesSection
+        anchor={shown ? { kind: 'issue', key: shown.noteKey, f: shown.id, h: shown.file.hash } : { kind: 'issue', key: noteTarget.key }}
+        label={shown ? shown.label : `${series.name} #${target.kind === 'gap' ? target.label : ''}`}
+        ids={noteIndex.byIssue.get(shown ? shown.noteKey : noteTarget.key) ?? []}
+      />
 
       {shown ? (
         <section className="sheet-bookmarks" aria-label="Bookmarks">

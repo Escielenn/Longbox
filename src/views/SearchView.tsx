@@ -1,5 +1,9 @@
 import { useMemo } from 'react';
+import { NoteItem, useAnnotationIndex, useNotesEnabled } from '../components/Annotations';
 import { IssueTile } from '../components/IssueTile';
+import { noteMatches } from '../lib/annotations';
+import { comicsByNoteKey, describePlace } from '../lib/annotationExport';
+import { NoteAbout } from './NotesView';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural } from '../lib/format';
@@ -16,13 +20,23 @@ function storylineSummary(st: Storyline): string {
 export function SearchView({ q }: { q: string }) {
   const library = useStore((s) => s.library);
   const hits = useMemo(() => searchLibrary(library, q), [library, q]);
+  const notesOn = useNotesEnabled();
+  const noteIndex = useAnnotationIndex();
+  const noteHits = useMemo(() => {
+    if (!notesOn || !noteIndex.all.length) return [];
+    const byKey = comicsByNoteKey(library);
+    return noteIndex.all
+      .map((e) => ({ ...e, info: describePlace(e.note, e.place, library, byKey) }))
+      .filter((e) => noteMatches(e.note, e.info.label, q));
+  }, [notesOn, noteIndex, library, q]);
+  const notes = noteHits.slice(0, 20);
   const series = hits.series.map((k) => library.seriesByKey.get(k)!).filter(Boolean).slice(0, 24);
   const creators = hits.creators.map((k) => library.creatorsByKey.get(k)!).filter(Boolean).slice(0, 30);
   const comics = hits.comics.map((id) => library.byId.get(id)!).filter(Boolean).slice(0, 60);
   const characters = hits.characters.map((k) => library.charactersByKey.get(k)!).filter(Boolean).slice(0, 30);
   const storylines = hits.storylines.map((k) => library.storylinesByKey.get(k)!).filter(Boolean).slice(0, 20);
-  const none = !series.length && !creators.length && !comics.length && !characters.length && !storylines.length;
-  const found = hits.series.length + hits.creators.length + hits.comics.length + hits.characters.length + hits.storylines.length;
+  const none = !series.length && !creators.length && !comics.length && !characters.length && !storylines.length && !notes.length;
+  const found = hits.series.length + hits.creators.length + hits.comics.length + hits.characters.length + hits.storylines.length + noteHits.length;
 
   return (
     <div className="page">
@@ -33,7 +47,7 @@ export function SearchView({ q }: { q: string }) {
       </p>
       {none ? (
         <EmptyState title="Nothing found">
-          <p>Search matches series titles, story titles, issue numbers, creators, characters and story arcs.</p>
+          <p>Search matches series titles, story titles, issue numbers, creators, characters and story arcs{notesOn ? ', and the words in your notes' : ''}.</p>
         </EmptyState>
       ) : null}
       {storylines.length ? (
@@ -103,6 +117,23 @@ export function SearchView({ q }: { q: string }) {
               <SeriesCard key={s.key} series={s} />
             ))}
           </div>
+        </section>
+      ) : null}
+      {notes.length ? (
+        <section aria-label="Notes">
+          <div className="section-head">
+            <h2>Notes</h2>
+            {noteHits.length > notes.length ? (
+              <a className="muted" href={routeHref({ name: 'notes' })}>
+                Showing {notes.length} of {noteHits.length}. Find the rest on the Notes page
+              </a>
+            ) : null}
+          </div>
+          <ul className="note-list note-list-page">
+            {notes.map((e) => (
+              <NoteItem key={e.id} id={e.id} note={e.note} about={<NoteAbout place={e.info} />} />
+            ))}
+          </ul>
         </section>
       ) : null}
       {comics.length ? (

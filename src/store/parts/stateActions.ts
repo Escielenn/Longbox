@@ -198,6 +198,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         if ('gapStart' in patch) changedAt.gapStart = now;
         if ('comicvineKey' in patch) changedAt.comicvineKey = now;
         if ('weeklyBackups' in patch) changedAt.weeklyBackups = now;
+        if ('annotations' in patch) changedAt.annotations = now;
         if ('publisherNames' in patch) {
           const before = s.settings.publisherNames ?? {};
           const after = patch.publisherNames ?? {};
@@ -207,6 +208,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         }
         const settings: SyncedSettings = { ...s.settings, ...patch, changedAt, updatedAt: now };
         if ('comicvineKey' in patch && !patch.comicvineKey) delete settings.comicvineKey;
+        if ('annotations' in patch && !patch.annotations) delete settings.annotations;
         return { ...s, settings };
       });
     },

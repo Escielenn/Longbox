@@ -8,7 +8,8 @@ import { dropbox } from '../../lib/dropbox/api';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey } from '../../lib/dropbox/auth';
 import { isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState } from '../../lib/merge';
 import { kvGet, kvSet } from '../../lib/storage';
-import { emptyCollection, emptyLists, emptyMeta, emptyState, type FileEntry, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedState } from '../../lib/types';
+import { emptyAnnotations, emptyCollection, emptyLists, emptyMeta, emptyState, type FileEntry, type SyncedAnnotations, type SyncedCollection, type SyncedLists, type SyncedMeta, type SyncedState } from '../../lib/types';
+import { isSyncedAnnotations } from '../../lib/annotations';
 import { messageOf } from './errors';
 import { OWNER_KEY, type SyncEngine } from './sync';
 import type { Account, Member, Store, StoreActions, StoreData } from './types';
@@ -44,8 +45,9 @@ const accountCode = () => import('../../lib/account/client');
 export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWeeklyBackup }: SessionContext): SessionActions {
   /** Has this device's library anything in it worth keeping apart from another account's? */
   function holdsLibrary(): boolean {
-    const { files, state, meta, collection, lists } = get();
+    const { files, state, meta, collection, lists, annotations } = get();
     return (
+      Object.keys(annotations.notes).length > 0 ||
       Object.keys(lists.lists).length > 0 ||
       files.length > 0 ||
       Object.keys(state.reading).length > 0 ||
@@ -148,7 +150,7 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
       const owner = await kvGet<string>(OWNER_KEY);
       if (owner && dropbox.accountId && owner !== dropbox.accountId) await forgetLocalLibrary();
 
-      const [files, cursors, state, meta, account, lastScan, collection, lists] = await Promise.all([
+      const [files, cursors, state, meta, account, lastScan, collection, lists, annotations] = await Promise.all([
         kvGet<FileEntry[]>('files'),
         kvGet<Record<string, string>>('cursors'),
         kvGet<SyncedState>('state'),
@@ -157,6 +159,7 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
         kvGet<number>('lastScan'),
         kvGet<SyncedCollection>('collection'),
         kvGet<SyncedLists>('lists'),
+        kvGet<SyncedAnnotations>('annotations'),
       ]);
       set({
         files: files ?? [],
@@ -165,6 +168,7 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
         meta: meta && isSyncedMeta(meta) ? meta : emptyMeta(),
         collection: collection && isSyncedCollection(collection) ? collection : emptyCollection(),
         lists: lists && isSyncedLists(lists) ? lists : emptyLists(),
+        annotations: annotations && isSyncedAnnotations(annotations) ? annotations : emptyAnnotations(),
         account: account ?? null,
         scan: { ...get().scan, lastScan: lastScan ?? null },
       });
@@ -178,6 +182,7 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
           meta: meta && isSyncedMeta(meta) ? loaded.meta : undefined,
           collection: collection && isSyncedCollection(collection) ? loaded.collection : undefined,
           lists: lists && isSyncedLists(lists) ? loaded.lists : undefined,
+          annotations: annotations && isSyncedAnnotations(annotations) ? loaded.annotations : undefined,
         });
       }
       sync.rebuildNow();

@@ -1,6 +1,6 @@
 /** Weekly backups in Dropbox (F10): one when the newest is a week old, the last four kept, looked at once a day. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { emptyCollection, emptyLists, emptyMeta, emptyState } from '../../lib/types';
+import { emptyAnnotations, emptyCollection, emptyLists, emptyMeta, emptyState } from '../../lib/types';
 
 const files = new Map<string, number>(); // backup path -> size
 const kv = new Map<string, unknown>();
@@ -43,7 +43,7 @@ function part(opts: { weekly?: boolean; empty?: boolean } = {}) {
   const state = emptyState();
   if (!opts.empty) state.reading = { 'id:1': { read: true, page: 1, pages: 2, updatedAt: 1 } };
   if (opts.weekly === false) state.settings.weeklyBackups = false;
-  const store = { phase: 'ready', state, collection: emptyCollection(), lists: emptyLists(), meta: emptyMeta() };
+  const store = { phase: 'ready', state, collection: emptyCollection(), lists: emptyLists(), annotations: emptyAnnotations(), meta: emptyMeta() };
   const p = backupPart({
     get: () => ({ ...store, makeBackup: () => p.actions.makeBackup() }) as never,
     set: () => {},
