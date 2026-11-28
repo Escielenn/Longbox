@@ -130,26 +130,64 @@ export function splitList(value: string): string[] {
   return out;
 }
 
-export function parseComicInfo(xml: string): ComicInfo | null {
-  const text = xml.replace(/^﻿/, '');
-  const root = text.match(/<ComicInfo\b[^>]*>([\s\S]*?)<\/ComicInfo>/i);
-  if (!root) return null;
-  const body = root[1].replace(/<Pages\b[\s\S]*?<\/Pages>/i, '');
-  const info: ComicInfo = { creators: {} };
-  const re = /<([A-Za-z][\w.-]*)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+/** Bigger than any real ComicInfo.xml (even with a long page list); a crafted one could be far bigger. */
+export const MAX_COMICINFO_CHARS = 2 * 1024 * 1024;
+/** Different tag names followed to their closing tag; past this, unknown tags are stepped over. */
+const MAX_TAG_NAMES = 256;
+
+/** Text between an opening tag (case-insensitive) and the last matching close, or null. */
+function between(text: string, open: RegExp, close: string): { inner: string; start: number; end: number } | null {
+  const m = open.exec(text);
+  if (!m) return null;
+  const from = m.index + m[0].length;
+  const end = text.toLowerCase().indexOf(close.toLowerCase(), from);
+  return end < 0 ? null : { inner: text.slice(from, end), start: m.index, end: end + close.length };
+}
+
+/**
+ * The elements directly in `body`, in one pass: each opening tag, then its closing tag. Where
+ * each name's next closing tag is gets remembered, so no stretch of text is searched twice for
+ * the same name (a regex with a backreference would, and crafted XML could make it hang).
+ */
+function* elements(body: string): Generator<[string, string]> {
+  const open = /<([A-Za-z][\w.-]*)(?:\s[^>]*)?>/g;
+  const nextClose = new Map<string, number>();
   let m: RegExpExecArray | null;
-  while ((m = re.exec(body))) {
-    if (m[1].toLowerCase() === 'notes') {
+  while ((m = open.exec(body))) {
+    const name = m[1];
+    const from = open.lastIndex;
+    let close = nextClose.get(name);
+    if (close === undefined || (close >= 0 && close < from)) {
+      if (close === undefined && nextClose.size >= MAX_TAG_NAMES) continue;
+      close = body.indexOf(`</${name}>`, from);
+      nextClose.set(name, close);
+    }
+    if (close < 0) continue; // never closed: step over the opening tag
+    yield [name, body.slice(from, close)];
+    open.lastIndex = close + name.length + 3;
+  }
+}
+
+export function parseComicInfo(xml: string): ComicInfo | null {
+  if (xml.length > MAX_COMICINFO_CHARS) return null;
+  const text = xml.replace(/^﻿/, '');
+  const root = between(text, /<ComicInfo\b[^>]*>/i, '</ComicInfo>');
+  if (!root) return null;
+  const pages = between(root.inner, /<Pages\b[^>]*>/i, '</Pages>');
+  const body = pages ? root.inner.slice(0, pages.start) + root.inner.slice(pages.end) : root.inner;
+  const info: ComicInfo = { creators: {} };
+  for (const m of elements(body)) {
+    if (m[0].toLowerCase() === 'notes') {
       // Only the ComicVine id is kept from the notes: "[CVDB123]", or "[Issue ID 123]" when the
       // notes say it came from Comic Vine (taggers write the same marker for other databases).
-      const notes = decodeXmlEntities(m[2]);
+      const notes = decodeXmlEntities(m[1]);
       const id = /\[CVDB\s*(\d+)\]/i.exec(notes) ?? (/comic\s*vine/i.test(notes) ? /\[Issue ID\s*(\d+)\]/i.exec(notes) : null);
       if (id) info.cvIssueId = parseInt(id[1], 10);
       continue;
     }
-    const key = FIELD_MAP[m[1].toLowerCase()];
+    const key = FIELD_MAP[m[0].toLowerCase()];
     if (!key) continue;
-    const value = decodeXmlEntities(m[2]).trim();
+    const value = decodeXmlEntities(m[1]).trim();
     if (!value) continue;
     if (ROLE_SET.has(key)) {
       const list = splitList(value);

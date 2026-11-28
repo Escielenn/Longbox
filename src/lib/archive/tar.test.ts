@@ -86,3 +86,32 @@ describe('CBT (F8)', () => {
     await expect(listTar(bad)).rejects.toMatchObject({ code: 'corrupt' });
   });
 });
+
+describe('CBT from someone who means harm', () => {
+  /** A header whose size field says something a real tar never would. */
+  function rawHeader(sizeField: string): Uint8Array {
+    const h = new Uint8Array(512);
+    h.set(enc.encode('evil.jpg'), 0);
+    h.set(enc.encode(sizeField.padEnd(11, ' ').slice(0, 11) + '\0'), 124);
+    h[156] = '0'.charCodeAt(0);
+    h.set(enc.encode('ustar\0'), 257);
+    h.set(enc.encode('        '), 148);
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.set(enc.encode(`${sum.toString(8).padStart(6, '0')}\0 `), 148);
+    return h;
+  }
+
+  it('refuses a negative size instead of reading the same header forever', async () => {
+    const bytes = new Uint8Array(4096);
+    bytes.set(rawHeader('-1000'), 0);
+    await expect(listTar(bytes)).rejects.toThrow(/damaged/);
+    await expect(walkTar(new BufferSource(bytes), () => false)).rejects.toThrow(/damaged/);
+  });
+
+  it('refuses a size bigger than the file', async () => {
+    const bytes = new Uint8Array(2048);
+    bytes.set(rawHeader('77777777777'), 0);
+    await expect(listTar(bytes)).rejects.toThrow(/damaged/);
+  });
+});

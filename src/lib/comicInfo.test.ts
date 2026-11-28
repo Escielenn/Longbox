@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseComicInfo, splitList } from './comicInfo';
+import { MAX_COMICINFO_CHARS, parseComicInfo, splitList } from './comicInfo';
 
 const SAMPLE = `﻿<?xml version="1.0" encoding="utf-8"?>
 <ComicInfo xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -61,5 +61,30 @@ describe('parseComicInfo', () => {
 describe('splitList', () => {
   it('dedupes case-insensitively and trims', () => {
     expect(splitList(' Brian K. Vaughan ,brian k. vaughan, Fiona Staples')).toEqual(['Brian K. Vaughan', 'Fiona Staples']);
+  });
+});
+
+describe('ComicInfo.xml from someone who means harm', () => {
+  it('reads tags that never close in one pass, not one pass per tag', () => {
+    const evil = `<ComicInfo>${'<a>'.repeat(200_000)}<Series>Saga</Series></ComicInfo>`;
+    const started = performance.now();
+    expect(parseComicInfo(evil)?.series).toBe('Saga');
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('copes with many different tag names left open', () => {
+    const evil = `<ComicInfo>${Array.from({ length: 50_000 }, (_, i) => `<t${i}>`).join('')}<Series>Saga</Series></ComicInfo>`;
+    const started = performance.now();
+    parseComicInfo(evil);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it('gives up on a file far bigger than any real one', () => {
+    expect(parseComicInfo(`<ComicInfo><Series>Saga</Series>${' '.repeat(MAX_COMICINFO_CHARS)}</ComicInfo>`)).toBeNull();
+  });
+
+  it('still reads a page list and the fields around it', () => {
+    const info = parseComicInfo('<ComicInfo><Series>Saga</Series><Pages><Page Image="0" Type="FrontCover"/></Pages><Number>3</Number></ComicInfo>');
+    expect(info).toMatchObject({ series: 'Saga', number: '3' });
   });
 });

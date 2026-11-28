@@ -4,7 +4,7 @@
  * memory and on remote files read with HTTP ranges (a cover costs two small
  * requests instead of a full download).
  */
-import { inflateSync } from 'fflate';
+import { Inflate, inflateSync } from 'fflate';
 import { ArchiveError } from './errors';
 import type { ByteSource } from './bytes';
 
@@ -132,15 +132,44 @@ export async function readZipDirectory(src: ByteSource): Promise<ZipEntry[]> {
   return entries;
 }
 
+/** No page (or anything else in a comic) unpacks to more than this; a crafted file can claim, or expand to, far more. */
+export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
+
+const tooBig = (name: string) => new ArchiveError('corrupt', `“${name}” is too big to unpack (over ${MAX_ENTRY_BYTES / 1024 / 1024} MB), so the archive may be damaged.`);
+
+/** Inflate without trusting any size the archive gives: stops once the output passes `cap`. */
+export function inflateCapped(data: Uint8Array, cap: number, name: string): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const inflater = new Inflate((chunk) => {
+    total += chunk.byteLength;
+    if (total > cap) throw tooBig(name);
+    chunks.push(chunk);
+  });
+  inflater.push(data, true);
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
 export function decompressZipData(entry: Pick<ZipEntry, 'method' | 'size' | 'name' | 'flags'>, data: Uint8Array): Uint8Array {
   if (entry.flags & 0x1) throw new ArchiveError('encrypted', 'This comic is password-protected, which Longbox can’t open.');
   if (entry.method === 0) return data;
   if (entry.method === 8) {
-    try {
-      return inflateSync(data, entry.size > 0 ? { out: new Uint8Array(entry.size) } : undefined);
-    } catch {
-      return inflateSync(data);
+    if (entry.size > MAX_ENTRY_BYTES) throw tooBig(entry.name);
+    if (entry.size > 0) {
+      try {
+        return inflateSync(data, { out: new Uint8Array(entry.size) });
+      } catch {
+        /* the size it gave was wrong: unpack it again, counting */
+      }
     }
+    return inflateCapped(data, MAX_ENTRY_BYTES, entry.name);
   }
   const names: Record<number, string> = { 9: 'Deflate64', 12: 'bzip2', 14: 'LZMA', 93: 'Zstandard', 95: 'XZ', 98: 'PPMd' };
   throw new ArchiveError(
