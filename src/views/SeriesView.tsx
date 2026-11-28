@@ -25,6 +25,7 @@ import { navigate, openReader, routeHref } from '../router';
 import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
 import { creditsSummary } from './settings/MetronSection';
 import { useStore } from '../store/store';
+import { safeCvUrl } from '../lib/safeUrl';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
 const coversAsked = new Set<number>();
@@ -329,7 +330,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   {series.cv ? (
                     <>
                       {' · '}
-                      <a className="text-link" href={series.cv.url ?? '#'} target="_blank" rel="noopener noreferrer">
+                      <a className="text-link" href={safeCvUrl(series.cv.url) ?? '#'} target="_blank" rel="noopener noreferrer">
                         ComicVine
                       </a>
                     </>
@@ -563,7 +564,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         {series.cv && series.cvCovers && run.missing.some((c) => series.cvCovers![c.key]) ? (
           <p className="cv-credit">
             Covers of issues you don’t have come from{' '}
-            <a className="text-link" href={series.cv.url ?? 'https://comicvine.gamespot.com/'} target="_blank" rel="noopener noreferrer">
+            <a className="text-link" href={safeCvUrl(series.cv.url) ?? 'https://comicvine.gamespot.com/'} target="_blank" rel="noopener noreferrer">
               ComicVine
             </a>
             .

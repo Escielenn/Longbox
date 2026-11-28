@@ -290,6 +290,10 @@ function People({ lockOn }: { lockOn: boolean }) {
         Each person connects their own Dropbox, with your Dropbox app. If Dropbox says the app is in development, open it in the Dropbox App Console and choose Enable
         additional users.{lockOn ? ' The site password is on, so they need it too.' : ''}
       </p>
+      <p className="muted">
+        A sign-in link you make for someone opens their account, including the Dropbox it keeps, for whoever uses it. Make one only when they ask (for a lost
+        passkey), and send it only to them.
+      </p>
     </div>
   );
 }
@@ -361,6 +365,12 @@ export function AccountSection({ lockOn }: { lockOn: boolean }) {
             ) : (
               <p className="muted">Your account doesn’t keep a Dropbox yet.</p>
             )}
+            {member.role !== 'owner' ? (
+              <p className="muted">
+                For when you lose your passkey, the owner of this Longbox can make a sign-in link for your account. That link opens your account and the Dropbox it keeps,
+                so only use one that came from them when you asked for it.
+              </p>
+            ) : null}
             <Problem text={error} />
             <div className="button-row">
               {!linked && own ? (

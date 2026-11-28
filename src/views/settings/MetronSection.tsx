@@ -87,7 +87,8 @@ export function MetronSection() {
             <a className="text-link" href="https://metron.cloud/accounts/signup/" target="_blank" rel="noopener noreferrer">
               metron.cloud
             </a>
-            . It stays on this device and isn’t saved to Dropbox; the credits it finds sync to your other devices.
+            . It stays in this browser (until you sign out) and isn’t saved to Dropbox; the credits it finds sync to your other devices. Use a password you don’t use
+            anywhere else.
           </>
         )}
       </p>

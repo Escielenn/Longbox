@@ -9,13 +9,23 @@ export function saveBlob(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Rows as CSV text: cells with commas, quotes or line breaks quoted. */
+/**
+ * A text cell a spreadsheet would read as a formula (=, +, -, @, or a tab or
+ * return first), unless it's just a number: file and series names can be
+ * anything, and a formula can send the sheet's contents somewhere.
+ */
+function looksLikeFormula(v: string): boolean {
+  return /^[=+\-@\t\r]/.test(v) && !/^[-+]?\d+(\.\d+)?$/.test(v);
+}
+
+/** Rows as CSV text: cells with commas, quotes or line breaks quoted, and text that would run as a formula kept as text. */
 export function toCsv(rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>): string {
   return rows
     .map((r) =>
       r
         .map((cell) => {
-          const v = cell == null ? '' : String(cell);
+          let v = cell == null ? '' : String(cell);
+          if (typeof cell === 'string' && looksLikeFormula(v)) v = `'${v}`;
           return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
         })
         .join(','),
