@@ -89,6 +89,8 @@ export interface ComicOverride {
   publisher?: string;
   creators?: Creators;
   updatedAt: number;
+  /** Archived: hidden from everything but the Archived page. The file stays in Dropbox. */
+  archived?: boolean;
   /** Content hash and path of the file when corrected, so the corrections can follow a re-uploaded file. */
   h?: string;
   p?: string;
@@ -106,6 +108,8 @@ export interface SeriesOverride {
   follow?: boolean;
   /** Show ComicVine's official cover for your issues instead of each file's first page (a cover you chose still wins). */
   officialCovers?: boolean;
+  /** Archived: the series and its issues are hidden from everything but the Archived page. The files stay in Dropbox. */
+  archived?: boolean;
   updatedAt: number;
 }
 

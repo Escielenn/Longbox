@@ -118,8 +118,13 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
     setComicOverride(fileId, patch) {
       // A patch changes only the fields it names (an issue moved to another series stays there);
       // null goes back to what the file says, an empty record that wins on every device.
+      // Archiving isn't a detail of the file, so going back to the file's details keeps it.
       if (patch) get().patchComicOverrides([fileId], patch);
-      else updateState((s) => ({ ...s, comicOverrides: { ...s.comicOverrides, [fileId]: { updatedAt: Date.now() } } }));
+      else
+        updateState((s) => {
+          const archived = s.comicOverrides[fileId]?.archived;
+          return { ...s, comicOverrides: { ...s.comicOverrides, [fileId]: archived ? { archived, updatedAt: Date.now() } : { updatedAt: Date.now() } } };
+        });
     },
 
     patchComicOverrides(fileIds, patch) {

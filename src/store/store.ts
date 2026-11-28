@@ -54,6 +54,7 @@ const emptyLibrary: Library = {
   listsById: new Map(),
   bookmarks: [],
   publishers: [],
+  archived: { series: [], comics: [] },
 };
 
 /** Content hashes of the current files, for ignoring news about files that aren't in the library. */

@@ -7,6 +7,7 @@ list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
 - Date added: a series page can list its issues by date added, newest first (Issues, next to the filters), and Series’ Recently added sort is now Date added (newest first). Longbox remembers when it first saw each file, so a file you move or save details into keeps its date.
 - Merge into one series: on Series, tap Select, pick the series you want, then Merge into one series to file every issue under one of them, another series, or a new one you name. A series page’s issues have the same Select, with Move to one series. The files stay where they are in Dropbox, every device files them the new way, and you can undo it.
+- Archive: hide series and issues you don’t want. Archive a series from its ⋯ menu, or pick several with Select on Series; archive an issue from its ⋯ menu, or pick several with Select on its series page. Archived ones leave the series list, Reading, search, gaps, storylines and stats, and show only under Series, Tidy up, Archived, where Restore puts them back. The files stay where they are in Dropbox, every device sees the change, and you can undo it.
 
 ## 1.7.0-beta.1 (2026-11-25)
 

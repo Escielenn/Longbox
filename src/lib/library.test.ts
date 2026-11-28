@@ -495,3 +495,42 @@ describe('relinkMovedFiles (D9)', () => {
     expect(out?.moved).toEqual([]);
   });
 });
+
+describe('archiving', () => {
+  const saga = [
+    file('/Comics/Image/Saga (2012)/Saga 001 (2012).cbz'),
+    file('/Comics/Image/Saga (2012)/Saga 002 (2012).cbz'),
+    file('/Comics/Image/Saga (2012)/Saga 003 (2012).cbz'),
+  ];
+  const paper = [file('/Comics/Image/Paper Girls (2015)/Paper Girls 001 (2015).cbz')];
+
+  it('keeps an archived series out of the lists, but can still find it', () => {
+    const key = lib([...saga, ...paper]).series.find((s) => s.name === 'Saga')!.key;
+    const l = lib([...saga, ...paper], { seriesOverrides: { [key]: { archived: true, updatedAt: 1 } } });
+    expect(l.series.map((s) => s.name)).toEqual(['Paper Girls']);
+    expect(l.comics.map((c) => c.seriesName)).toEqual(['Paper Girls']);
+    expect(l.archived.series.map((s) => s.name)).toEqual(['Saga']);
+    expect(l.archived.comics).toEqual([]);
+    expect(l.seriesByKey.get(key)?.comics).toHaveLength(3);
+    expect(l.byId.get(saga[0].id)?.archived).toBe(true);
+    expect(l.publishers.find((p) => p.name === 'Image')?.seriesCount).toBe(1);
+  });
+
+  it('keeps archived issues out of their series, which stays without them', () => {
+    const l = lib([...saga, ...paper], { comicOverrides: { [saga[1].id]: { archived: true, updatedAt: 1 } } });
+    const s = l.series.find((x) => x.name === 'Saga')!;
+    expect(s.comics.map((c) => c.number)).toEqual(['1', '3']);
+    expect(l.comics).toHaveLength(3);
+    expect(l.archived.series).toEqual([]);
+    expect(l.archived.comics.map((c) => c.label)).toEqual(['Saga #2']);
+    expect(l.archived.comics[0].seriesKey).toBe(s.key);
+    expect(l.byId.get(saga[1].id)?.archived).toBe(true);
+  });
+
+  it('drops a series whose every issue is archived', () => {
+    const comicOverrides = Object.fromEntries(paper.map((f) => [f.id, { archived: true, updatedAt: 1 }]));
+    const l = lib([...saga, ...paper], { comicOverrides });
+    expect(l.series.map((s) => s.name)).toEqual(['Saga']);
+    expect(l.archived.comics.map((c) => c.label)).toEqual(['Paper Girls #1']);
+  });
+});

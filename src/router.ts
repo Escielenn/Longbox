@@ -14,6 +14,7 @@ export type Route =
   | { name: 'characterDetail'; key: string }
   | { name: 'gaps' }
   | { name: 'bookmarks' }
+  | { name: 'archived' }
   | { name: 'stats' }
   | { name: 'new' }
   | { name: 'search'; q: string }
@@ -83,6 +84,9 @@ export function parseHash(hash: string): Loc {
     case 'bookmarks':
       route = { name: 'bookmarks' };
       break;
+    case 'archived':
+      route = { name: 'archived' };
+      break;
     case 'stats':
       route = { name: 'stats' };
       break;
@@ -142,6 +146,8 @@ export function routeHref(route: Route): string {
       return '#/gaps';
     case 'bookmarks':
       return '#/bookmarks';
+    case 'archived':
+      return '#/archived';
     case 'stats':
       return '#/stats';
     case 'new':

@@ -30,6 +30,7 @@ const PATHS: Record<string, string> = {
   download: 'M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17v3h16v-3',
   folder: 'M3 6.5h6l2 2.5h10v10H3z',
   plus: 'M12 5v14M5 12h14',
+  archive: 'M3 4.5h18v4H3zM5 8.5v11h14v-11M9.5 12.5h5',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   cloudOff: 'M3 3l18 18M8.5 6.6A6 6 0 0 1 18 10a4 4 0 0 1 1.9 7.5M15 19H7a5 5 0 0 1-2-9.6',
   alert: 'M12 3 2 20h20L12 3Zm0 6v5m0 3v.01',
