@@ -7,7 +7,7 @@ import { useStore } from '../../store/store';
 export function SyncedFiles() {
   const sizes = useStore((s) => s.sync.sizes);
   if (sizes?.meta == null) return null;
-  const total = (sizes.state ?? 0) + sizes.meta + (sizes.collection ?? 0) + (sizes.lists ?? 0);
+  const total = (sizes.state ?? 0) + sizes.meta + (sizes.collection ?? 0) + (sizes.lists ?? 0) + (sizes.annotations ?? 0);
   const biggest = Math.max(sizes.metaLargest ?? 0, sizes.state ?? 0, sizes.collection ?? 0, sizes.lists ?? 0);
   return (
     <>

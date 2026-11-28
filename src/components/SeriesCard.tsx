@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Series } from '../lib/library';
 import { issueLabel, seriesSummary } from '../lib/format';
 import { routeHref } from '../router';
+import { NotesMark, useSeriesNoteCount } from './Annotations';
 import { Cover } from './Cover';
 import { RunStrip } from './RunStrip';
 
@@ -35,6 +36,7 @@ export function SeriesCard({
 }) {
   const Title = level === 2 ? 'h2' : 'h3';
   const missing = series.run.missing.length;
+  const noteCount = useSeriesNoteCount(series.key);
   const [over, setOver] = useState(false);
 
   const dnd = onDropSeries && !selecting
@@ -110,6 +112,7 @@ export function SeriesCard({
           <span>{seriesSummary(series)}</span>
           {missing > 0 ? <span className="stat-missing">{missing.toLocaleString()} missing</span> : null}
           {series.run.complete && series.run.expectedCount > 1 ? <span className="stat-complete">Complete</span> : null}
+          <NotesMark count={noteCount} />
         </p>
       </div>
       {over ? <span className="drop-label">Move issues here</span> : null}

@@ -119,7 +119,12 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
       // A patch changes only the fields it names (an issue moved to another series stays there);
       // null goes back to what the file says, an empty record that wins on every device.
       if (patch) get().patchComicOverrides([fileId], patch);
-      else updateState((s) => ({ ...s, comicOverrides: { ...s.comicOverrides, [fileId]: { updatedAt: Date.now() } } }));
+      // The printed page numbering isn't a detail from the file, so it stays.
+      else
+        updateState((s) => {
+          const pageOne = s.comicOverrides[fileId]?.pageOne;
+          return { ...s, comicOverrides: { ...s.comicOverrides, [fileId]: pageOne != null ? { pageOne, updatedAt: Date.now() } : { updatedAt: Date.now() } } };
+        });
     },
 
     patchComicOverrides(fileIds, patch) {
@@ -198,6 +203,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         if ('gapStart' in patch) changedAt.gapStart = now;
         if ('comicvineKey' in patch) changedAt.comicvineKey = now;
         if ('weeklyBackups' in patch) changedAt.weeklyBackups = now;
+        if ('annotations' in patch) changedAt.annotations = now;
         if ('publisherNames' in patch) {
           const before = s.settings.publisherNames ?? {};
           const after = patch.publisherNames ?? {};
@@ -207,6 +213,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         }
         const settings: SyncedSettings = { ...s.settings, ...patch, changedAt, updatedAt: now };
         if ('comicvineKey' in patch && !patch.comicvineKey) delete settings.comicvineKey;
+        if ('annotations' in patch && !patch.annotations) delete settings.annotations;
         return { ...s, settings };
       });
     },

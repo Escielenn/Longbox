@@ -9,7 +9,7 @@ import { readerAction } from '../keys';
 import { NO_ZOOM, type Zoom } from './pages';
 import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 
-export type ReaderPanel = 'settings' | 'grid' | 'keys' | null;
+export type ReaderPanel = 'settings' | 'grid' | 'keys' | 'notes' | null;
 
 export interface KeyboardOptions {
   stageRef: RefObject<HTMLDivElement | null>;
@@ -32,11 +32,14 @@ export interface KeyboardOptions {
   cycleFit(): void;
   toggleMark(): void;
   setReaderPrefs(patch: Partial<ReaderPrefs>): void;
+  /** Notes are turned on: N opens their panel and O shows the boxes. */
+  notesOn: boolean;
+  toggleBoxes(): void;
 }
 
 /** Returns the page number being typed, if any, to go to on Enter. */
 export function useReaderKeyboard(o: KeyboardOptions): string | null {
-  const { stageRef, go, goTo, rtl, continuous, double, ready, pageCount, panel, setPanel, zoom, setZoom, showChrome, reveal, conceal, toggleFullscreen, toggleDirection, cycleFit, toggleMark, setReaderPrefs } = o;
+  const { stageRef, go, goTo, rtl, continuous, double, ready, pageCount, panel, setPanel, zoom, setZoom, showChrome, reveal, conceal, toggleFullscreen, toggleDirection, cycleFit, toggleMark, setReaderPrefs, notesOn, toggleBoxes } = o;
   /** A page number being typed, to go to on Enter. */
   const [typed, setTyped] = useState<string | null>(null);
 
@@ -86,7 +89,7 @@ export function useReaderKeyboard(o: KeyboardOptions): string | null {
         go(-1);
         conceal();
       };
-      switch (readerAction(e.key)) {
+      switch (readerAction(e.key, notesOn)) {
         case 'right':
           if (!continuous) {
             e.preventDefault();
@@ -151,6 +154,12 @@ export function useReaderKeyboard(o: KeyboardOptions): string | null {
         case 'bookmark':
           if (ready) toggleMark();
           break;
+        case 'notes':
+          if (ready) setPanel((p) => (p === 'notes' ? null : 'notes'));
+          break;
+        case 'boxes':
+          if (ready) toggleBoxes();
+          break;
         case 'help':
           e.preventDefault();
           setPanel((p) => (p === 'keys' ? null : 'keys'));
@@ -174,7 +183,7 @@ export function useReaderKeyboard(o: KeyboardOptions): string | null {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark, typed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark, typed, notesOn, toggleBoxes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A typed page number that goes nowhere for a few seconds is let go.
   useEffect(() => {

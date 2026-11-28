@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Expandable } from '../components/About';
+import { NotesSection, useAnnotationIndex, useNotesEnabled } from '../components/Annotations';
 import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
@@ -19,7 +20,7 @@ import { CV_DETAIL_VERSION } from '../lib/comicvine';
 import { lookUpIssues } from '../lib/cvDetails';
 import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { describeMissing, type RunCell } from '../lib/gaps';
-import { creatorKey, fileAddedAt, sortableName, type Comic, type Series } from '../lib/library';
+import { creatorKey, fileAddedAt, noteKey, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
 import { navigate, openReader, routeHref } from '../router';
 import { MergeSelected } from '../components/MergeSelected';
@@ -46,7 +47,7 @@ function seriesCast(series: Series): string[] {
 const COVERS_STALE = 30 * 24 * 60 * 60 * 1000;
 
 type GridItem = { kind: 'comic'; comic: Comic; at: number } | { kind: 'gap'; cells: RunCell[]; at: number };
-type Filter = 'all' | 'unread' | 'rated' | 'print' | 'bookmarked';
+type Filter = 'all' | 'unread' | 'rated' | 'print' | 'bookmarked' | 'notes';
 type Order = 'issue' | 'added';
 
 /** Owned issues in order, with the missing ones slotted in between. Plain runs of three or more wants share one slot. */
@@ -222,6 +223,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const storylines = useMemo(() => (series ? allStorylines.filter((st) => st.seriesKeys.includes(series.key)) : []), [allStorylines, series]);
   const seriesFiles = useMemo(() => (series ? series.comics.map((c) => c.file) : []), [series]);
   const offline = useOffline({ key: `series:${seriesKey}`, label: series?.name ?? 'Series' }, seriesFiles);
+  const notesOn = useNotesEnabled();
+  const noteIndex = useAnnotationIndex();
 
   // A series matched before Longbox kept descriptions and casts gets them the first time it's opened.
   useEffect(() => {
@@ -265,9 +268,14 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
     rated: series.rating?.count ?? 0,
     print: series.printCount,
     bookmarked: series.comics.filter((c) => c.bookmarks.length).length,
+    notes: 0,
   };
+  const hasNotes = (it: (typeof items)[number]) =>
+    notesOn && (it.kind === 'gap' ? it.cells.length === 1 && noteIndex.byIssue.has(noteKey(series.key, it.cells[0].key)) : noteIndex.byIssue.has(it.comic.noteKey));
+  if (notesOn) counts.notes = items.filter(hasNotes).length;
   const visible = items.filter((it) => {
     if (filter === 'all') return true;
+    if (filter === 'notes') return hasNotes(it);
     if (it.kind === 'gap') {
       if (it.cells.length !== 1) return false;
       if (filter === 'rated') return !!series.notes.get(it.cells[0].key)?.rating;
@@ -521,6 +529,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         </section>
       ) : null}
 
+      <NotesSection page anchor={{ kind: 'series', key: series.key }} label={series.name} ids={noteIndex.bySeries.get(series.key) ?? []} />
+
       {run.cells.length ? (
         <section className="run-panel" aria-label="Checklist">
           <div className="section-head">
@@ -574,6 +584,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                   ['rated', 'Rated'],
                   ['print', 'In print'],
                   ['bookmarked', 'Bookmarked'],
+                  ['notes', 'Has notes'],
                 ] as Array<[Filter, string]>
               ).map(([k, label]) =>
                 k === 'all' || counts[k] ? (

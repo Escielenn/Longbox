@@ -88,6 +88,8 @@ export interface ComicOverride {
   title?: string;
   publisher?: string;
   creators?: Creators;
+  /** The file page (zero-based) that is printed page 1, so notes can cite the printed page number. */
+  pageOne?: number;
   updatedAt: number;
   /** Content hash and path of the file when corrected, so the corrections can follow a re-uploaded file. */
   h?: string;
@@ -202,6 +204,8 @@ export interface SyncedSettings {
   publisherNames?: Record<string, string>;
   /** Save a backup to Dropbox each week, keeping the last four. On unless turned off. */
   weeklyBackups?: boolean;
+  /** Notes and marginalia are turned on (absent: off, the default). */
+  annotations?: boolean;
   updatedAt: number;
   /**
    * When each setting last changed, so settings changed on two devices merge
@@ -217,6 +221,7 @@ export interface SettingsStamps {
   gapStart?: number;
   comicvineKey?: number;
   weeklyBackups?: number;
+  annotations?: number;
   publishers?: Record<string, number>;
 }
 
@@ -305,6 +310,60 @@ export interface SyncedCollection {
   version: number;
   notes: Record<string, IssueNote>;
   bookmarks: Record<string, Bookmark>;
+}
+
+/**
+ * Where a note is attached. Called an annotation in the code, since "notes"
+ * already means ratings and print copies there (IssueNote); the app calls it
+ * a note.
+ */
+export type AnnotationAnchor =
+  /**
+   * One issue: its note key (see noteKey), plus the file when there's a
+   * digital copy, so the note follows a renamed series. A note on one page
+   * has its page (zero-based, the image's place in the file), and a note on a
+   * part of a page (a panel, a balloon) has that part as a box too.
+   */
+  | { kind: 'issue'; key: string; f?: string; h?: string; page?: number; rect?: NoteRect }
+  /** A whole series, by series key. */
+  | { kind: 'series'; key: string };
+
+/** A box on a page, in fractions of the page's width and height (0 to 1), so it lands in the same place at any size. */
+export interface NoteRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A note you wrote. Keyed by a random id. */
+export interface Annotation {
+  anchor: AnnotationAnchor;
+  /** What it was attached to when last written ("Watchmen #1"), so it still reads well if the comic goes. */
+  label?: string;
+  /** The note itself, in Markdown. */
+  text: string;
+  tags?: string[];
+  createdAt: number;
+  updatedAt: number;
+  /** When this note changed before, newest first: how a merge tells an edit made on top of another from two made at once. */
+  prev?: number[];
+  /** When the image of its box was made: the image is annotation-images/<id>.jpg in Dropbox. */
+  crop?: number;
+  /** The id of the note this is the other version of, kept when two devices changed that note at once. */
+  conflictOf?: string;
+  /** Deleted notes stay as tombstones so the deletion syncs. */
+  deleted?: boolean;
+}
+
+/** Your notes, synced as annotations/notes-0.json to notes-f.json (by the first character of each id). */
+export interface SyncedAnnotations {
+  version: number;
+  notes: Record<string, Annotation>;
+}
+
+export function emptyAnnotations(): SyncedAnnotations {
+  return { version: 1, notes: {} };
 }
 
 /** One issue in a reading list: enough to find it in your library, or to show it as missing. */

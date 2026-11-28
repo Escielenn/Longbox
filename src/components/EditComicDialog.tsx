@@ -68,7 +68,7 @@ export function EditComicDialog({ comic, onClose }: { comic: Comic; onClose: () 
       onClose={onClose}
       footer={
         <>
-          {existing && Object.keys(existing).length > 1 ? (
+          {existing && Object.keys(existing).some((k) => !['updatedAt', 'h', 'p', 'pageOne'].includes(k)) ? (
             <button type="button" className="button button-quiet" onClick={reset}>
               Use details from the file
             </button>
