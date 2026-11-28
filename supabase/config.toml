@@ -1,0 +1,8 @@
+# Settings the Supabase CLI reads when .github/workflows/supabase.yml deploys
+# Longbox's account server. The project itself is chosen by SUPABASE_PROJECT_REF.
+project_id = "longbox"
+
+[functions.longbox]
+# Invite links are opened before anyone has an account, so the function checks
+# callers' access tokens itself (see supabase/README.md).
+verify_jwt = false
