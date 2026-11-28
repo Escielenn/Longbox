@@ -8,6 +8,7 @@
  * scans the chosen folders, `stateActions` changes the reading state, and the
  * other parts own ComicVine, backups, the collection and reading lists.
  */
+import { forgetCrops } from '../lib/annotationImages';
 import { setSaver } from '../lib/appUpdate';
 import { taggedCvIssueId } from '../lib/comicInfo';
 import { configureCovers, forgetCustomCovers, META_VERSION, refreshCustomCovers, resetRemoteCoverIndex, stopFindingCovers } from '../lib/covers';
@@ -38,7 +39,7 @@ export type { Phase, OverrideSnapshot, NoteTarget, NotePatch, FitMode, LayoutMod
 export { STATE_DIR };
 
 /** Everything cached on this device that belongs to one Dropbox account. */
-const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'annotations', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', 'backupLook', OWNER_KEY];
+const ACCOUNT_CACHE_KEYS = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'annotations', 'pendingCrops', 'account', 'lastScan', 'customCovers', 'remoteCovers', 'fixedCovers', 'missingSince', 'backupLook', OWNER_KEY];
 
 const emptyLibrary: Library = {
   comics: [],
@@ -97,6 +98,7 @@ export const useStore = create<Store>()((set, get) => {
       sync: { status: 'idle', error: null, lastSaved: null },
     });
     await kvDelMany(ACCOUNT_CACHE_KEYS);
+    await forgetCrops();
   }
 
   configureDetails({

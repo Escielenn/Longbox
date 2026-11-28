@@ -8,12 +8,16 @@ import { createStore, del, delMany, entries, get, keys, set, setMany, clear, typ
 let kvStore: UseStore | null = null;
 let coverDb: UseStore | null = null;
 let archiveDb: UseStore | null = null;
+let cropDb: UseStore | null = null;
 
 function kv(): UseStore {
   return (kvStore ??= createStore('longbox-kv', 'kv'));
 }
 function covers(): UseStore {
   return (coverDb ??= createStore('longbox-covers', 'covers'));
+}
+function crops(): UseStore {
+  return (cropDb ??= createStore('longbox-note-crops', 'crops'));
 }
 function archives(): UseStore {
   return (archiveDb ??= createStore('longbox-archives', 'archives'));
@@ -54,6 +58,38 @@ export async function kvDelMany(keys: string[]): Promise<void> {
 export async function kvClear(): Promise<void> {
   try {
     await clear(kv());
+  } catch {
+    /* ignore */
+  }
+}
+
+// --- Images of the boxes notes are about ---
+
+export interface StoredCrop {
+  /** When it was made (the note's crop stamp). */
+  at: number;
+  blob: Blob;
+}
+
+export async function getNoteCrop(id: string): Promise<StoredCrop | undefined> {
+  try {
+    return await get<StoredCrop>(id, crops());
+  } catch {
+    return undefined;
+  }
+}
+
+export async function putNoteCrop(id: string, crop: StoredCrop): Promise<void> {
+  try {
+    await set(id, crop, crops());
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function clearNoteCrops(): Promise<void> {
+  try {
+    await clear(crops());
   } catch {
     /* ignore */
   }

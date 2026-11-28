@@ -19,7 +19,7 @@ import type { NewListItem } from '../lib/lists';
 import { openReader } from '../router';
 import { useStore, type NotePatch, type NoteTarget } from '../store/store';
 import { CastChips, Expandable, StorylineChips } from './About';
-import { NotesSection, useAnnotationIndex } from './Annotations';
+import { NotesSection, turnBookmarkIntoNote, useAnnotationIndex, useNotesEnabled } from './Annotations';
 import { StarInput } from './Collection';
 import { useCoverProblem } from '../hooks/useCover';
 import { Cover, CvImage } from './Cover';
@@ -308,6 +308,7 @@ function Check({ checked, onChange, title, hint }: { checked: boolean; onChange:
 export function BookmarkRow({ comic, page, note, onJump }: { comic: Comic; page: number; note: string; onJump: () => void }) {
   const setBookmarkNote = useStore((s) => s.setBookmarkNote);
   const removeBookmark = useStore((s) => s.removeBookmark);
+  const notesOn = useNotesEnabled();
   const [text, setText] = useState(note);
   useEffect(() => setText(note), [note]);
   return (
@@ -328,6 +329,11 @@ export function BookmarkRow({ comic, page, note, onJump }: { comic: Comic; page:
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         }}
       />
+      {notesOn && note.trim() ? (
+        <button type="button" className="button button-small button-quiet bookmark-to-note" onClick={() => turnBookmarkIntoNote(comic, page, note)}>
+          Turn into a page note
+        </button>
+      ) : null}
       <button
         type="button"
         className="icon-button"

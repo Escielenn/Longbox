@@ -15,6 +15,8 @@ export type ReaderAction =
   | 'fit'
   | 'pages'
   | 'bookmark'
+  | 'notes'
+  | 'boxes'
   | 'help'
   | 'escape';
 
@@ -28,6 +30,8 @@ export interface ReaderKey extends Shortcut {
   /** The KeyboardEvent.key values that do it. */
   keys: string[];
   action: ReaderAction;
+  /** Only while notes are turned on. */
+  notes?: boolean;
 }
 
 export const READER_KEYS: ReaderKey[] = [
@@ -43,6 +47,8 @@ export const READER_KEYS: ReaderKey[] = [
   { keys: ['z', 'Z', 'w', 'W'], show: ['Z', 'W'], what: 'Fit the page, its width, its height, or actual size', action: 'fit' },
   { keys: ['g', 'G'], show: ['G'], what: 'All pages', action: 'pages' },
   { keys: ['b', 'B'], show: ['B'], what: 'Bookmark this page, or take the bookmark off', action: 'bookmark' },
+  { keys: ['n', 'N'], show: ['N'], what: 'Notes on this page', action: 'notes', notes: true },
+  { keys: ['o', 'O'], show: ['O'], what: 'Show or hide the boxes notes are about', action: 'boxes', notes: true },
   { keys: ['?'], show: ['?'], what: 'These keys', action: 'help' },
   { keys: ['Escape'], show: ['Esc'], what: 'One step back: close a panel, undo zoom, show the controls, leave full screen, close the reader', action: 'escape' },
 ];
@@ -60,7 +66,12 @@ export const LIBRARY_KEYS: Shortcut[] = [
   { show: ['Esc'], what: 'Close a menu or dialog' },
 ];
 
+/** The reader's keys, with or without the ones for notes. */
+export function readerKeys(notesOn: boolean): ReaderKey[] {
+  return notesOn ? READER_KEYS : READER_KEYS.filter((k) => !k.notes);
+}
+
 /** What a key does in the reader, if anything. */
-export function readerAction(key: string): ReaderAction | null {
-  return READER_KEYS.find((k) => k.keys.includes(key))?.action ?? null;
+export function readerAction(key: string, notesOn = true): ReaderAction | null {
+  return readerKeys(notesOn).find((k) => k.keys.includes(key))?.action ?? null;
 }

@@ -5,10 +5,13 @@
  * the notes are written in.
  */
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { indexAnnotations, parseTags, EMPTY_INDEX, type AnnotationIndex } from '../lib/annotations';
+import { indexAnnotations, notePage, noteRect, parseTags, EMPTY_INDEX, type AnnotationIndex } from '../lib/annotations';
 import { noteKeysByFile } from '../lib/annotationExport';
-import type { Library } from '../lib/library';
-import type { Annotation, AnnotationAnchor, SyncedAnnotations } from '../lib/types';
+import { cropUrl } from '../lib/annotationImages';
+import { citePage } from '../lib/cite';
+import type { Comic, Library } from '../lib/library';
+import type { Annotation, AnnotationAnchor, NoteRect, SyncedAnnotations } from '../lib/types';
+import { openReader } from '../router';
 import { useStore } from '../store/store';
 import { Icon } from './Icon';
 import { toast } from './Toast';
@@ -46,6 +49,26 @@ export function useSeriesNoteCount(seriesKey: string): number {
   const on = useNotesEnabled();
   const index = useAnnotationIndex();
   return on ? (index.inSeries.get(seriesKey) ?? 0) : 0;
+}
+
+/** The anchor for a note on a page of this comic (and on a box on that page). */
+export function pageAnchor(comic: Comic, page: number, rect?: NoteRect): AnnotationAnchor {
+  return { kind: 'issue', key: comic.noteKey, f: comic.id, h: comic.file.hash, page, ...(rect ? { rect } : {}) };
+}
+
+/** A bookmark's short note, made into a note on its page (the bookmark stays, without the note). */
+export function turnBookmarkIntoNote(comic: Comic, page: number, text: string) {
+  const store = useStore.getState();
+  const id = store.addAnnotation(pageAnchor(comic, page), text.trim(), [], comic.label);
+  store.setBookmarkNote(comic.id, page, '');
+  toast(`Page ${page + 1}'s bookmark note is now a note`, 'info', {
+    label: 'Undo',
+    run: () => {
+      const s = useStore.getState();
+      s.deleteAnnotation(id);
+      s.setBookmarkNote(comic.id, page, text);
+    },
+  });
 }
 
 /** "3 notes": a pen and a count, for a caption under a cover. Nothing when there are none. */
@@ -285,8 +308,80 @@ function shortDate(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/** The image of a note's box, from this device or Dropbox; null until it's there (or when there's none). */
+export function useCropUrl(id: string, at: number | undefined): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!at) {
+      setUrl(null);
+      return;
+    }
+    let live = true;
+    void cropUrl(id, at).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [id, at]);
+  return url;
+}
+
+/** "Page 14 (printed p. 12)" for a page, as the reader counts and as a citation gives it. */
+export function pageWords(page: number, pageOne: number | null | undefined): string {
+  const printed = citePage(page, pageOne).printed;
+  return printed != null && printed !== page + 1 ? `Page ${page + 1} (printed p. ${printed})` : `Page ${page + 1}`;
+}
+
+/** Where on its issue a page note is: the page, the box's image, and a way to open the page. */
+function NoteWhere({ id, note, onPage, here }: { id: string; note: Annotation; onPage?: (page: number) => void; here?: boolean }) {
+  const page = notePage(note);
+  const fileId = note.anchor.kind === 'issue' ? note.anchor.f : undefined;
+  const comic = useStore((s) => (fileId ? s.library.byId.get(fileId) : undefined));
+  const crop = useCropUrl(id, noteRect(note) ? note.crop : undefined);
+  if (page == null) return null;
+  const pw = pageWords(page, comic?.pageOne);
+  const words = noteRect(note) ? `Box on ${pw.charAt(0).toLowerCase()}${pw.slice(1)}` : pw;
+  const open = onPage ? () => onPage(page) : comic ? () => openReader(comic.id, page) : null;
+  return (
+    <div className="note-where">
+      {crop ? <img className="note-crop" src={crop} alt={`The part of the page the note is about, on page ${page + 1}`} /> : null}
+      {here ? null : (
+        <p className="note-where-text">
+          {open ? (
+            <button type="button" className="link-button" onClick={open}>
+              {words}
+            </button>
+          ) : (
+            <span>{words}</span>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** One note: its text, tags and dates, with Edit and Delete. */
-export function NoteItem({ id, note, about }: { id: string; note: Annotation; about?: ReactNode }) {
+export function NoteItem({
+  id,
+  note,
+  about,
+  onPage,
+  n,
+  selected = false,
+  onSelect,
+  here = false,
+}: {
+  id: string;
+  note: Annotation;
+  about?: ReactNode;
+  /** Go to the note's page (in the reader); by default its page opens in the reader. */
+  onPage?: (page: number) => void;
+  /** Its number on the page, matching its box. */
+  n?: number;
+  selected?: boolean;
+  onSelect?: () => void;
+  /** Shown on its own page (in the reader), so the page needn't be named. */
+  here?: boolean;
+}) {
   const updateAnnotation = useStore((s) => s.updateAnnotation);
   const deleteAnnotation = useStore((s) => s.deleteAnnotation);
   const restoreAnnotation = useStore((s) => s.restoreAnnotation);
@@ -313,8 +408,14 @@ export function NoteItem({ id, note, about }: { id: string; note: Annotation; ab
 
   const changed = note.updatedAt - note.createdAt > 60_000;
   return (
-    <li className="note-item">
+    <li className={`note-item${selected ? ' is-selected' : ''}`} onFocus={onSelect}>
+      {n != null ? (
+        <span className="note-n" aria-hidden="true">
+          {n}
+        </span>
+      ) : null}
       {about}
+      <NoteWhere id={id} note={note} onPage={onPage} here={here} />
       {note.conflictOf ? <p className="note-conflict">The other version of a note that was changed on two devices at once. Keep what you need and delete the rest.</p> : null}
       <NoteText text={note.text} />
       <div className="note-foot">

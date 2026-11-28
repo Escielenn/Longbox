@@ -1,6 +1,6 @@
 # Notes and marginalia in Longbox: design plan
 
-Written 2026-11-28. Approved 2026-11-28; Phase 1 is in Longbox 1.7.0 beta 3.
+Written 2026-11-28. Approved 2026-11-28; Phase 1 is in Longbox 1.7.0 beta 3, Phase 2 in 1.7.0 beta 4.
 
 ## What you asked for
 
@@ -148,12 +148,14 @@ Each phase ends in a working release you can use before the next one starts.
 - The Notes page with filters. Notes in search.
 - Export: Markdown and JSON, with MLA 9 citation headings.
 
-**Phase 2: notes on pages and regions**
+**Phase 2: notes on pages and regions** (built in 1.7.0 beta 4)
 - Notes panel in the reader (side panel, bottom panel on phones).
 - Page notes and region boxes, drawn by dragging. "Show notes" toggle.
 - Crops saved to Dropbox. Markers on page thumbnails.
 - "Printed page 1 is file page N" per issue.
 - "Turn into a page note" for bookmark notes.
+
+As built: a page or region note is an issue note with `page` (and `rect`) on its anchor, so it counts toward its issue and series with no extra index. The crop is `annotation-images/<note id>.jpg`, and the note's `crop` field holds when it was made. Crops are kept on the device in their own IndexedDB store and uploaded after each notes save or pull, so one made offline goes up later; they aren't in backups. Printed page 1 is `pageOne` on the issue's corrections (ComicOverride), and "Use details from the file" keeps it. "Show boxes when the reader opens" is a per-device reader setting. Keys: N opens the notes panel, O shows or hides the boxes.
 
 **Phase 3: citations and the full export**
 - Chicago 17 alongside MLA 9, chosen in Settings.

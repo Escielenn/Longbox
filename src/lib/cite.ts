@@ -141,3 +141,22 @@ export function citeSeries(s: Series): CiteFields {
 export function citeMissingIssue(s: Series, number: string): CiteFields {
   return { writers: [], artists: [], title: null, series: s.name, number, publisher: s.publisher, year: null, month: null };
 }
+
+/**
+ * A page as a citation gives it. With printed page 1 set (`pageOne`, the
+ * file page it is), the printed number: "p. 12". Without it, or for a page
+ * before printed page 1 (a cover, say), the page's place in the file in
+ * brackets: "[file p. 14]". `page` is zero-based.
+ */
+export function citePage(page: number, pageOne: number | null | undefined): { printed: number | null; text: string } {
+  if (pageOne != null && page >= pageOne) {
+    const printed = page - pageOne + 1;
+    return { printed, text: `p. ${printed}` };
+  }
+  return { printed: null, text: `[file p. ${page + 1}]` };
+}
+
+/** A citation with its page: the page goes in before the closing full stop. */
+export function withPage(citation: string, page: string): string {
+  return citation.endsWith('.') ? `${citation.slice(0, -1)}, ${page}.` : `${citation}, ${page}.`;
+}

@@ -5,6 +5,7 @@
  * four synced files (reading state, metadata, collection, lists), rebuilding
  * the library, the device's own copy, and pulling in what other devices did.
  */
+import { flushCrops } from '../../lib/annotationImages';
 import { checkForUpdate } from '../../lib/appUpdate';
 import { refreshCustomCovers, resetRemoteCoverIndex } from '../../lib/covers';
 import { annotationsHaveNews, isSyncedAnnotations, mergeAnnotations } from '../../lib/annotations';
@@ -401,6 +402,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     savingAnnotations = (async () => {
       try {
         const written = await annotationFiles.save(get().annotations);
+        void flushCrops();
         if (gen !== sessionGen) return;
         set({ annotations: mergeAnnotations(get().annotations, written) });
         setSync({ status: stateDirty || collectionDirty || listsDirty || annotationsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
@@ -527,6 +529,8 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
+    // Images of note boxes made while offline go up now.
+    void flushCrops();
     if (ra !== 'unchanged') {
       set({ annotations: mergeAnnotations(get().annotations, ra) });
       if (annotationsHaveNews(get().annotations, ra)) annotationsDirty = true;

@@ -19,6 +19,13 @@ describe('reader keys', () => {
     expect(readerAction('Escape')).toBe('escape');
   });
 
+  it('has the notes keys only while notes are turned on', () => {
+    expect(readerAction('n')).toBe('notes');
+    expect(readerAction('O')).toBe('boxes');
+    expect(readerAction('n', false)).toBeNull();
+    expect(readerAction('o', false)).toBeNull();
+  });
+
   it('leaves digits to going to a page, and other keys alone', () => {
     for (const d of '0123456789') expect(readerAction(d)).toBeNull();
     expect(readerAction('x')).toBeNull();

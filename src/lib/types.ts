@@ -88,6 +88,8 @@ export interface ComicOverride {
   title?: string;
   publisher?: string;
   creators?: Creators;
+  /** The file page (zero-based) that is printed page 1, so notes can cite the printed page number. */
+  pageOne?: number;
   updatedAt: number;
   /** Content hash and path of the file when corrected, so the corrections can follow a re-uploaded file. */
   h?: string;
@@ -316,10 +318,23 @@ export interface SyncedCollection {
  * a note.
  */
 export type AnnotationAnchor =
-  /** One issue: its note key (see noteKey), plus the file when there's a digital copy, so the note follows a renamed series. */
-  | { kind: 'issue'; key: string; f?: string; h?: string }
+  /**
+   * One issue: its note key (see noteKey), plus the file when there's a
+   * digital copy, so the note follows a renamed series. A note on one page
+   * has its page (zero-based, the image's place in the file), and a note on a
+   * part of a page (a panel, a balloon) has that part as a box too.
+   */
+  | { kind: 'issue'; key: string; f?: string; h?: string; page?: number; rect?: NoteRect }
   /** A whole series, by series key. */
   | { kind: 'series'; key: string };
+
+/** A box on a page, in fractions of the page's width and height (0 to 1), so it lands in the same place at any size. */
+export interface NoteRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 /** A note you wrote. Keyed by a random id. */
 export interface Annotation {
@@ -333,6 +348,8 @@ export interface Annotation {
   updatedAt: number;
   /** When this note changed before, newest first: how a merge tells an edit made on top of another from two made at once. */
   prev?: number[];
+  /** When the image of its box was made: the image is annotation-images/<id>.jpg in Dropbox. */
+  crop?: number;
   /** The id of the note this is the other version of, kept when two devices changed that note at once. */
   conflictOf?: string;
   /** Deleted notes stay as tombstones so the deletion syncs. */

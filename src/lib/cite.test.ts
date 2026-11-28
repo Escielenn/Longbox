@@ -1,6 +1,6 @@
 /** MLA 9 citations for notes. */
 import { describe, expect, it } from 'vitest';
-import { invertName, missingFields, mlaCitation, type CiteFields } from './cite';
+import { citePage, invertName, missingFields, mlaCitation, withPage, type CiteFields } from './cite';
 
 const watchmen: CiteFields = {
   writers: ['Alan Moore'],
@@ -46,5 +46,28 @@ describe('MLA 9 citations', () => {
     expect(invertName('Moebius')).toBe('Moebius');
     expect(invertName('Moore, Alan')).toBe('Moore, Alan');
     expect(invertName('Harvey Kurtzman Jr.')).toBe('Kurtzman, Harvey, Jr.');
+  });
+});
+
+describe('pages', () => {
+  it('cites the place in the file until printed page 1 is set', () => {
+    expect(citePage(13, null)).toEqual({ printed: null, text: '[file p. 14]' });
+  });
+
+  it('cites the printed page once it is set', () => {
+    expect(citePage(13, 2)).toEqual({ printed: 12, text: 'p. 12' });
+    expect(citePage(2, 2)).toEqual({ printed: 1, text: 'p. 1' });
+  });
+
+  it('cites a page before printed page 1 (a cover) by its place in the file', () => {
+    expect(citePage(0, 2)).toEqual({ printed: null, text: '[file p. 1]' });
+  });
+
+  it('counts on from a printed page 1 that is missing from the file', () => {
+    expect(citePage(0, -2)).toEqual({ printed: 3, text: 'p. 3' });
+  });
+
+  it('puts the page in before the closing full stop', () => {
+    expect(withPage('Moore, Alan. *Watchmen*, no. 1, 1986.', 'p. 12')).toBe('Moore, Alan. *Watchmen*, no. 1, 1986, p. 12.');
   });
 });
