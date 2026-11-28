@@ -16,6 +16,7 @@ import { BackupsSection } from './settings/BackupsSection';
 import { ComicVineSelfTest } from './settings/ComicVineSelfTest';
 import { CoversSection } from './settings/CoversSection';
 import { MetronSection } from './settings/MetronSection';
+import { NotesSection } from './settings/NotesSection';
 import { IssueDetails } from './settings/IssueDetails';
 import { OfflineSection } from './settings/OfflineSection';
 import { OtherDevices } from './settings/OtherDevices';
@@ -234,6 +235,8 @@ export function SettingsView() {
       <Section title="Issue details" description="What each issue is about, who’s in it and the storylines it’s part of, from ComicVine, for series you’ve matched.">
         <IssueDetails />
       </Section>
+
+      <NotesSection />
 
       <Section title="Reading" description="Defaults for this device. The reader’s own controls change them too.">
         <div className="settings-stack">

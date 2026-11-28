@@ -1,7 +1,7 @@
 /** The pages themselves: one at a time with zoom, or all in a scrolling column. */
 import type { PageDims } from '../layout';
 import type { LoadedPage } from '../useComicArchive';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 export const MAX_ZOOM = 5;
 
@@ -13,7 +13,20 @@ export interface Zoom {
 
 export const NO_ZOOM: Zoom = { s: 1, x: 0, y: 0 };
 
-export function PageImage({ page, index, pageCount, extract }: { page: LoadedPage | null; index: number; pageCount: number; extract: { done: number; total: number } | null }) {
+export function PageImage({
+  page,
+  index,
+  pageCount,
+  extract,
+  layer,
+}: {
+  page: LoadedPage | null;
+  index: number;
+  pageCount: number;
+  extract: { done: number; total: number } | null;
+  /** Laid over the image, the same size as it (notes' boxes). */
+  layer?: ReactNode;
+}) {
   if (!page) {
     return (
       <div className="page-wait" aria-label={`Page ${index + 1} loading`}>
@@ -27,7 +40,7 @@ export function PageImage({ page, index, pageCount, extract }: { page: LoadedPag
     );
   }
   const wide = page.width > page.height * 1.05;
-  return (
+  const img = (
     <img
       className={`page-img${wide ? ' is-wide' : ''}`}
       src={page.url}
@@ -37,6 +50,13 @@ export function PageImage({ page, index, pageCount, extract }: { page: LoadedPag
       width={page.width || undefined}
       height={page.height || undefined}
     />
+  );
+  if (layer === undefined) return img;
+  return (
+    <div className="page-frame">
+      {img}
+      {layer}
+    </div>
   );
 }
 
@@ -49,6 +69,7 @@ export function ContinuousPages({
   onPage,
   onTap,
   onEnd,
+  renderLayer,
 }: {
   pageCount: number;
   pages: Array<LoadedPage | null>;
@@ -58,6 +79,8 @@ export function ContinuousPages({
   onPage: (p: number) => void;
   onTap: () => void;
   onEnd: () => void;
+  /** What to lay over each page (notes' boxes). */
+  renderLayer?: (i: number) => ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const reported = useRef(startPage);
@@ -117,6 +140,7 @@ export function ContinuousPages({
         return (
           <div key={i} className="continuous-page" data-index={i} style={{ aspectRatio: d && d.width ? `${d.width} / ${d.height}` : '2 / 3' }}>
             {p ? <img src={p.url} alt={`Page ${i + 1} of ${pageCount}`} draggable={false} decoding="async" /> : <span className="spinner" aria-hidden="true" />}
+            {p && renderLayer ? renderLayer(i) : null}
           </div>
         );
       })}

@@ -16,8 +16,11 @@ const NAV: Array<{ route: Route; label: string; icon: IconName; match: Route['na
   { route: { name: 'storylines' }, label: 'Storylines', icon: 'storyline', match: ['storylines', 'storylineDetail', 'lists', 'listDetail'] },
   { route: { name: 'creators' }, label: 'Creators', icon: 'users', match: ['creators', 'creatorDetail', 'characters', 'characterDetail'] },
   { route: { name: 'gaps' }, label: 'Gaps', icon: 'gaps', match: ['gaps'] },
-  { route: { name: 'bookmarks' }, label: 'Bookmarks', icon: 'bookmark', match: ['bookmarks'] },
+  { route: { name: 'bookmarks' }, label: 'Bookmarks', icon: 'bookmark', match: ['bookmarks', 'notes'] },
 ];
+
+/** The Notes section, shown in the top bar while notes are turned on (on a phone it shares the Bookmarks tab). */
+const NOTES_NAV = { route: { name: 'notes' } as Route, label: 'Notes', icon: 'edit' as IconName, match: ['notes'] as Route['name'][] };
 
 function SyncIndicator() {
   const scan = useStore((s) => s.scan);
@@ -131,6 +134,7 @@ function UpdateBanner() {
 export function Shell({ children }: { children: ReactNode }) {
   const loc = useLocation();
   const name = loc.route.name;
+  const notesOn = useStore((s) => s.state.settings.annotations === true);
   const masthead = useRef<HTMLElement>(null);
   // The masthead's real height (it wraps onto two rows on a narrow screen), for what sits or lands below it.
   useEffect(() => {
@@ -192,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </span>
         </div>
         <nav className="nav" aria-label="Sections">
-          {NAV.map((n) => (
+          {(notesOn ? [...NAV.map((n) => (n.route.name === 'bookmarks' ? { ...n, match: ['bookmarks'] as Route['name'][] } : n)), NOTES_NAV] : NAV).map((n) => (
             <a key={n.label} href={routeHref(n.route)} className="nav-link" aria-current={n.match.includes(name) ? 'page' : undefined}>
               {n.label}
             </a>

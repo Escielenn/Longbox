@@ -39,6 +39,8 @@ export function reset() {
   net.offline = false;
 }
 
+export const noteCrops = new Map<string, unknown>();
+
 export const storageMock = () => ({
   kvGet: async (k: string) => structuredClone(idb.get(k)),
   kvSet: async (k: string, v: unknown) => void idb.set(k, structuredClone(v)),
@@ -50,6 +52,9 @@ export const storageMock = () => ({
   removeCoverBlob: async () => {},
   listCoverHashes: async () => new Set(),
   getCachedArchive: async () => null,
+  getNoteCrop: async (id: string) => noteCrops.get(id),
+  putNoteCrop: async (id: string, c: unknown) => void noteCrops.set(id, c),
+  clearNoteCrops: async () => noteCrops.clear(),
 });
 
 export function apiMock() {

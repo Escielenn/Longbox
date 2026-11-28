@@ -40,6 +40,8 @@ export function pageTitle(loc: Loc, library: Library): string | null {
       return 'Bookmarks';
     case 'archived':
       return 'Archived';
+    case 'notes':
+      return 'Notes';
     case 'stats':
       return 'Reading stats';
     case 'new':

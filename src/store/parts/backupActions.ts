@@ -6,7 +6,7 @@ import { makeBackup, restoreBackup, encodeBackup, type Backup, type Kept } from 
 import { dropbox } from '../../lib/dropbox/api';
 import { BACKUP_EVERY, listBackups, newestBackupAt, saveBackupToDropbox } from '../../lib/dropbox/backups';
 import { kvGet, kvSet } from '../../lib/storage';
-import type { SyncedCollection, SyncedLists, SyncedMeta, SyncedState } from '../../lib/types';
+import type { SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedState } from '../../lib/types';
 import { APP_VERSION } from '../../lib/version';
 import type { Store, StoreActions } from './types';
 
@@ -16,7 +16,7 @@ export const BACKUP_LOOK_KEY = 'backupLook';
 
 export interface BackupContext {
   get(): Store;
-  set(partial: { state: SyncedState; collection: SyncedCollection; lists: SyncedLists; meta: SyncedMeta }): void;
+  set(partial: { state: SyncedState; collection: SyncedCollection; lists: SyncedLists; annotations: SyncedAnnotations; meta: SyncedMeta }): void;
   /** Everything changed at once: rebuild, keep a local copy and send all of it to Dropbox soon. */
   changedAll(): void;
   /** A change that must reach Dropbox before this account is disconnected. */
@@ -43,7 +43,7 @@ export function backupPart(ctx: BackupContext): BackupPart {
 
   const kept = (): Kept => {
     const s = get();
-    return { state: s.state, collection: s.collection, lists: s.lists, meta: s.meta };
+    return { state: s.state, collection: s.collection, lists: s.lists, annotations: s.annotations, meta: s.meta };
   };
 
   /** Anything of yours to back up: reading, notes, bookmarks, lists, corrections. */
@@ -53,6 +53,7 @@ export function backupPart(ctx: BackupContext): BackupPart {
       Object.keys(s.state.reading).length > 0 ||
       Object.keys(s.collection.notes).length > 0 ||
       Object.keys(s.collection.bookmarks).length > 0 ||
+      Object.keys(s.annotations.notes).length > 0 ||
       Object.keys(s.lists.lists).length > 0 ||
       Object.keys(s.state.comicOverrides).length > 0 ||
       Object.keys(s.state.seriesOverrides).length > 0

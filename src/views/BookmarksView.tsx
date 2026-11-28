@@ -41,6 +41,7 @@ export function BookmarkCard({ comic, bookmark }: { comic: Comic; bookmark: Book
 
 export function BookmarksView() {
   const bookmarks = useStore((s) => s.library.bookmarks);
+  const notesOn = useStore((s) => s.state.settings.annotations === true);
   const groups = useMemo(() => {
     const out: Array<{ comic: Comic; marks: Bookmark[] }> = [];
     const seen = new Map<string, number>();
@@ -57,7 +58,13 @@ export function BookmarksView() {
 
   return (
     <div className="page page-bookmarks">
-      <PageHeader title="Bookmarks" />
+      <PageHeader title="Bookmarks">
+        {notesOn ? (
+          <a className="button button-quiet" href={routeHref({ name: 'notes' })}>
+            Notes
+          </a>
+        ) : null}
+      </PageHeader>
       {groups.length ? (
         <>
           <p className="lede">

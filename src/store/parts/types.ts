@@ -2,7 +2,8 @@
 import type { TagMatchResult } from '../../lib/autoMatch';
 import type { Library } from '../../lib/library';
 import type { NewListItem } from '../../lib/lists';
-import type { ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
+import type { AnnotationPatch } from '../../lib/annotations';
+import type { AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
 import type { Backup } from '../../lib/backup';
 import type { DropboxBackup } from '../../lib/dropbox/backups';
 
@@ -35,6 +36,8 @@ export interface ReaderPrefs {
   direction: 'ltr' | 'rtl';
   continuous: boolean;
   background: 'ink' | 'slate' | 'paper';
+  /** Outline the boxes notes are about on the page as the reader opens (notes turned on). */
+  noteBoxes?: boolean;
 }
 
 export interface LocalSettings {
@@ -60,7 +63,7 @@ export interface SyncStatus {
   error: string | null;
   lastSaved: number | null;
   /** How big Longbox's own files in Dropbox were when last seen, in bytes (null: not known). */
-  sizes?: { state: number | null; meta: number | null; metaLargest: number | null; collection: number | null; lists: number | null };
+  sizes?: { state: number | null; meta: number | null; metaLargest: number | null; collection: number | null; lists: number | null; annotations?: number | null };
 }
 
 export interface Account {
@@ -92,6 +95,8 @@ export interface StoreData {
   collection: SyncedCollection;
   /** Reading lists and your storyline orders (lists.json). */
   lists: SyncedLists;
+  /** Your notes and marginalia (annotations/notes-*.json). */
+  annotations: SyncedAnnotations;
   library: Library;
   scan: ScanStatus;
   sync: SyncStatus;
@@ -165,6 +170,13 @@ export interface StoreActions {
   toggleBookmark(fileId: string, page: number): boolean;
   removeBookmark(fileId: string, page: number): void;
   setBookmarkNote(fileId: string, page: number, note: string): void;
+  /** A new note. Returns its id. */
+  addAnnotation(anchor: AnnotationAnchor, text: string, tags?: string[], label?: string): string;
+  /** Change a note's text, tags, or what it's attached to. */
+  updateAnnotation(id: string, patch: AnnotationPatch): void;
+  /** Delete a note; it stays as a tombstone so the deletion syncs, and restoreAnnotation brings it back. */
+  deleteAnnotation(id: string): void;
+  restoreAnnotation(id: string): void;
   /** A new reading list, empty or with these issues. Returns its id. */
   createList(name: string, items?: NewListItem[], source?: string): string;
   renameList(id: string, name: string): void;

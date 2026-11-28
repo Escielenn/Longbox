@@ -118,12 +118,15 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
     setComicOverride(fileId, patch) {
       // A patch changes only the fields it names (an issue moved to another series stays there);
       // null goes back to what the file says, an empty record that wins on every device.
-      // Archiving isn't a detail of the file, so going back to the file's details keeps it.
       if (patch) get().patchComicOverrides([fileId], patch);
+      // Archiving and the printed page numbering aren't details from the file, so they stay.
       else
         updateState((s) => {
-          const archived = s.comicOverrides[fileId]?.archived;
-          return { ...s, comicOverrides: { ...s.comicOverrides, [fileId]: archived ? { archived, updatedAt: Date.now() } : { updatedAt: Date.now() } } };
+          const prev = s.comicOverrides[fileId];
+          const kept: ComicOverride = { updatedAt: Date.now() };
+          if (prev?.archived) kept.archived = true;
+          if (prev?.pageOne != null) kept.pageOne = prev.pageOne;
+          return { ...s, comicOverrides: { ...s.comicOverrides, [fileId]: kept } };
         });
     },
 
@@ -203,6 +206,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         if ('gapStart' in patch) changedAt.gapStart = now;
         if ('comicvineKey' in patch) changedAt.comicvineKey = now;
         if ('weeklyBackups' in patch) changedAt.weeklyBackups = now;
+        if ('annotations' in patch) changedAt.annotations = now;
         if ('publisherNames' in patch) {
           const before = s.settings.publisherNames ?? {};
           const after = patch.publisherNames ?? {};
@@ -212,6 +216,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         }
         const settings: SyncedSettings = { ...s.settings, ...patch, changedAt, updatedAt: now };
         if ('comicvineKey' in patch && !patch.comicvineKey) delete settings.comicvineKey;
+        if ('annotations' in patch && !patch.annotations) delete settings.annotations;
         return { ...s, settings };
       });
     },

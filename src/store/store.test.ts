@@ -13,6 +13,7 @@ const account = { id: 'dbid:B', email: 'b@example.com', name: 'Account B' };
 const tokens = { accountId: 'dbid:B' as string | null };
 const listings = new Map<string, Array<{ id: string; name: string; path: string; hash?: string }>>();
 const gates = new Map<string, Promise<void>>();
+const noteCrops = new Map<string, unknown>();
 
 vi.mock('../lib/storage', () => ({
   kvGet: async (k: string) => structuredClone(idb.get(k)),
@@ -25,6 +26,9 @@ vi.mock('../lib/storage', () => ({
   removeCoverBlob: async () => {},
   listCoverHashes: async () => new Set(),
   getCachedArchive: async () => null,
+  getNoteCrop: async (id: string) => noteCrops.get(id),
+  putNoteCrop: async (id: string, c: unknown) => void noteCrops.set(id, c),
+  clearNoteCrops: async () => noteCrops.clear(),
 }));
 
 vi.mock('../lib/dropbox/auth', async (orig) => ({
@@ -83,9 +87,9 @@ vi.mock('../lib/dropbox/api', () => {
       const f = remote.get(path);
       return f ? { '.tag': 'file', rev: String(f.rev), size: f.body.length } : null;
     },
-    upload: async (path: string, body: string, mode: 'add' | { rev: string }) => {
+    upload: async (path: string, body: string, mode: 'add' | 'overwrite' | { rev: string }) => {
       const f = remote.get(path);
-      if ((f ? String(f.rev) : null) !== (mode === 'add' ? null : mode.rev)) throw new DropboxError('conflict', 409, 'path/conflict/');
+      if (mode !== 'overwrite' && (f ? String(f.rev) : null) !== (mode === 'add' ? null : mode.rev)) throw new DropboxError('conflict', 409, 'path/conflict/');
       const rev = (f?.rev ?? 0) + 1;
       remote.set(path, { body, rev });
       uploads.push({ path, body });
@@ -342,5 +346,82 @@ describe('metadata in parts, from Longbox 1.5’s metadata.json (P4b)', () => {
     expect(again.getState().meta.comics['hash-id:here']?.customCover).toBe(9);
     expect(legacyDownloads).toBe(0);
     expect(remote.get('/Apps/Longbox/metadata.json')!.rev).toBe(downloadsBefore);
+  });
+});
+
+describe('notes and marginalia', () => {
+  it('saves a new note to its part in Dropbox and keeps it on the device', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    const id = useStore.getState().addAnnotation({ kind: 'issue', key: 'saga||#1', f: 'id:a1' }, 'The splash page *frames* the whole run.', ['Framing'], 'Saga #1');
+    await useStore.getState().saveNow();
+    const part = uploaded(`/Apps/Longbox/annotations/notes-${id[0]}.json`);
+    expect(part?.notes[id]).toMatchObject({ text: 'The splash page *frames* the whole run.', tags: ['framing'], label: 'Saga #1' });
+    expect((idb.get('annotations') as { notes: Record<string, unknown> }).notes[id]).toBeTruthy();
+    // Only the part holding the note is written.
+    expect(uploads.filter((u) => u.path.startsWith('/Apps/Longbox/annotations/'))).toHaveLength(1);
+  });
+
+  it('brings in notes written on another device', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const path = '/Apps/Longbox/annotations/notes-a.json';
+    remote.set(path, { body: JSON.stringify({ version: 1, notes: { a1b2: { anchor: { kind: 'series', key: 'saga||' }, text: 'From the laptop', createdAt: 1, updatedAt: 1 } } }), rev: 1 });
+    listings.set('/Apps/Longbox/annotations', [{ id: 'id:n', name: 'notes-a.json', path }]);
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    expect(useStore.getState().annotations.notes.a1b2?.text).toBe('From the laptop');
+    // Nothing new to send back.
+    expect(uploads.filter((u) => u.path.startsWith('/Apps/Longbox/annotations/'))).toHaveLength(0);
+  });
+
+  it('deleting keeps a tombstone that syncs, and Undo brings the note back', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    const id = useStore.getState().addAnnotation({ kind: 'series', key: 'saga||' }, 'Temporary');
+    useStore.getState().deleteAnnotation(id);
+    await useStore.getState().saveNow();
+    expect(uploaded(`/Apps/Longbox/annotations/notes-${id[0]}.json`)?.notes[id].deleted).toBe(true);
+    useStore.getState().restoreAnnotation(id);
+    expect(useStore.getState().annotations.notes[id].deleted).toBeUndefined();
+    expect(useStore.getState().annotations.notes[id].text).toBe('Temporary');
+  });
+
+  it('sends the image of a box to Dropbox, by the note’s id', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    const { saveCrop, flushCrops } = await import('../lib/annotationImages');
+    await saveCrop('0abc', 7, new Blob(['jpeg']));
+    await flushCrops();
+    expect(uploads.some((u) => u.path === '/Apps/Longbox/annotation-images/0abc.jpg')).toBe(true);
+    expect(idb.get('pendingCrops')).toEqual([]);
+  });
+
+  it('keeps an issue’s printed page numbering when its details go back to the file’s', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    useStore.getState().setComicOverride('id:a1', { pageOne: 2, title: 'Chapter One' });
+    useStore.getState().setComicOverride('id:a1', null);
+    expect(useStore.getState().state.comicOverrides['id:a1']).toMatchObject({ pageOne: 2 });
+    expect(useStore.getState().state.comicOverrides['id:a1'].title).toBeUndefined();
+  });
+
+  it('are cleared from the device on Disconnect', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    useStore.getState().addAnnotation({ kind: 'series', key: 'saga||' }, 'Private');
+    noteCrops.set('0abc', { at: 1, blob: new Blob(['jpeg']) });
+    idb.set('pendingCrops', ['0abc']);
+    await useStore.getState().saveNow();
+    expect(await useStore.getState().signOut()).toBe('done');
+    expect(idb.has('annotations')).toBe(false);
+    expect(Object.keys(useStore.getState().annotations.notes)).toHaveLength(0);
+    expect(noteCrops.size).toBe(0);
+    expect(idb.has('pendingCrops')).toBe(false);
   });
 });

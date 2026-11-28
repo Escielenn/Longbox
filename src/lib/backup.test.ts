@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { BackupError, decodeBackup, encodeBackup, makeBackup, restoreBackup, summarizeBackup, type Kept } from './backup';
 import { mergeCollection, mergeLists, mergeMeta, mergeState } from './merge';
-import { emptyCollection, emptyLists, emptyMeta, emptyState, type ReadingList } from './types';
+import { emptyAnnotations, emptyCollection, emptyLists, emptyMeta, emptyState, type ReadingList } from './types';
 
 const T0 = 1_000_000;
 
@@ -32,7 +32,9 @@ function then(): Kept {
   const meta = emptyMeta();
   meta.comics = { h1: { v: 1, info: null, scannedAt: T0, customCover: T0, customCoverAt: T0 }, h2: { v: 1, info: null, scannedAt: T0 } };
   meta.arcs = { '9': { id: 9, name: 'Secret Wars', publisher: null, deck: null, description: '', image: null, url: null, issues: [], fetchedAt: T0, updatedAt: T0 } };
-  return { state, collection, lists, meta };
+  const annotations = emptyAnnotations();
+  annotations.notes = { a1: { anchor: { kind: 'issue', key: 'saga#1', f: 'id:1' }, text: 'Opening splash', createdAt: T0, updatedAt: T0 } };
+  return { state, collection, lists, annotations, meta };
 }
 
 describe('making a backup (F10)', () => {
@@ -163,5 +165,21 @@ describe('restoring a backup (F10)', () => {
     expect(mergeLists(r.lists, now.lists).lists.L1.deleted).toBeUndefined();
     expect(r.meta.arcs?.['9'].hidden).toBeFalsy();
     expect(r.meta.arcs?.['10'].hidden).toBe(true);
+  });
+  it('carries your notes: merging adds them, replacing deletes the ones the backup lacks', () => {
+    const b = makeBackup(then(), '1.7.0');
+    expect(b.annotations?.notes.a1.text).toBe('Opening splash');
+    expect(summarizeBackup(b).annotations).toBe(1);
+    const now = then();
+    now.annotations = { version: 1, notes: { z9: { anchor: { kind: 'series', key: 'saga' }, text: 'Written later', createdAt: T0 + 100, updatedAt: T0 + 100 } } };
+    const merged = restoreBackup(now, b, 'merge');
+    expect(Object.keys(merged.annotations.notes).sort()).toEqual(['a1', 'z9']);
+    const replaced = restoreBackup(now, b, 'replace', T0 + 1000);
+    expect(replaced.annotations.notes.a1.deleted).toBeUndefined();
+    expect(replaced.annotations.notes.z9.deleted).toBe(true);
+    // A backup from before Longbox had notes leaves them as they are.
+    const old = { ...b };
+    delete old.annotations;
+    expect(restoreBackup(now, old, 'replace', T0 + 1000).annotations).toEqual(now.annotations);
   });
 });

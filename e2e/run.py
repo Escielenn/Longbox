@@ -994,6 +994,176 @@ def main():
 
         _()
 
+        @step("notes and marginalia: off until turned on, then on series and issues, marked under covers, found and exported")
+        def _():
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            expect(page.locator(".series-title")).to_have_text("Saga")
+            expect(page.get_by_role("region", name="Notes on the series")).to_have_count(0)
+            expect(page.get_by_role("button", name=re.compile("^Has notes"))).to_have_count(0)
+
+            page.goto(BASE + "#/settings")
+            section = page.locator(".settings-section", has_text="Notes and marginalia")
+            expect(section).to_contain_text("Nothing about notes shows anywhere")
+            section.get_by_role("radio", name="On").click()
+            expect(section).to_contain_text("Nothing is ever drawn on the cover")
+            expect(page.locator(".nav").get_by_role("link", name="Notes")).to_be_visible()
+
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            panel = page.get_by_role("region", name="Notes on the series")
+            panel.get_by_role("button", name="Add a note").click()
+            panel.get_by_label("Note", exact=True).fill("Vaughan frames the run as **Hazel's** memoir.\n\n> Narration from the future.")
+            panel.get_by_label("Tags, separated by commas").fill("Narration, memoir")
+            panel.get_by_role("button", name="Save note").click()
+            expect(panel.locator(".note-item")).to_have_count(1)
+            expect(panel.locator(".note-text strong")).to_have_text("Hazel's")
+            expect(panel.locator(".note-text blockquote")).to_have_text("Narration from the future.")
+            expect(panel.locator(".tag-chip")).to_have_text(["#narration", "#memoir"])
+
+            page.get_by_role("button", name="No. 1: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 1")
+            sheet.get_by_role("button", name="Add a note").click()
+            sheet.get_by_label("Note", exact=True).fill("The opening line is spoken over a birth.")
+            sheet.get_by_label("Tags, separated by commas").fill("narr")
+            sheet.get_by_role("button", name="#narration").click()
+            expect(sheet.get_by_label("Tags, separated by commas")).to_have_value("narration, ")
+            sheet.get_by_role("button", name="Save note").click()
+            expect(sheet.locator(".note-item")).to_have_count(1)
+            page.wait_for_timeout(300)
+            r.shot(page, "25b-issue-note")
+            sheet.get_by_role("button", name="Close").click()
+
+            # The mark sits in the caption under the cover, never on it.
+            tile = page.locator(".issue-cell").first
+            expect(tile.locator(".issue-caption .notes-mark")).to_contain_text("1")
+            expect(tile.locator(".issue-mat .notes-mark")).to_have_count(0)
+            page.get_by_role("button", name=re.compile("^Has notes")).click()
+            expect(page.locator(".issue-cell")).to_have_count(1)
+            wait_covers(page, 1)
+            page.wait_for_timeout(500)
+            r.shot(page, "25c-series-notes", full=True)
+
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card", has_text="Saga").locator(".notes-mark")).to_contain_text("2")
+
+            page.goto(BASE + "#/notes")
+            expect(page.locator(".note-item")).to_have_count(2)
+            page.get_by_label("Tag").select_option("narration")
+            expect(page.locator(".note-item")).to_have_count(2)
+            page.get_by_label("Find words in your notes").fill("birth")
+            expect(page.locator(".note-item")).to_have_count(1)
+            expect(page.locator(".note-about")).to_contain_text("Saga #1")
+            page.get_by_label("Find words in your notes").fill("")
+            r.shot(page, "25d-notes-page", full=True)
+            with page.expect_download() as dl:
+                page.get_by_role("button", name="Markdown").click()
+            md = open(dl.value.path(), encoding="utf-8").read()
+            assert "## Saga" in md and "### The series" in md and "### Saga \\#1" in md, md
+            assert "*Saga*" in md and "The opening line is spoken over a birth." in md and "#narration" in md, md
+            with page.expect_download() as dl2:
+                page.get_by_role("button", name="JSON").click()
+            data = json.load(open(dl2.value.path(), encoding="utf-8"))
+            assert data["format"] == "longbox-notes" and len(data["notes"]) == 2, data
+            assert all(n["citation"]["mla"] for n in data["notes"]), data
+
+            page.goto(BASE + "#/search?q=birth")
+            expect(page.get_by_role("region", name="Notes")).to_contain_text("spoken over a birth")
+
+            # A bookmark's note becomes a note on its page.
+            page.goto(BASE + "#/bookmarks")
+            page.get_by_role("button", name="Turn into a page note").click()
+            expect(page.locator(".toast")).to_contain_text("is now a note")
+            expect(page.get_by_role("textbox", name="Note for page 2")).to_have_value("")
+
+            # In the reader: notes on a page and on a box over a panel, hidden until asked for.
+            page.get_by_role("button", name="Open page 2").click()
+            expect(page.locator(".page-img").first).to_be_visible(timeout=20000)
+            expect(page.locator(".reader-count")).to_contain_text(re.compile(r"^2"))
+            expect(page.locator(".note-box")).to_have_count(0)
+            page.keyboard.press("n")
+            notes = page.get_by_role("dialog", name="Notes")
+            first = notes.get_by_role("region", name="Page 2", exact=True)
+            expect(first.locator(".note-item")).to_contain_text("Check the map")
+            first.get_by_role("button", name="Note on this page").click()
+            first.get_by_label("Note", exact=True).fill("The map reappears on the last page.")
+            first.get_by_role("button", name="Save note").click()
+            expect(first.locator(".note-item")).to_have_count(2)
+            first.get_by_role("button", name="Mark a region").click()
+            expect(notes).to_have_count(0)
+            expect(page.locator(".reader-drawing")).to_be_visible()
+            frame = page.locator(".page-frame").first.bounding_box()
+            page.mouse.move(frame["x"] + frame["width"] * 0.2, frame["y"] + frame["height"] * 0.25)
+            page.mouse.down()
+            page.mouse.move(frame["x"] + frame["width"] * 0.7, frame["y"] + frame["height"] * 0.6, steps=6)
+            page.mouse.up()
+            region = notes.get_by_role("region", name="New note on page 2")
+            expect(region.locator("img.note-crop")).to_be_visible()
+            region.get_by_label("Note", exact=True).fill("The balloon's tail points off panel.")
+            region.get_by_label("Tags, separated by commas").fill("balloons")
+            region.get_by_role("button", name="Save note").click()
+            expect(first.locator(".note-item")).to_have_count(3)
+            # The box just written shows; the others stay hidden until O.
+            expect(page.locator(".note-box")).to_have_count(1)
+            page.keyboard.press("o")
+            expect(notes.get_by_label("Show boxes on the page")).to_be_checked()
+            expect(page.locator(".note-box .note-box-n")).to_have_text("3")
+            # Printed page numbers: page 2 of the file is printed page 1.
+            notes.get_by_role("button", name="Set printed page numbers").click()
+            notes.get_by_label("The printed page number on page 2").fill("1")
+            notes.get_by_role("button", name="Save", exact=True).click()
+            expect(notes.get_by_role("region", name="Page 2 (printed p. 1)")).to_be_visible()
+            page.wait_for_timeout(400)
+            r.shot(page, "25e-reader-notes")
+            page.keyboard.press("g")
+            expect(page.locator(".page-thumb-notes")).to_have_count(1)
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(page.locator(".reader")).to_have_count(0)
+
+            deadline = time.time() + 20
+            crops = []
+            while time.time() < deadline:
+                crops = [rec for low, rec in fake.files.items() if low.startswith("/apps/longbox/annotation-images/")]
+                if crops:
+                    break
+                page.wait_for_timeout(300)
+            assert len(crops) == 1 and crops[0]["data"][:3] == b"\xff\xd8\xff", crops
+
+            page.goto(BASE + "#/notes")
+            expect(page.locator(".note-item")).to_have_count(5)
+            page.get_by_label("Notes on", exact=True).select_option("page")
+            expect(page.locator(".note-item")).to_have_count(3)
+            box = page.locator(".note-item", has_text="balloon's tail")
+            expect(box.locator(".note-where")).to_contain_text("Box on page 2 (printed p. 1)")
+            expect(box.locator("img.note-crop")).to_be_visible()
+            with page.expect_download() as dl3:
+                page.get_by_role("button", name="JSON").click()
+            data = json.load(open(dl3.value.path(), encoding="utf-8"))
+            boxed = [n for n in data["notes"] if n.get("region")]
+            assert len(boxed) == 1 and boxed[0]["page"] == {"file": 2, "printed": 1, "cite": "p. 1"}, data
+            assert boxed[0]["image"].startswith("/Apps/Longbox/annotation-images/"), boxed
+            r.shot(page, "25f-notes-pages", full=True)
+            # The bookmark keeps a short note of its own again, for the second device later.
+            page.goto(BASE + "#/bookmarks")
+            bm = page.get_by_role("textbox", name="Note for page 2")
+            bm.fill("Check the map")
+            bm.press("Enter")
+
+            # Off: everything about notes is hidden, and nothing is lost.
+            page.goto(BASE + "#/settings")
+            section = page.locator(".settings-section", has_text="Notes and marginalia")
+            section.get_by_role("radio", name="Off").click()
+            expect(section).to_contain_text("Your 5 notes stay saved")
+            page.goto(BASE + "#/series")
+            expect(page.locator(".notes-mark")).to_have_count(0)
+            page.locator(".series-card", has_text="Saga").click()
+            expect(page.get_by_role("region", name="Notes on the series")).to_have_count(0)
+            expect(page.locator(".notes-mark")).to_have_count(0)
+
+        _()
+
         @step("storyline order, offline reading, gaps in storylines and lists, and suggested matches")
         def _():
             # Your own order for a storyline, then back to ComicVine's.
@@ -1413,7 +1583,9 @@ def main():
             chosen = active()
             page.keyboard.press("ArrowRight")
             assert active() != chosen, active()
-            assert count.inner_text() == before, (before, count.inner_text())
+            # The arrow chooses the next layout (one page or two can change what the count shows), but never turns the page.
+            first_page = lambda t: t.split("/")[0].strip().split("–")[0]
+            assert first_page(count.inner_text()) == first_page(before), (before, count.inner_text())
             page.keyboard.press("ArrowLeft")
             assert active() == chosen, active()
             page.keyboard.press("Escape")

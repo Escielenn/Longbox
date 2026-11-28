@@ -188,6 +188,18 @@ describe('settings merge one by one (D6)', () => {
     }
   });
 
+  it('turning notes on on one device turns them on everywhere, and off again the same way', () => {
+    const phone = base({ annotations: true, updatedAt: 100, changedAt: { annotations: 100 } });
+    const laptop = base({ roots: ['/Other'], updatedAt: 50, changedAt: { roots: 50 } });
+    for (const merged of [mergeSettings(laptop, phone), mergeSettings(phone, laptop)]) {
+      expect(merged.annotations).toBe(true);
+      expect(merged.roots).toEqual(['/Other']);
+    }
+    const off = base({ updatedAt: 200, changedAt: { annotations: 200 } });
+    expect(mergeSettings(phone, off).annotations).toBeUndefined();
+    expect(mergeSettings(off, phone).annotations).toBeUndefined();
+  });
+
   it('merges publisher names key by key, including ones taken back out', () => {
     const a = base({ publisherNames: { atlas: 'Marvel' }, updatedAt: 100, changedAt: { publishers: { atlas: 100 } } });
     const b = base({ publisherNames: { boom: 'BOOM! Studios' }, updatedAt: 150, changedAt: { publishers: { boom: 150 } } });
