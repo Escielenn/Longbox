@@ -19,7 +19,7 @@ import { CV_DETAIL_VERSION } from '../lib/comicvine';
 import { lookUpIssues } from '../lib/cvDetails';
 import { pausedText, useLookupProgress } from '../hooks/useLookups';
 import { describeMissing, type RunCell } from '../lib/gaps';
-import { creatorKey, sortableName, type Comic, type Series } from '../lib/library';
+import { creatorKey, fileAddedAt, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
 import { navigate, openReader, routeHref } from '../router';
 import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
@@ -44,6 +44,7 @@ const COVERS_STALE = 30 * 24 * 60 * 60 * 1000;
 
 type GridItem = { kind: 'comic'; comic: Comic; at: number } | { kind: 'gap'; cells: RunCell[]; at: number };
 type Filter = 'all' | 'unread' | 'rated' | 'print' | 'bookmarked';
+type Order = 'issue' | 'added';
 
 /** Owned issues in order, with the missing ones slotted in between. Plain runs of three or more wants share one slot. */
 function gridItems(series: Series): GridItem[] {
@@ -62,6 +63,14 @@ function gridItems(series: Series): GridItem[] {
     i = j + 1;
   }
   return items.sort((a, b) => a.at - b.at);
+}
+
+/** Owned issues, the most recently added first. Missing issues have no date, so they're left out. */
+function addedItems(series: Series): GridItem[] {
+  return series.comics
+    .map((c, i) => ({ c, i, t: fileAddedAt(c.file) }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map(({ c, i }) => ({ kind: 'comic', comic: c, at: i }));
 }
 
 function primaryAction(series: Series): { comic: Comic; verb: string } {
@@ -179,7 +188,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const setSeriesOverride = useStore((s) => s.setSeriesOverride);
   const [dialog, setDialog] = useState<'run' | 'match' | 'rename' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const items = useMemo(() => (series ? gridItems(series) : []), [series]);
+  const [order, setOrder] = useState<Order>('issue');
+  const items = useMemo(() => (series ? (order === 'added' ? addedItems(series) : gridItems(series)) : []), [series, order]);
   const cvKey = useStore((s) => s.state.settings.comicvineKey);
   const loadCvCovers = useStore((s) => s.loadCvCovers);
   const metronOn = useStore((s) => !!s.local.metron);
@@ -534,22 +544,28 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
       <section className="issues-panel" aria-label="Issues">
         <div className="section-head">
           <h2>Issues</h2>
-          <div className="chips" role="group" aria-label="Show">
-            {(
-              [
-                ['all', 'All'],
-                ['unread', 'Unread'],
-                ['rated', 'Rated'],
-                ['print', 'In print'],
-                ['bookmarked', 'Bookmarked'],
-              ] as Array<[Filter, string]>
-            ).map(([k, label]) =>
-              k === 'all' || counts[k] ? (
-                <button key={k} type="button" className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
-                  {label} <span className="chip-count">{counts[k].toLocaleString()}</span>
-                </button>
-              ) : null,
-            )}
+          <div className="toolbar-group">
+            <div className="chips" role="group" aria-label="Show">
+              {(
+                [
+                  ['all', 'All'],
+                  ['unread', 'Unread'],
+                  ['rated', 'Rated'],
+                  ['print', 'In print'],
+                  ['bookmarked', 'Bookmarked'],
+                ] as Array<[Filter, string]>
+              ).map(([k, label]) =>
+                k === 'all' || counts[k] ? (
+                  <button key={k} type="button" className="chip" aria-pressed={filter === k} onClick={() => setFilter(k)}>
+                    {label} <span className="chip-count">{counts[k].toLocaleString()}</span>
+                  </button>
+                ) : null,
+              )}
+            </div>
+            <select className="select" value={order} onChange={(e) => setOrder(e.target.value as Order)} aria-label="Order issues by">
+              <option value="issue">Issue order</option>
+              <option value="added">Date added (newest first)</option>
+            </select>
           </div>
         </div>
         {lookups?.running && series.comics.some((c) => c.cvIssueId && lookupIds.includes(c.cvIssueId)) ? (
@@ -558,7 +574,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
             {lookups.pausedUntil ? `. ${pausedText(lookups)}` : ''}
           </p>
         ) : null}
-        <RunGrid key={`${series.key}|${filter}`} series={series} items={visible} />
+        <RunGrid key={`${series.key}|${filter}|${order}`} series={series} items={visible} />
         {!visible.length ? <p className="muted">Nothing here with that filter.</p> : null}
         {series.cv && series.cvCovers && run.missing.some((c) => series.cvCovers![c.key]) ? (
           <p className="cv-credit">

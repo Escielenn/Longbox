@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '../types';
 import { applyScan, normalizeRoots, tidyFiles } from './scan';
+import { fileAddedAt } from '../library/shared';
 
 const f = (id: string, path: string, root = '/Comics'): FileEntry => ({
   id,
@@ -67,5 +68,42 @@ describe('tidyFiles (D4, D5)', () => {
   it('hands back the same list when nothing changes', () => {
     const files = [f('a', '/Comics/A.cbz')];
     expect(tidyFiles(files, ['/Comics'])).toBe(files);
+  });
+});
+
+describe('applyScan date added', () => {
+  const at = (file: FileEntry, modified: string, added?: string): FileEntry => ({ ...file, modified, ...(added ? { added } : {}) });
+
+  it('stamps new files with when they were saved to Dropbox', () => {
+    const next = applyScan([], { root: '/Comics', cursor: 'c', added: [at(f('a', '/Comics/A.cbz'), '2026-03-01T00:00:00Z')] });
+    expect(next[0].added).toBe('2026-03-01T00:00:00Z');
+  });
+
+  it('keeps the first date when a known file is rewritten or moved', () => {
+    const files = [at(f('a', '/Comics/A.cbz'), '2026-05-01T00:00:00Z', '2025-01-01T00:00:00Z'), at(f('b', '/Comics/B.cbz'), '2025-06-01T00:00:00Z')];
+    const next = applyScan(files, {
+      root: '/Comics',
+      cursor: 'c',
+      added: [at(f('a', '/Comics/Moved/A.cbz'), '2026-11-27T00:00:00Z'), at(f('b', '/Comics/B.cbz'), '2026-11-27T00:00:00Z')],
+    });
+    const byId = Object.fromEntries(next.map((x) => [x.id, x]));
+    expect(byId.a.added).toBe('2025-01-01T00:00:00Z');
+    // An entry from before dates were kept falls back to its old save date.
+    expect(byId.b.added).toBe('2025-06-01T00:00:00Z');
+    expect(byId.b.modified).toBe('2026-11-27T00:00:00Z');
+  });
+
+  it('keeps dates through a full rescan too', () => {
+    const files = [at(f('a', '/Comics/A.cbz'), '2026-05-01T00:00:00Z', '2025-01-01T00:00:00Z')];
+    const next = applyScan(files, { root: '/Comics', cursor: 'c', files: [at(f('a', '/Comics/A.cbz'), '2026-11-27T00:00:00Z')] });
+    expect(next[0].added).toBe('2025-01-01T00:00:00Z');
+  });
+});
+
+describe('fileAddedAt', () => {
+  it('prefers the first-seen date and falls back to the save date', () => {
+    expect(fileAddedAt({ modified: '2026-01-02T00:00:00Z', added: '2025-01-01T00:00:00Z' })).toBe(Date.parse('2025-01-01T00:00:00Z'));
+    expect(fileAddedAt({ modified: '2026-01-02T00:00:00Z' })).toBe(Date.parse('2026-01-02T00:00:00Z'));
+    expect(fileAddedAt({ modified: '' })).toBe(0);
   });
 });

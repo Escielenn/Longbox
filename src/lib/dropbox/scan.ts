@@ -104,10 +104,24 @@ export function tidyFiles(files: FileEntry[], roots: string[]): FileEntry[] {
 }
 
 /** Apply an incremental scan to the current file list. */
+/**
+ * Give fresh listings the date each file was first seen. A file Longbox
+ * already knew (same Dropbox id, which survives rewrites and moves) keeps its
+ * date, so saving details into it doesn't make it look newly added.
+ */
+function keepAdded(known: FileEntry[], incoming: FileEntry[]): FileEntry[] {
+  const byId = new Map(known.map((f) => [f.id, f]));
+  return incoming.map((f) => {
+    const was = byId.get(f.id);
+    const added = was ? (was.added ?? was.modified) : (f.added ?? f.modified);
+    return f.added === added ? f : { ...f, added };
+  });
+}
+
 export function applyScan(files: FileEntry[], result: ScanResult): FileEntry[] {
   if (result.files) {
     const others = files.filter((f) => f.root !== result.root);
-    return [...others, ...result.files];
+    return [...others, ...keepAdded(files, result.files)];
   }
   let next = files;
   if (result.removedPaths?.length) {
@@ -117,7 +131,7 @@ export function applyScan(files: FileEntry[], result: ScanResult): FileEntry[] {
   if (result.added?.length) {
     const ids = new Set(result.added.map((f) => f.id));
     const paths = new Set(result.added.map((f) => f.pathLower));
-    next = [...next.filter((f) => !ids.has(f.id) && !paths.has(f.pathLower)), ...result.added];
+    next = [...next.filter((f) => !ids.has(f.id) && !paths.has(f.pathLower)), ...keepAdded(files, result.added)];
   }
   return next;
 }

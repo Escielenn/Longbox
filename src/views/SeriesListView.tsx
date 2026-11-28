@@ -19,7 +19,7 @@ type FilterKey = 'all' | 'reading' | 'unread' | 'gaps' | 'complete';
 const SORTS: Record<SortKey, { label: string; fn: (a: Series, b: Series) => number }> = {
   name: { label: 'Title', fn: (a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) },
   recent: { label: 'Recently read', fn: (a, b) => b.lastActivity - a.lastActivity },
-  added: { label: 'Recently added', fn: (a, b) => b.addedAt - a.addedAt },
+  added: { label: 'Date added (newest first)', fn: (a, b) => b.addedAt - a.addedAt },
   complete: {
     label: 'Closest to complete',
     fn: (a, b) => b.run.ownedInRun / Math.max(1, b.run.expectedCount) - a.run.ownedInRun / Math.max(1, a.run.expectedCount),
