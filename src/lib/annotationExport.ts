@@ -2,8 +2,9 @@
  * Where a note is, in words, and notes exported as Markdown or JSON with a
  * citation for each issue or series they're about.
  */
-import type { AnnotationIndex, AnnotationPlace } from './annotations';
-import { citeComic, citeMissingIssue, citeSeries, missingFields, mlaCitation, type CiteFields } from './cite';
+import { notePage, noteRect, type AnnotationIndex, type AnnotationPlace } from './annotations';
+import { CROP_DIR } from './annotationImages';
+import { citeComic, citeMissingIssue, citePage, citeSeries, missingFields, mlaCitation, withPage, type CiteFields } from './cite';
 import type { Comic, Library, Series } from './library';
 import { naturalCompare } from './naturalSort';
 import type { Annotation } from './types';
@@ -76,8 +77,18 @@ export function exportEntries(ids: Iterable<string>, index: AnnotationIndex, lib
       (a.place.series?.key ?? '').localeCompare(b.place.series?.key ?? '') ||
       issueOrder(a) - issueOrder(b) ||
       naturalCompare(a.place.label, b.place.label) ||
+      (notePage(a.note) ?? -1) - (notePage(b.note) ?? -1) ||
       a.note.createdAt - b.note.createdAt,
   );
+}
+
+/** Where on its issue a note is, for export: its page as the reader counts it and as a citation gives it, its box and the box's image. */
+export function notePosition(e: ExportEntry): { filePage: number; printed: number | null; cite: string; rect: ReturnType<typeof noteRect>; image: string | null } | null {
+  const page = notePage(e.note);
+  if (page == null) return null;
+  const c = citePage(page, e.place.comic?.pageOne);
+  const rect = noteRect(e.note);
+  return { filePage: page + 1, printed: c.printed, cite: c.text, rect, image: rect && e.note.crop ? `${CROP_DIR}/${e.id}.jpg` : null };
 }
 
 function longDate(at: number): string {
@@ -113,6 +124,12 @@ export function notesToMarkdown(entries: ExportEntry[], now = Date.now()): strin
         if (missing.length) lines.push(`*Citation incomplete: Longbox doesn't know the ${missing.join(', ')}.*`, '');
       }
     }
+    const pos = notePosition(e);
+    if (pos) {
+      const where = `${pos.rect ? 'A part of the page, ' : ''}${pos.cite}${pos.printed != null ? ` (page ${pos.filePage} of the file)` : ''}`;
+      lines.push(`**${plain(where)}**`, '');
+      if (pos.image) lines.push(`*Image: Dropbox${pos.image}*`, '');
+    }
     lines.push(e.note.text.trim() || '*(empty note)*', '');
     const meta = [`Written ${longDate(e.note.createdAt)}`];
     if (e.note.updatedAt - e.note.createdAt > 60_000) meta.push(`changed ${longDate(e.note.updatedAt)}`);
@@ -147,6 +164,12 @@ export function notesToJson(entries: ExportEntry[], app: string, now = Date.now(
         createdAt: new Date(e.note.createdAt).toISOString(),
         updatedAt: new Date(e.note.updatedAt).toISOString(),
         anchor: e.note.anchor,
+        ...(() => {
+          const pos = notePosition(e);
+          return pos
+            ? { page: { file: pos.filePage, printed: pos.printed, cite: pos.cite }, region: pos.rect, image: pos.image, citationWithPage: e.place.cite ? withPage(mlaCitation(e.place.cite), pos.cite) : null }
+            : {};
+        })(),
         ...(e.note.conflictOf ? { otherVersionOf: e.note.conflictOf } : {}),
       })),
     },

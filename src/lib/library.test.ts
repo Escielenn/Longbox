@@ -495,3 +495,11 @@ describe('relinkMovedFiles (D9)', () => {
     expect(out?.moved).toEqual([]);
   });
 });
+
+describe('printed page numbers', () => {
+  it('gives each issue the file page you set as printed page 1', () => {
+    const f = file('/Comics/Image/Saga (2012)/Saga 001 (2012).cbz');
+    expect(lib([f]).byId.get(f.id)?.pageOne).toBeNull();
+    expect(lib([f], { comicOverrides: { [f.id]: { pageOne: 2, updatedAt: 1 } } }).byId.get(f.id)?.pageOne).toBe(2);
+  });
+});

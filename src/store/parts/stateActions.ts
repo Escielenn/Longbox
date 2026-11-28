@@ -119,7 +119,12 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
       // A patch changes only the fields it names (an issue moved to another series stays there);
       // null goes back to what the file says, an empty record that wins on every device.
       if (patch) get().patchComicOverrides([fileId], patch);
-      else updateState((s) => ({ ...s, comicOverrides: { ...s.comicOverrides, [fileId]: { updatedAt: Date.now() } } }));
+      // The printed page numbering isn't a detail from the file, so it stays.
+      else
+        updateState((s) => {
+          const pageOne = s.comicOverrides[fileId]?.pageOne;
+          return { ...s, comicOverrides: { ...s.comicOverrides, [fileId]: pageOne != null ? { pageOne, updatedAt: Date.now() } : { updatedAt: Date.now() } } };
+        });
     },
 
     patchComicOverrides(fileIds, patch) {

@@ -1,6 +1,8 @@
 /** The comic reader: a page or spread at a time (or one long scroll), with its controls, panels and end card. */
+import { useNotesEnabled } from '../components/Annotations';
 import { Icon } from '../components/Icon';
 import { toast, ToastHost } from '../components/Toast';
+import { makeCrop } from '../lib/annotationImages';
 import { coverUrl } from '../lib/covers';
 import { issueLabel } from '../lib/format';
 import { nextInStoryline, type Comic, type Series } from '../lib/library';
@@ -18,6 +20,9 @@ import { useGestures } from './parts/useGestures';
 import { useReaderKeyboard, type ReaderPanel } from './parts/useReaderKeyboard';
 import { cancelPrefetches, prefetchComic } from './prefetch';
 import { ReaderKeys } from './parts/ReaderKeys';
+import { NoteLayer } from './parts/NoteLayer';
+import { ReaderNotes, useIssueBoxes, type DrawnRegion } from './parts/ReaderNotes';
+import type { NoteRect } from '../lib/types';
 import { useComicArchive } from './useComicArchive';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -68,6 +73,13 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const [zoom, setZoom] = useState<Zoom>(NO_ZOOM);
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  // Notes: the boxes on the page stay hidden until asked for.
+  const notesOn = useNotesEnabled();
+  const [showBoxes, setShowBoxes] = useState(() => !!prefs.noteBoxes);
+  const [drawing, setDrawing] = useState(false);
+  const [drawn, setDrawn] = useState<DrawnRegion | null>(null);
+  const [selectedNote, setSelectedNote] = useState<string | null>(null);
+  const issueNotes = useIssueBoxes(comic);
   const spreadRef = useRef<HTMLDivElement>(null);
 
   // Focus goes into the reader when it opens (the page behind it is inert) and back to
@@ -167,6 +179,70 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
 
   const { fullscreen, toggleFullscreen } = useFullscreen(rootRef, reveal);
 
+  const toggleBoxes = useCallback(() => setShowBoxes((v) => !v), []);
+  // A box just drawn: its image is cut from the page at once, then the panel asks for its note.
+  const onDrawn = useCallback(
+    (p: number, rect: NoteRect) => {
+      setDrawing(false);
+      setPanel('notes');
+      const src = pages[p]?.url;
+      setDrawn((old) => {
+        if (old?.crop) URL.revokeObjectURL(old.crop.url);
+        return { page: p, rect, crop: null };
+      });
+      if (!src) return;
+      void makeCrop(src, rect)
+        .then((blob) => setDrawn((d) => (d && d.page === p && d.rect === rect ? { ...d, crop: { blob, url: URL.createObjectURL(blob) } } : d)))
+        .catch(() => undefined);
+    },
+    [pages],
+  );
+  const clearDrawn = useCallback(() => {
+    setDrawn((old) => {
+      if (old?.crop) URL.revokeObjectURL(old.crop.url);
+      return null;
+    });
+  }, []);
+  // Esc stops drawing before it does anything else; turning notes off stops it too.
+  useEffect(() => {
+    if (!drawing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setDrawing(false);
+      setPanel('notes');
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [drawing]);
+  useEffect(() => {
+    if (!notesOn) {
+      setDrawing(false);
+      if (panel === 'notes') setPanel(null);
+    }
+  }, [notesOn, panel]);
+  // The page is clear while you draw: the notes panel comes back with the box.
+  const startDrawing = useCallback((on: boolean) => {
+    setDrawing(on);
+    if (on) setPanel(null);
+  }, []);
+  const layerFor = (i: number) =>
+    notesOn ? (
+      <NoteLayer
+        page={i}
+        boxes={issueNotes.boxes.get(i) ?? []}
+        show={showBoxes}
+        selected={selectedNote}
+        drawing={drawing}
+        onDrawn={onDrawn}
+        onPick={(id) => {
+          setSelectedNote(id);
+          setPanel('notes');
+        }}
+      />
+    ) : undefined;
+
   const cycleFit = useCallback(() => {
     const order: FitMode[] = ['page', 'width', 'height', 'original'];
     setReaderPrefs({ fit: order[(order.indexOf(prefs.fit) + 1) % order.length] });
@@ -199,6 +275,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     cycleFit,
     toggleMark,
     setReaderPrefs,
+    notesOn,
+    toggleBoxes,
   });
 
   const zoomable = !continuous && (fit === 'page' || fit === 'height');
@@ -244,6 +322,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   }, [nearEnd, upNext, cacheMB]);
   const cover = coverUrl(comic.file.hash);
   const title = `${comic.seriesName} ${issueLabel(comic)}`;
+  const notesHere = notesOn ? current.reduce((n, i) => n + (issueNotes.byPage.get(i)?.length ?? 0), 0) : 0;
   const pageLabel = current.length > 1 ? `${current[0] + 1}–${current[current.length - 1] + 1}` : `${current[0] + 1}`;
 
   return (
@@ -272,6 +351,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           }}
           onTap={toggleChrome}
           onEnd={() => setEnded(true)}
+          renderLayer={notesOn ? layerFor : undefined}
         />
       ) : (
         <div
@@ -291,7 +371,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
             style={zoom.s > 1 ? { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` } : undefined}
           >
             {current.map((i) => (
-              <PageImage key={i} page={pages[i]} index={i} pageCount={pageCount} extract={extract} />
+              <PageImage key={i} page={pages[i]} index={i} pageCount={pageCount} extract={extract} layer={layerFor(i)} />
             ))}
           </div>
         </div>
@@ -321,6 +401,19 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           >
             <Icon name="bookmark" />
           </button>
+          {notesOn ? (
+            <button
+              type="button"
+              className={`reader-btn${notesHere ? ' has-notes' : ''}`}
+              onClick={() => setPanel(panel === 'notes' ? null : 'notes')}
+              aria-label={notesHere ? `Notes, ${notesHere} on this page` : 'Notes'}
+              aria-pressed={panel === 'notes'}
+              disabled={!ready}
+            >
+              <Icon name="edit" />
+              {notesHere ? <span className="reader-btn-count" aria-hidden="true">{notesHere}</span> : null}
+            </button>
+          ) : null}
           <button type="button" className="reader-btn" onClick={() => setPanel(panel === 'grid' ? null : 'grid')} aria-label="All pages" aria-pressed={panel === 'grid'} disabled={!ready}>
             <Icon name="grid" />
           </button>
@@ -382,6 +475,41 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
 
       {panel === 'keys' ? <ReaderKeys onClose={() => setPanel(null)} /> : null}
 
+      {panel === 'notes' && ready && notesOn ? (
+        <ReaderNotes
+          comic={comic}
+          current={current}
+          pageSrc={(i) => pages[i]?.url ?? null}
+          showBoxes={showBoxes}
+          onShowBoxes={setShowBoxes}
+          onDraw={startDrawing}
+          drawn={drawn}
+          onDrawnDone={clearDrawn}
+          selected={selectedNote}
+          onSelect={setSelectedNote}
+          goTo={(p) => {
+            if (!current.includes(p)) goTo(p);
+          }}
+          onClose={() => setPanel(null)}
+        />
+      ) : null}
+
+      {drawing ? (
+        <div className="reader-goto reader-drawing" role="status">
+          <span>Drag a box over the part of the page the note is about.</span>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={() => {
+              setDrawing(false);
+              setPanel('notes');
+            }}
+          >
+            Stop
+          </button>
+        </div>
+      ) : null}
+
       {panel === 'grid' && ready ? (
         <PageGrid
           pageCount={pageCount}
@@ -389,6 +517,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           requestPage={requestPage}
           current={current}
           marked={marked}
+          noted={notesOn ? issueNotes.byPage : undefined}
           onPick={(p) => {
             goTo(p);
             setPanel(null);

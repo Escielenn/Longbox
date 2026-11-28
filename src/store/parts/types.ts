@@ -2,7 +2,8 @@
 import type { TagMatchResult } from '../../lib/autoMatch';
 import type { Library } from '../../lib/library';
 import type { NewListItem } from '../../lib/lists';
-import type { Annotation, AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
+import type { AnnotationPatch } from '../../lib/annotations';
+import type { AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
 import type { Backup } from '../../lib/backup';
 import type { DropboxBackup } from '../../lib/dropbox/backups';
 
@@ -35,6 +36,8 @@ export interface ReaderPrefs {
   direction: 'ltr' | 'rtl';
   continuous: boolean;
   background: 'ink' | 'slate' | 'paper';
+  /** Outline the boxes notes are about on the page as the reader opens (notes turned on). */
+  noteBoxes?: boolean;
 }
 
 export interface LocalSettings {
@@ -170,7 +173,7 @@ export interface StoreActions {
   /** A new note. Returns its id. */
   addAnnotation(anchor: AnnotationAnchor, text: string, tags?: string[], label?: string): string;
   /** Change a note's text, tags, or what it's attached to. */
-  updateAnnotation(id: string, patch: Partial<Pick<Annotation, 'text' | 'tags' | 'anchor' | 'label'>>): void;
+  updateAnnotation(id: string, patch: AnnotationPatch): void;
   /** Delete a note; it stays as a tombstone so the deletion syncs, and restoreAnnotation brings it back. */
   deleteAnnotation(id: string): void;
   restoreAnnotation(id: string): void;

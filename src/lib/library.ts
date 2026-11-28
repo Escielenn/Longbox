@@ -54,6 +54,8 @@ export interface Comic {
   print: boolean;
   /** Live bookmarks in this file, by page. */
   bookmarks: Bookmark[];
+  /** The file page (zero-based) that is printed page 1, when you've set it. */
+  pageOne?: number | null;
   /** ComicVine's cover for this issue, when the series is matched (a fallback for files that can't give one). */
   cvCover: string | null;
   /** Show cvCover in place of the file's own cover: the series is set to official covers, and you haven't chosen one yourself. */
@@ -430,6 +432,7 @@ export function buildLibrary(input: LibraryInput): Library {
         rating: note?.rating ?? null,
         print: !!note?.print,
         bookmarks: bookmarksByFile.get(i.file.id) ?? [],
+        pageOne: i.override?.pageOne ?? null,
         cvCover: i.number != null ? (cvCovers?.[ik] ?? null) : null,
         preferCvCover: !!so?.officialCovers && i.number != null && !!cvCovers?.[ik] && !input.meta[i.file.hash]?.customCover,
         cvIssueId,

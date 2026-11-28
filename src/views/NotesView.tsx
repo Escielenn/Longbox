@@ -8,7 +8,7 @@ import { NoteItem, useAnnotationIndex, useNotesEnabled } from '../components/Ann
 import { openIssueSheet } from '../components/IssueSheet';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
-import { noteMatches } from '../lib/annotations';
+import { noteMatches, notePage } from '../lib/annotations';
 import { comicsByNoteKey, describePlace, exportEntries, notesToJson, notesToMarkdown, type PlaceInfo } from '../lib/annotationExport';
 import { plural } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
@@ -17,7 +17,7 @@ import { APP_VERSION } from '../lib/version';
 import { navigate, routeHref } from '../router';
 import { useStore } from '../store/store';
 
-type Kind = 'all' | 'issue' | 'series';
+type Kind = 'all' | 'issue' | 'page' | 'series';
 
 /** What a note is about, as a link: the issue card, or the series page. */
 export function NoteAbout({ place }: { place: PlaceInfo }) {
@@ -75,7 +75,7 @@ export function NotesView({ tag }: { tag: string | null }) {
     return entries.filter((e) => {
       if (tag && !(e.note.tags ?? []).includes(tag)) return false;
       if (seriesKey && e.place.seriesKey !== seriesKey) return false;
-      if (kind !== 'all' && e.info.kind !== kind) return false;
+      if (kind === 'page' ? notePage(e.note) == null : kind !== 'all' && e.info.kind !== kind) return false;
       return !q.trim() || noteMatches(e.note, e.info.label, q);
     });
   }, [entries, q, tag, seriesKey, kind]);
@@ -136,6 +136,7 @@ export function NotesView({ tag }: { tag: string | null }) {
               <select className="select" value={kind} onChange={(e) => setKind(e.target.value as Kind)} aria-label="Notes on">
                 <option value="all">Issues and series</option>
                 <option value="issue">Notes on issues</option>
+                <option value="page">Notes on pages</option>
                 <option value="series">Notes on series</option>
               </select>
               <select className="select" value={tag ?? ''} onChange={(e) => navigate(e.target.value ? { name: 'notes', tag: e.target.value } : { name: 'notes' })} aria-label="Tag">
@@ -177,7 +178,7 @@ export function NotesView({ tag }: { tag: string | null }) {
         </>
       ) : (
         <EmptyState title="No notes yet">
-          <p>Open an issue's card, or a series page, and choose Add a note.</p>
+          <p>Open an issue's card, or a series page, and choose Add a note. In the reader, the pen at the top writes notes on a page or on a part of it.</p>
         </EmptyState>
       )}
     </div>

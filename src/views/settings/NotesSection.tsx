@@ -8,12 +8,14 @@ import { Choice, Section } from './common';
 export function NotesSection() {
   const on = useStore((s) => s.state.settings.annotations === true);
   const setSettings = useStore((s) => s.setSettings);
+  const boxes = useStore((s) => !!s.local.reader.noteBoxes);
+  const setReaderPrefs = useStore((s) => s.setReaderPrefs);
   const index = useAnnotationIndex();
   const count = index.all.length;
   return (
     <Section
       title="Notes and marginalia"
-      description="Write notes on issues and series, tag them, and export them with a citation for each issue. Turning this on or off does it on all your devices."
+      description="Write notes on issues, series, pages and parts of pages, tag them, and export them with a citation for each issue. Turning this on or off does it on all your devices."
     >
       <div className="settings-row">
         <div>
@@ -37,6 +39,23 @@ export function NotesSection() {
         />
       </div>
       {on ? (
+        <div className="settings-row">
+          <div>
+            <strong>Boxes on the page</strong>
+            <div className="muted">Outline the parts of a page your notes are about as soon as the reader opens. Otherwise they stay hidden until you choose Show boxes in the reader’s notes, or press O. This setting is for this device only.</div>
+          </div>
+          <Choice
+            label="Boxes on the page"
+            value={boxes ? 'show' : 'hide'}
+            options={[
+              ['show', 'Show'],
+              ['hide', 'Hidden'],
+            ]}
+            onChange={(v) => setReaderPrefs({ noteBoxes: v === 'show' })}
+          />
+        </div>
+      ) : null}
+      {on ? (
         <p className="muted">
           {count ? (
             <>
@@ -47,7 +66,7 @@ export function NotesSection() {
               .{' '}
             </>
           ) : null}
-          Saved in your Dropbox, in <code>{STATE_DIR}/annotations</code>, and in your backups.
+          Saved in your Dropbox, in <code>{STATE_DIR}/annotations</code>, and in your backups. Images of the parts of pages your notes are about are in <code>{STATE_DIR}/annotation-images</code>.
         </p>
       ) : null}
     </Section>

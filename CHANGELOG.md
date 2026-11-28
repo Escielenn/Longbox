@@ -3,6 +3,15 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.4 (2026-11-28)
+
+- Notes on pages: in the reader, the pen at the top opens your notes for the page you're on. Write a note on the page, or choose Mark a region and drag a box over a panel or a balloon to write a note about just that part.
+- The boxes stay hidden until you ask for them: Show boxes on the page in the reader's notes, or press O (N opens the notes). Settings, Notes and marginalia can show them whenever the reader opens, on this device.
+- A box's image is cut from the page as you save its note and kept in your Dropbox, in /Apps/Longbox/annotation-images, so the Notes page shows it on any device without the comic downloaded. Images made offline go up when you're back online.
+- Printed page numbers: in the reader's notes, set which page of the file is printed page 1 and notes give the printed page (p. 12). Until then they give the page's place in the file ([file p. 14]). It syncs, and Use details from the file leaves it alone.
+- All pages marks the pages that have notes, the Notes page can show only notes on pages, and a page note opens its page in the reader. Exports give each note's page, and JSON adds its box, its image and its citation with the page.
+- A bookmark's short note can become a note on its page: Turn into a page note, on Bookmarks and on the issue card, with Undo.
+
 ## 1.7.0-beta.3 (2026-11-28)
 
 - Notes and marginalia: write notes on an issue (from its card, also for issues you only have in print) or on a whole series (on its page), in Markdown, with your own tags. Turn them on in Settings, Notes and marginalia; they're off until you do, and turning them off hides them without deleting anything.

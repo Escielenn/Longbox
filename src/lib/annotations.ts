@@ -10,7 +10,7 @@
  * how a merge tells an edit made on top of another from two made at once.
  */
 import { stableJson, SYNC_VERSION } from './merge';
-import type { Annotation, AnnotationAnchor, SyncedAnnotations } from './types';
+import type { Annotation, AnnotationAnchor, NoteRect, SyncedAnnotations } from './types';
 
 /** How many earlier change times a note keeps. */
 const PREV_KEPT = 30;
@@ -170,8 +170,11 @@ export function parseTags(text: string): string[] {
 /** The longest note kept, in characters (about 40 pages of text). */
 export const MAX_NOTE_LENGTH = 100_000;
 
+/** What a note's change can touch. */
+export type AnnotationPatch = Partial<Pick<Annotation, 'text' | 'tags' | 'anchor' | 'label' | 'crop'>>;
+
 /** A changed copy of a note, with when it changed before. */
-export function editedAnnotation(prev: Annotation, patch: Partial<Pick<Annotation, 'text' | 'tags' | 'anchor' | 'label'>>, now: number): Annotation {
+export function editedAnnotation(prev: Annotation, patch: AnnotationPatch, now: number): Annotation {
   const at = Math.max(now, prev.updatedAt + 1);
   const next: Annotation = { ...prev, ...patch, updatedAt: at, prev: [prev.updatedAt, ...(prev.prev ?? [])].slice(0, PREV_KEPT) };
   if ('tags' in patch) {
@@ -179,7 +182,62 @@ export function editedAnnotation(prev: Annotation, patch: Partial<Pick<Annotatio
     else delete next.tags;
   }
   if ('text' in patch) next.text = (patch.text ?? '').slice(0, MAX_NOTE_LENGTH);
+  if ('crop' in patch && patch.crop == null) delete next.crop;
   return next;
+}
+
+// --- Pages and boxes -------------------------------------------------------------
+
+/** The page a note is on (zero-based), or null for a note on a whole issue or series. Anything odd in a synced file counts as no page. */
+export function notePage(note: Annotation): number | null {
+  const a = note.anchor;
+  if (a.kind !== 'issue' || typeof a.page !== 'number' || !Number.isInteger(a.page) || a.page < 0 || a.page > 100_000) return null;
+  return a.page;
+}
+
+/** The smallest box kept, as a fraction of the page: about a word balloon's tail. */
+export const MIN_RECT = 0.01;
+
+/** A box kept inside the page, or null when it isn't a usable box. */
+export function cleanRect(r: unknown): NoteRect | null {
+  if (!isObject(r)) return null;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+  let x = n(r.x);
+  let y = n(r.y);
+  let w = n(r.w);
+  let h = n(r.h);
+  if ([x, y, w, h].some(Number.isNaN)) return null;
+  x = Math.min(Math.max(x, 0), 1);
+  y = Math.min(Math.max(y, 0), 1);
+  w = Math.min(Math.max(w, 0), 1 - x);
+  h = Math.min(Math.max(h, 0), 1 - y);
+  if (w < MIN_RECT || h < MIN_RECT) return null;
+  const r4 = (v: number) => Math.round(v * 10000) / 10000;
+  return { x: r4(x), y: r4(y), w: r4(w), h: r4(h) };
+}
+
+/** The box a note is about on its page, or null for a note on the whole page (or no page). */
+export function noteRect(note: Annotation): NoteRect | null {
+  if (notePage(note) == null || note.anchor.kind !== 'issue') return null;
+  return cleanRect(note.anchor.rect);
+}
+
+/** A box from two corners, in fractions of the page, in any order. */
+export function rectFromCorners(ax: number, ay: number, bx: number, by: number): NoteRect | null {
+  return cleanRect({ x: Math.min(ax, bx), y: Math.min(ay, by), w: Math.abs(bx - ax), h: Math.abs(by - ay) });
+}
+
+/** The live notes on each page of one issue, in the order given. */
+export function notesByPage(ids: string[], notes: Record<string, Annotation>): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  for (const id of ids) {
+    const n = notes[id];
+    if (!n || n.deleted) continue;
+    const p = notePage(n);
+    if (p == null) continue;
+    out.set(p, [...(out.get(p) ?? []), id]);
+  }
+  return out;
 }
 
 // --- Finding notes ---------------------------------------------------------------

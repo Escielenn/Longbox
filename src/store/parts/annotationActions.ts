@@ -39,7 +39,8 @@ export function annotationActions({ get, updateAnnotations }: AnnotationContext)
         (!('text' in patch) || patch.text === prev.text) &&
         (!('tags' in patch) || JSON.stringify(cleanTags(patch.tags ?? [])) === JSON.stringify(prev.tags ?? [])) &&
         (!('anchor' in patch) || JSON.stringify(patch.anchor) === JSON.stringify(prev.anchor)) &&
-        (!('label' in patch) || patch.label === prev.label);
+        (!('label' in patch) || patch.label === prev.label) &&
+        (!('crop' in patch) || patch.crop === prev.crop);
       if (same) return;
       change(id, (p, now) => editedAnnotation(p, patch, now));
     },

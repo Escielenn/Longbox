@@ -10,6 +10,7 @@ export function PageThumb({
   requestPage,
   active,
   marked,
+  notes = 0,
   onPick,
 }: {
   index: number;
@@ -17,6 +18,8 @@ export function PageThumb({
   requestPage: (i: number) => Promise<LoadedPage> | null;
   active: boolean;
   marked: boolean;
+  /** How many notes are on the page. */
+  notes?: number;
   onPick: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -37,12 +40,20 @@ export function PageThumb({
       type="button"
       className={`page-thumb${active ? ' is-current' : ''}${marked ? ' is-marked' : ''}`}
       onClick={onPick}
-      aria-label={`Page ${index + 1}${marked ? ', bookmarked' : ''}`}
+      aria-label={`Page ${index + 1}${marked ? ', bookmarked' : ''}${notes ? `, ${notes === 1 ? '1 note' : `${notes} notes`}` : ''}`}
       aria-current={active ? 'page' : undefined}
     >
       {page ? <img src={page.url} alt="" loading="lazy" decoding="async" /> : <span className="page-thumb-wait" />}
       {marked ? <span className="ribbon" aria-hidden="true" /> : null}
-      <span className="page-thumb-num">{index + 1}</span>
+      <span className="page-thumb-num">
+        {index + 1}
+        {notes ? (
+          <span className="page-thumb-notes" aria-hidden="true">
+            <Icon name="edit" size={11} />
+            {notes}
+          </span>
+        ) : null}
+      </span>
     </button>
   );
 }
@@ -53,6 +64,7 @@ export function PageGrid({
   requestPage,
   current,
   marked,
+  noted,
   onPick,
   onClose,
 }: {
@@ -61,6 +73,8 @@ export function PageGrid({
   requestPage: (i: number) => Promise<LoadedPage> | null;
   current: number[];
   marked: Set<number>;
+  /** Notes on each page (notes turned on). */
+  noted?: Map<number, string[]>;
   onPick: (p: number) => void;
   onClose: () => void;
 }) {
@@ -87,7 +101,7 @@ export function PageGrid({
       ) : null}
       <div className="page-thumbs">
         {Array.from({ length: pageCount }, (_, i) => (
-          <PageThumb key={i} index={i} page={pages[i] ?? null} requestPage={requestPage} active={current.includes(i)} marked={marked.has(i)} onPick={() => onPick(i)} />
+          <PageThumb key={i} index={i} page={pages[i] ?? null} requestPage={requestPage} active={current.includes(i)} marked={marked.has(i)} notes={noted?.get(i)?.length ?? 0} onPick={() => onPick(i)} />
         ))}
       </div>
     </div>

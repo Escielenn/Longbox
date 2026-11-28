@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   annotationPartOf,
   annotationsHaveNews,
+  cleanRect,
   cleanTags,
   conflictId,
   editedAnnotation,
@@ -11,7 +12,11 @@ import {
   mergeAnnotations,
   newAnnotationId,
   noteMatches,
+  notePage,
+  noteRect,
+  notesByPage,
   parseTags,
+  rectFromCorners,
   splitAnnotations,
 } from './annotations';
 import type { Annotation, SyncedAnnotations } from './types';
@@ -148,5 +153,57 @@ describe('finding notes', () => {
     expect(noteMatches(n, 'Saga #1', 'cafe MIRRORS')).toBe(true);
     expect(noteMatches(n, 'Saga #1', 'framing saga')).toBe(true);
     expect(noteMatches(n, 'Saga #1', 'cafe missing')).toBe(false);
+  });
+});
+
+describe('notes on pages and boxes', () => {
+  const onPage = (page: unknown, rect?: unknown) => note('x', T0, { anchor: { kind: 'issue', key: 'saga#1', page, rect } as never });
+
+  it('knows the page a note is on, and ignores a page that makes no sense', () => {
+    expect(notePage(note('x'))).toBeNull();
+    expect(notePage(onPage(4))).toBe(4);
+    expect(notePage(onPage(-1))).toBeNull();
+    expect(notePage(onPage(2.5))).toBeNull();
+    expect(notePage(onPage('3'))).toBeNull();
+    expect(notePage(note('x', T0, { anchor: { kind: 'series', key: 'saga' } }))).toBeNull();
+  });
+
+  it('keeps a box inside the page, and drops one too small to use', () => {
+    expect(cleanRect({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 })).toEqual({ x: 0.1, y: 0.2, w: 0.3, h: 0.4 });
+    expect(cleanRect({ x: 0.9, y: -0.5, w: 0.5, h: 0.8 })).toEqual({ x: 0.9, y: 0, w: 0.1, h: 0.8 });
+    expect(cleanRect({ x: 0.5, y: 0.5, w: 0.001, h: 0.5 })).toBeNull();
+    expect(cleanRect({ x: 'a', y: 0, w: 1, h: 1 })).toBeNull();
+    expect(cleanRect(null)).toBeNull();
+  });
+
+  it('only gives a box for a note that is on a page', () => {
+    expect(noteRect(onPage(3, { x: 0, y: 0, w: 0.5, h: 0.5 }))).toEqual({ x: 0, y: 0, w: 0.5, h: 0.5 });
+    expect(noteRect(onPage(undefined, { x: 0, y: 0, w: 0.5, h: 0.5 }))).toBeNull();
+    expect(noteRect(onPage(3))).toBeNull();
+  });
+
+  it('makes a box from two corners dragged in any direction', () => {
+    expect(rectFromCorners(0.6, 0.7, 0.2, 0.1)).toEqual({ x: 0.2, y: 0.1, w: 0.4, h: 0.6 });
+    expect(rectFromCorners(0.5, 0.5, 0.502, 0.9)).toBeNull();
+  });
+
+  it('lists the live notes on each page', () => {
+    const notes = { a: onPage(2), b: onPage(2), c: onPage(5), d: note('whole'), e: { ...onPage(5), deleted: true } };
+    const by = notesByPage(['a', 'b', 'c', 'd', 'e'], notes);
+    expect([...by.entries()]).toEqual([
+      [2, ['a', 'b']],
+      [5, ['c']],
+    ]);
+  });
+
+  it('counts page notes as notes on their issue', () => {
+    const index = indexAnnotations(set({ a: onPage(2), b: note('whole') }), new Map());
+    expect(index.byIssue.get('saga#1')).toHaveLength(2);
+  });
+
+  it('keeps the crop stamp through an edit, and takes it off when asked', () => {
+    const n = { ...onPage(2, { x: 0, y: 0, w: 0.5, h: 0.5 }), crop: 5 };
+    expect(editedAnnotation(n, { text: 'y' }, T0 + 10).crop).toBe(5);
+    expect(editedAnnotation(n, { crop: undefined }, T0 + 10).crop).toBeUndefined();
   });
 });
