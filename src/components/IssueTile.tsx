@@ -8,6 +8,7 @@ import { NotesMark, useIssueNoteCount } from './Annotations';
 import { Cover, CvImage } from './Cover';
 import { Icon } from './Icon';
 import { openAddToList, openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
+import { archiveComics } from './archive';
 import { Menu } from './Menu';
 import { canSaveToFile, saveDetailsWithToasts } from './saveToFiles';
 import { toast } from './Toast';
@@ -108,6 +109,10 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
             { label: 'Edit details', icon: 'edit', onSelect: () => openComicEditor(comic.id) },
             canSaveToFile(comic) && { label: 'Save details into the file', icon: 'download', onSelect: () => void saveDetailsWithToasts([comic]) },
             { label: 'Move to another series', icon: 'move', onSelect: () => openMoveToSeries([comic.id]) },
+            !series?.override?.archived &&
+              (comic.archived
+                ? { label: 'Restore from the archive', icon: 'archive', onSelect: () => archiveComics([comic], false) }
+                : { label: 'Archive issue', icon: 'archive', onSelect: () => archiveComics([comic]) }),
             {
               label: 'Show in Dropbox',
               icon: 'external',

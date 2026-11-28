@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { archiveSeries } from '../components/archive';
 import { Icon } from '../components/Icon';
 import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
 import { LetterRail } from '../components/LetterRail';
@@ -13,6 +14,7 @@ import { plural, seriesTitle } from '../lib/format';
 import { firstOfEachLetter, initialLetter } from '../lib/letters';
 import { naturalCompare } from '../lib/naturalSort';
 import { sortableName, type Series } from '../lib/library';
+import { navigate } from '../router';
 import { useStore } from '../store/store';
 import { useRemembered } from '../hooks/useRemembered';
 
@@ -50,6 +52,7 @@ export function SeriesListView() {
   const unmatchedCount = useStore((s) => s.library.series.filter((x) => !x.cvId).length);
   const series = useStore((s) => s.library.series);
   const seriesByKey = useStore((s) => s.library.seriesByKey);
+  const archivedCount = useStore((s) => s.library.archived.series.length + s.library.archived.comics.length);
   const [merge, setMerge] = useState<{ from: Series; into: Series } | null>(null);
   const [sort, setSort] = useRemembered<SortKey>('series.sort', 'name');
   const [filter, setFilter] = useRemembered<FilterKey>('series.filter', 'all');
@@ -125,7 +128,7 @@ export function SeriesListView() {
               </option>
             ))}
           </select>
-          <SelectToggle selection={selection} label="Select series to merge" />
+          <SelectToggle selection={selection} label="Select series to merge or archive" />
           <Menu
             label="Tidy up the library"
             trigger={
@@ -137,12 +140,13 @@ export function SeriesListView() {
               { label: 'Find duplicates', icon: 'merge', onSelect: openDuplicates },
               { label: 'Clean up names', icon: 'sparkle', onSelect: openNameCleanup },
               { label: 'Merge publishers', icon: 'edit', onSelect: openPublishers },
+              { label: archivedCount ? `Archived (${archivedCount.toLocaleString()})` : 'Archived', icon: 'archive', onSelect: () => navigate({ name: 'archived' }) },
             ]}
           />
         </div>
       </div>
       {selection.on ? (
-        <p className="select-hint muted">Pick the series to merge, then choose which series they all go under.</p>
+        <p className="select-hint muted">Pick series, then merge them into one series or archive them. Archiving hides them here; the files stay in Dropbox.</p>
       ) : (
         <p className="drag-hint muted" aria-hidden="true">
           Drag a series onto another to file its issues there.
@@ -178,6 +182,19 @@ export function SeriesListView() {
         issueCount={pickedIssues.length}
         allIds={shown.map((s) => s.key)}
         onMerge={() => setMerging(pickedIssues)}
+        extra={(n) => (
+          <button
+            type="button"
+            className="button"
+            disabled={!n}
+            onClick={() => {
+              archiveSeries([...selection.ids].map((k) => seriesByKey.get(k)).filter((s): s is Series => !!s));
+              selection.stop();
+            }}
+          >
+            <Icon name="archive" size={18} /> Archive
+          </button>
+        )}
       />
       <MergeSelected comicIds={merging} onClose={() => setMerging(null)} onMoved={selection.stop} />
       {merge ? (

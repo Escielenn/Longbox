@@ -653,7 +653,7 @@ def main():
             expect(page.locator(".series-card")).to_have_count(4)
 
             # Pick two series and merge them into one of them, then undo.
-            page.get_by_role("button", name="Select series to merge").click()
+            page.get_by_role("button", name="Select series to merge or archive").click()
             page.get_by_role("checkbox", name=re.compile(r"^Akira")).click()
             page.get_by_role("checkbox", name=re.compile(r"^Saga")).click()
             bar = page.get_by_role("region", name="Selected")
@@ -670,7 +670,7 @@ def main():
 
             # On a series page, pick issues and move them to another series, then undo.
             page.locator(".series-card", has_text="Saga").click()
-            page.get_by_role("button", name="Select issues to move").click()
+            page.get_by_role("button", name="Select issues to move or archive").click()
             page.locator(".select-cover").first.click()
             bar = page.get_by_role("region", name="Selected")
             expect(bar).to_contain_text("1 issue")
@@ -681,6 +681,43 @@ def main():
             expect(page.locator(".toast")).to_contain_text("Moved Saga")
             expect(bar).to_have_count(0)
             page.get_by_role("button", name="Undo").click()
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Archive a series from Select: it leaves the list, shows under Archived, and comes back on Restore.
+            page.get_by_role("button", name="Select series to merge or archive").click()
+            page.get_by_role("checkbox", name=re.compile(r"^Akira")).click()
+            bar = page.get_by_role("region", name="Selected")
+            bar.get_by_role("button", name="Archive").click()
+            expect(page.locator(".toast")).to_contain_text("Archived Akira")
+            expect(page.locator(".toast")).to_contain_text("The files stay in Dropbox")
+            expect(page.locator(".series-card")).to_have_count(3)
+            page.get_by_role("button", name="Tidy up the library").click()
+            page.get_by_role("menuitem", name="Archived (1)").click()
+            expect(page.get_by_role("heading", name=re.compile(r"^Archived"))).to_be_visible()
+            archived_series = page.get_by_role("region", name="Archived series")
+            expect(archived_series.locator(".series-card")).to_have_count(1)
+            r.shot(page, "36c-archived")
+            # Its series page says it's archived; Restore there puts it back.
+            archived_series.locator(".series-card").click()
+            expect(page.locator(".archived-banner")).to_contain_text("This series is archived")
+            page.locator(".archived-banner").get_by_role("button", name="Restore").click()
+            expect(page.locator(".archived-banner")).to_have_count(0)
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Archive one issue from a series page's Select, then restore it from the Archived page.
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="Select issues to move or archive").click()
+            page.locator(".select-cover").first.click()
+            bar = page.get_by_role("region", name="Selected")
+            bar.get_by_role("button", name="Archive").click()
+            expect(page.locator(".toast")).to_contain_text("Archived Saga")
+            page.goto(BASE + "#/archived")
+            archived_issues = page.get_by_role("region", name="Archived issues")
+            expect(archived_issues.locator(".issue")).to_have_count(1)
+            archived_issues.get_by_role("button", name=re.compile(r"^Restore Saga")).click()
+            expect(page.get_by_role("heading", name="Nothing archived")).to_be_visible()
             page.goto(BASE + "#/series")
             expect(page.locator(".series-card")).to_have_count(4)
 
