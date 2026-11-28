@@ -7,13 +7,15 @@
  */
 import { checkForUpdate } from '../../lib/appUpdate';
 import { refreshCustomCovers, resetRemoteCoverIndex } from '../../lib/covers';
+import { annotationsHaveNews, isSyncedAnnotations, mergeAnnotations } from '../../lib/annotations';
+import { AnnotationFiles } from '../../lib/dropbox/annotationFiles';
 import { dropbox } from '../../lib/dropbox/api';
 import { MetaFiles } from '../../lib/dropbox/metaFiles';
 import { NewerVersionError, SyncedJsonFile } from '../../lib/dropbox/syncFile';
 import { buildLibrary } from '../../lib/library';
 import { collectionHasNews, isSyncedCollection, isSyncedLists, isSyncedState, listsHaveNews, mergeCollection, mergeLists, mergeMeta, mergeState, metaHasNews, stateHasNews } from '../../lib/merge';
 import { kvGet, kvSetMany } from '../../lib/storage';
-import type { SyncedCollection, SyncedLists, SyncedState } from '../../lib/types';
+import type { SyncedAnnotations, SyncedCollection, SyncedLists, SyncedState } from '../../lib/types';
 import { messageOf, networkish } from './errors';
 import type { Store, StoreData, SyncStatus } from './types';
 
@@ -22,9 +24,9 @@ export const STATE_DIR = '/Apps/Longbox';
 /** IndexedDB key holding the Dropbox account id the cached library belongs to. */
 export const OWNER_KEY = 'owner';
 
-export type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection' | 'lists';
+export type PersistedPart = 'files' | 'cursors' | 'state' | 'meta' | 'collection' | 'lists' | 'annotations';
 
-const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection', 'lists'];
+const PERSISTED_PARTS: PersistedPart[] = ['files', 'cursors', 'state', 'meta', 'collection', 'lists', 'annotations'];
 
 export interface SyncContext {
   get(): Store;
@@ -45,9 +47,11 @@ export interface SyncEngine {
   scheduleMetaSave(delay?: number): void;
   scheduleCollectionSave(delay?: number): void;
   scheduleListsSave(delay?: number): void;
+  scheduleAnnotationsSave(delay?: number): void;
   updateState(mutate: (s: SyncedState) => SyncedState, rebuild?: 'now' | 'later' | 'reading'): void;
   updateCollection(mutate: (c: SyncedCollection) => SyncedCollection): void;
   updateLists(mutate: (l: SyncedLists) => SyncedLists): void;
+  updateAnnotations(mutate: (a: SyncedAnnotations) => SyncedAnnotations): void;
   pullRemote(onlyChanged?: boolean): Promise<void>;
   /** Coming back to Longbox (another tab, another app): pick up what other devices did. */
   refreshFromDropbox(): Promise<void>;
@@ -80,6 +84,15 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
   const collectionFile = new SyncedJsonFile<SyncedCollection>(`${STATE_DIR}/collection.json`, isSyncedCollection);
 
   const listsFile = new SyncedJsonFile<SyncedLists>(`${STATE_DIR}/lists.json`, isSyncedLists);
+
+  /** Your notes, in 16 parts. */
+  const annotationFiles = new AnnotationFiles(`${STATE_DIR}/annotations`);
+
+  let annotationsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let annotationsDirty = false;
+
+  let savingAnnotations: Promise<void> | null = null;
 
   let rebuildTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -186,10 +199,11 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
   async function foldInDiskCopy(): Promise<void> {
     if (!loaded) return;
     const gen = sessionGen;
-    const [disk, diskCollection, diskLists, diskOwner] = await Promise.all([
+    const [disk, diskCollection, diskLists, diskAnnotations, diskOwner] = await Promise.all([
       kvGet<SyncedState>('state'),
       kvGet<SyncedCollection>('collection'),
       kvGet<SyncedLists>('lists'),
+      kvGet<SyncedAnnotations>('annotations'),
       kvGet<string>(OWNER_KEY),
     ]);
     if (gen !== sessionGen) return;
@@ -210,6 +224,10 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
       set({ lists: mergeLists(get().lists, diskLists) });
       changed = true;
       scheduleListsSave(1500);
+    }
+    if (diskAnnotations && isSyncedAnnotations(diskAnnotations) && annotationsHaveNews(diskAnnotations, get().annotations)) {
+      set({ annotations: mergeAnnotations(get().annotations, diskAnnotations) });
+      scheduleAnnotationsSave(1500);
     }
     if (changed) rebuildSoon();
   }
@@ -249,7 +267,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
 
   /** How big Longbox's own files in Dropbox are, as last seen. */
   function syncedSizes(): NonNullable<SyncStatus['sizes']> {
-    return { state: stateFile.size, meta: metaFiles.size, metaLargest: metaFiles.largest, collection: collectionFile.size, lists: listsFile.size };
+    return { state: stateFile.size, meta: metaFiles.size, metaLargest: metaFiles.largest, collection: collectionFile.size, lists: listsFile.size, annotations: annotationFiles.size };
   }
 
   /** Note the sizes after a download, when nothing else touched the sync status. */
@@ -278,7 +296,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
         // Disconnected while saving: what came back belongs to the account that's gone.
         if (gen !== sessionGen) return;
         set({ state: mergeState(get().state, written) });
-        setSync({ status: stateDirty || metaDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || metaDirty || collectionDirty || listsDirty || annotationsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -331,7 +349,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
         const written = await collectionFile.save(get().collection, mergeCollection);
         if (gen !== sessionGen) return;
         set({ collection: mergeCollection(get().collection, written) });
-        setSync({ status: stateDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || collectionDirty || listsDirty || annotationsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -358,7 +376,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
         const written = await listsFile.save(get().lists, mergeLists);
         if (gen !== sessionGen) return;
         set({ lists: mergeLists(get().lists, written) });
-        setSync({ status: stateDirty || collectionDirty || listsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        setSync({ status: stateDirty || collectionDirty || listsDirty || annotationsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
         rebuildSoon();
         persistLocal();
       } catch (err) {
@@ -372,6 +390,49 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
       if (listsDirty && !blockedByNewer) scheduleListsSave(5000);
     })();
     return savingLists;
+  }
+
+  async function saveAnnotations(): Promise<void> {
+    if (savingAnnotations) return savingAnnotations;
+    if (!annotationsDirty || !dropbox.signedIn || blockedByNewer) return;
+    annotationsDirty = false;
+    setSync({ status: 'saving', error: null });
+    const gen = sessionGen;
+    savingAnnotations = (async () => {
+      try {
+        const written = await annotationFiles.save(get().annotations);
+        if (gen !== sessionGen) return;
+        set({ annotations: mergeAnnotations(get().annotations, written) });
+        setSync({ status: stateDirty || collectionDirty || listsDirty || annotationsDirty ? 'pending' : 'idle', lastSaved: Date.now(), error: null });
+        persistLocal();
+      } catch (err) {
+        if (gen !== sessionGen) return;
+        annotationsDirty = true;
+        if (err instanceof NewerVersionError) blockSaves(err);
+        else setSync(networkish(err) ? { status: 'offline', error: null } : { status: 'error', error: messageOf(err) });
+      } finally {
+        savingAnnotations = null;
+      }
+      if (annotationsDirty && !blockedByNewer) scheduleAnnotationsSave(5000);
+    })();
+    return savingAnnotations;
+  }
+
+  function scheduleAnnotationsSave(delay = 2000) {
+    annotationsDirty = true;
+    if (get().sync.status === 'idle') setSync({ status: 'pending' });
+    if (annotationsSaveTimer) clearTimeout(annotationsSaveTimer);
+    annotationsSaveTimer = setTimeout(() => {
+      annotationsSaveTimer = null;
+      void saveAnnotations();
+    }, delay);
+  }
+
+  /** Notes aren't part of the library, so a change to them needs no rebuild. */
+  function updateAnnotations(mutate: (a: SyncedAnnotations) => SyncedAnnotations) {
+    set({ annotations: mutate(get().annotations) });
+    persistLocal();
+    scheduleAnnotationsSave();
   }
 
   function scheduleCollectionSave(delay = 2000) {
@@ -458,13 +519,21 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     const gen = sessionGen;
     // Longbox 1.5's metadata.json, when a device not yet updated changed it: merged in, never written.
     const legacy = metaFiles.fetchLegacy(get().meta.legacyRev).catch(() => 'unchanged' as const);
-    const [rs, rm, rc, rl, lm] = onlyChanged
-      ? await Promise.all([stateFile.fetchIfChanged(), metaFiles.fetch(true), collectionFile.fetchIfChanged(), listsFile.fetchIfChanged(), legacy])
-      : await Promise.all([stateFile.fetch(), metaFiles.fetch(), collectionFile.fetch(), listsFile.fetch(), legacy]);
+    // Notes always fetch only what changed: one listing of their folder, then the parts that differ.
+    const notes = annotationFiles.fetch();
+    const [rs, rm, rc, rl, lm, ra] = onlyChanged
+      ? await Promise.all([stateFile.fetchIfChanged(), metaFiles.fetch(true), collectionFile.fetchIfChanged(), listsFile.fetchIfChanged(), legacy, notes])
+      : await Promise.all([stateFile.fetch(), metaFiles.fetch(), collectionFile.fetch(), listsFile.fetch(), legacy, notes]);
     // Disconnected (or another account connected) while this was on its way.
     if (gen !== sessionGen) return;
     lastPull = Date.now();
+    if (ra !== 'unchanged') {
+      set({ annotations: mergeAnnotations(get().annotations, ra) });
+      if (annotationsHaveNews(get().annotations, ra)) annotationsDirty = true;
+    }
     if (rs === 'unchanged' && rm === 'unchanged' && rc === 'unchanged' && rl === 'unchanged' && (!lm || lm === 'unchanged')) {
+      if (ra !== 'unchanged') persistLocal();
+      if (annotationsDirty) scheduleAnnotationsSave(1500);
       noteSizes();
       return;
     }
@@ -498,6 +567,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     if (metaDirty) scheduleMetaSave(4000);
     if (collectionDirty) scheduleCollectionSave(1500);
     if (listsDirty) scheduleListsSave(1500);
+    if (annotationsDirty) scheduleAnnotationsSave(1500);
   }
 
   async function refreshFromDropbox() {
@@ -532,7 +602,11 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
       clearTimeout(listsSaveTimer);
       listsSaveTimer = null;
     }
-    await Promise.all([saveState(), saveMeta(), saveCollection(), saveLists()]);
+    if (annotationsSaveTimer) {
+      clearTimeout(annotationsSaveTimer);
+      annotationsSaveTimer = null;
+    }
+    await Promise.all([saveState(), saveMeta(), saveCollection(), saveLists(), saveAnnotations()]);
   }
 
   return {
@@ -550,9 +624,11 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     scheduleMetaSave,
     scheduleCollectionSave,
     scheduleListsSave,
+    scheduleAnnotationsSave,
     updateState,
     updateCollection,
     updateLists,
+    updateAnnotations,
     pullRemote,
     refreshFromDropbox,
     flush,
@@ -561,6 +637,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
       if (metaDirty) void saveMeta();
       if (collectionDirty) void saveCollection();
       if (listsDirty) void saveLists();
+      if (annotationsDirty) void saveAnnotations();
     },
     markPrecious() {
       metaPreciousRev++;
@@ -568,7 +645,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     hasUnsaved() {
       // Most metadata can be looked up again; reading state, corrections, ratings, bookmarks,
       // chosen covers and storylines can't.
-      return stateDirty || collectionDirty || listsDirty || metaPreciousRev !== metaPreciousSaved;
+      return stateDirty || collectionDirty || listsDirty || annotationsDirty || metaPreciousRev !== metaPreciousSaved;
     },
     session: () => sessionGen,
     blocked: () => blockedByNewer,
@@ -581,9 +658,9 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
     },
     forget() {
       sessionGen++;
-      for (const t of [rebuildTimer, persistTimer, stateSaveTimer, metaSaveTimer, collectionSaveTimer, listsSaveTimer]) if (t) clearTimeout(t);
-      rebuildTimer = persistTimer = stateSaveTimer = metaSaveTimer = collectionSaveTimer = listsSaveTimer = null;
-      stateDirty = metaDirty = collectionDirty = listsDirty = false;
+      for (const t of [rebuildTimer, persistTimer, stateSaveTimer, metaSaveTimer, collectionSaveTimer, listsSaveTimer, annotationsSaveTimer]) if (t) clearTimeout(t);
+      rebuildTimer = persistTimer = stateSaveTimer = metaSaveTimer = collectionSaveTimer = listsSaveTimer = annotationsSaveTimer = null;
+      stateDirty = metaDirty = collectionDirty = listsDirty = annotationsDirty = false;
       metaPreciousSaved = metaPreciousRev;
       blockedByNewer = false;
       lastPull = 0;
@@ -591,6 +668,7 @@ export function syncPart({ get, set }: SyncContext): SyncEngine {
       metaFiles.reset();
       collectionFile.reset();
       listsFile.reset();
+      annotationFiles.reset();
       persisted = {};
       if (readingRebuildTimer) clearTimeout(readingRebuildTimer);
       readingRebuildTimer = null;

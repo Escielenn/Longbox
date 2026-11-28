@@ -4,6 +4,7 @@ import { issueLabel, numberLabel } from '../lib/format';
 import { openReader, routeHref } from '../router';
 import { useStore } from '../store/store';
 import { PrintStamp, Ribbon, StarInput, ratingText } from './Collection';
+import { NotesMark, useIssueNoteCount } from './Annotations';
 import { Cover, CvImage } from './Cover';
 import { Icon } from './Icon';
 import { openAddToList, openComicEditor, openIssueSheet, openMoveToSeries, openPrintCopies } from './IssueSheet';
@@ -28,6 +29,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
   const setIssueNotes = useStore((s) => s.setIssueNotes);
   const series = useStore((s) => s.library.seriesByKey.get(comic.seriesKey));
   const label = issueLabel(comic);
+  const noteCount = useIssueNoteCount(comic.noteKey);
   const pct = Math.round(comic.progress * 100);
   const details = () => openIssueSheet({ kind: 'comic', id: comic.id });
 
@@ -64,7 +66,7 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
           </button>
           {comic.title ? <span className="issue-title">{comic.title}</span> : null}
           <span className={`issue-status is-${comic.status}`}>{statusText(comic)}</span>
-          <span className={`issue-marks${comic.rating || comic.print ? ' has-marks' : ''}`}>
+          <span className={`issue-marks${comic.rating || comic.print || noteCount ? ' has-marks' : ''}`}>
             <StarInput
               small
               value={comic.rating}
@@ -75,12 +77,13 @@ export function IssueTile({ comic, showSeries = false, priority = 0 }: { comic: 
               }}
             />
             {comic.print ? <PrintStamp /> : null}
+            <NotesMark count={noteCount} />
           </span>
         </div>
         <Menu
           label={`Options for ${comic.label}`}
           items={[
-            { label: 'Rating and bookmarks', icon: 'star', onSelect: details },
+            { label: noteCount ? 'Rating, bookmarks and notes' : 'Rating and bookmarks', icon: 'star', onSelect: details },
             comic.status === 'read'
               ? { label: 'Mark as unread', icon: 'eye', onSelect: () => markRead([comic.id], false) }
               : { label: 'Mark as read', icon: 'check', onSelect: () => markRead([comic.id], true) },
@@ -159,6 +162,7 @@ export function GapTile({ series, cells }: { series: Series; cells: RunCell[] })
 function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
   const setIssueNotes = useStore((s) => s.setIssueNotes);
   const note = series.notes.get(first.key);
+  const noteCount = useIssueNoteCount(noteKey(series.key, first.key));
   const print = first.status === 'print';
   const cover = series.cvCovers?.[first.key];
   return (
@@ -177,7 +181,7 @@ function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
         <div className="issue-text">
           <span className="issue-num">{numberLabel(first.label)}</span>
           <span className={`issue-status${note?.read ? ' is-read' : ''}`}>{note?.read ? 'Read in print' : print ? 'Unread' : 'Not on hand'}</span>
-          <span className={`issue-marks${note?.rating || print ? ' has-marks' : ''}`}>
+          <span className={`issue-marks${note?.rating || print || noteCount ? ' has-marks' : ''}`}>
             <StarInput
               small
               value={note?.rating ?? null}
@@ -188,6 +192,7 @@ function GapSlot({ series, cell: first }: { series: Series; cell: RunCell }) {
               }}
             />
             {print ? <PrintStamp /> : null}
+            <NotesMark count={noteCount} />
           </span>
         </div>
         <button

@@ -957,6 +957,95 @@ def main():
 
         _()
 
+        @step("notes and marginalia: off until turned on, then on series and issues, marked under covers, found and exported")
+        def _():
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            expect(page.locator(".series-title")).to_have_text("Saga")
+            expect(page.get_by_role("region", name="Notes on the series")).to_have_count(0)
+            expect(page.get_by_role("button", name=re.compile("^Has notes"))).to_have_count(0)
+
+            page.goto(BASE + "#/settings")
+            section = page.locator(".settings-section", has_text="Notes and marginalia")
+            expect(section).to_contain_text("Nothing about notes shows anywhere")
+            section.get_by_role("radio", name="On").click()
+            expect(section).to_contain_text("Nothing is ever drawn on the cover")
+            expect(page.locator(".nav").get_by_role("link", name="Notes")).to_be_visible()
+
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            panel = page.get_by_role("region", name="Notes on the series")
+            panel.get_by_role("button", name="Add a note").click()
+            panel.get_by_label("Note", exact=True).fill("Vaughan frames the run as **Hazel's** memoir.\n\n> Narration from the future.")
+            panel.get_by_label("Tags, separated by commas").fill("Narration, memoir")
+            panel.get_by_role("button", name="Save note").click()
+            expect(panel.locator(".note-item")).to_have_count(1)
+            expect(panel.locator(".note-text strong")).to_have_text("Hazel's")
+            expect(panel.locator(".note-text blockquote")).to_have_text("Narration from the future.")
+            expect(panel.locator(".tag-chip")).to_have_text(["#narration", "#memoir"])
+
+            page.get_by_role("button", name="No. 1: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 1")
+            sheet.get_by_role("button", name="Add a note").click()
+            sheet.get_by_label("Note", exact=True).fill("The opening line is spoken over a birth.")
+            sheet.get_by_label("Tags, separated by commas").fill("narr")
+            sheet.get_by_role("button", name="#narration").click()
+            expect(sheet.get_by_label("Tags, separated by commas")).to_have_value("narration, ")
+            sheet.get_by_role("button", name="Save note").click()
+            expect(sheet.locator(".note-item")).to_have_count(1)
+            page.wait_for_timeout(300)
+            r.shot(page, "25b-issue-note")
+            sheet.get_by_role("button", name="Close").click()
+
+            # The mark sits in the caption under the cover, never on it.
+            tile = page.locator(".issue-cell").first
+            expect(tile.locator(".issue-caption .notes-mark")).to_contain_text("1")
+            expect(tile.locator(".issue-mat .notes-mark")).to_have_count(0)
+            page.get_by_role("button", name=re.compile("^Has notes")).click()
+            expect(page.locator(".issue-cell")).to_have_count(1)
+            wait_covers(page, 1)
+            page.wait_for_timeout(500)
+            r.shot(page, "25c-series-notes", full=True)
+
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card", has_text="Saga").locator(".notes-mark")).to_contain_text("2")
+
+            page.goto(BASE + "#/notes")
+            expect(page.locator(".note-item")).to_have_count(2)
+            page.get_by_label("Tag").select_option("narration")
+            expect(page.locator(".note-item")).to_have_count(2)
+            page.get_by_label("Find words in your notes").fill("birth")
+            expect(page.locator(".note-item")).to_have_count(1)
+            expect(page.locator(".note-about")).to_contain_text("Saga #1")
+            page.get_by_label("Find words in your notes").fill("")
+            r.shot(page, "25d-notes-page", full=True)
+            with page.expect_download() as dl:
+                page.get_by_role("button", name="Markdown").click()
+            md = open(dl.value.path(), encoding="utf-8").read()
+            assert "## Saga" in md and "### The series" in md and "### Saga \\#1" in md, md
+            assert "*Saga*" in md and "The opening line is spoken over a birth." in md and "#narration" in md, md
+            with page.expect_download() as dl2:
+                page.get_by_role("button", name="JSON").click()
+            data = json.load(open(dl2.value.path(), encoding="utf-8"))
+            assert data["format"] == "longbox-notes" and len(data["notes"]) == 2, data
+            assert all(n["citation"]["mla"] for n in data["notes"]), data
+
+            page.goto(BASE + "#/search?q=birth")
+            expect(page.get_by_role("region", name="Notes")).to_contain_text("spoken over a birth")
+
+            # Off: everything about notes is hidden, and nothing is lost.
+            page.goto(BASE + "#/settings")
+            section = page.locator(".settings-section", has_text="Notes and marginalia")
+            section.get_by_role("radio", name="Off").click()
+            expect(section).to_contain_text("Your 2 notes stay saved")
+            page.goto(BASE + "#/series")
+            expect(page.locator(".notes-mark")).to_have_count(0)
+            page.locator(".series-card", has_text="Saga").click()
+            expect(page.get_by_role("region", name="Notes on the series")).to_have_count(0)
+            expect(page.locator(".notes-mark")).to_have_count(0)
+
+        _()
+
         @step("storyline order, offline reading, gaps in storylines and lists, and suggested matches")
         def _():
             # Your own order for a storyline, then back to ComicVine's.

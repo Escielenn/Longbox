@@ -1,6 +1,6 @@
 /**
- * Backups: everything Longbox keeps that you made (reading, ratings and
- * notes, print copies, bookmarks, reading lists and your storyline orders,
+ * Backups: everything Longbox keeps that you made (reading, ratings, your
+ * notes and marginalia, print copies, bookmarks, reading lists and your storyline orders,
  * corrections, the storylines you added and the covers you chose), with what
  * came from ComicVine, in one compressed file. Never your ComicVine key.
  *
@@ -9,6 +9,7 @@
  * every device takes it and what isn't in it goes everywhere too. Either way
  * this device's comic folders and ComicVine key stay as they are.
  */
+import { isSyncedAnnotations, mergeAnnotations } from './annotations';
 import {
   isNewerVersion,
   isSyncedCollection,
@@ -23,6 +24,7 @@ import {
   SYNC_VERSION,
 } from './merge';
 import type {
+  Annotation,
   Bookmark,
   ComicMeta,
   CvArc,
@@ -32,6 +34,7 @@ import type {
   ReadingList,
   SeriesOverride,
   StorylineOrder,
+  SyncedAnnotations,
   SyncedCollection,
   SyncedLists,
   SyncedMeta,
@@ -59,6 +62,8 @@ export interface Backup {
   state: SyncedState;
   collection: SyncedCollection;
   lists: SyncedLists;
+  /** Your notes (absent in backups made before Longbox had them). */
+  annotations?: SyncedAnnotations;
   meta: {
     covers: Record<string, CoverChoice>;
     cv: Record<string, CvVolume>;
@@ -72,6 +77,7 @@ export interface Kept {
   state: SyncedState;
   collection: SyncedCollection;
   lists: SyncedLists;
+  annotations: SyncedAnnotations;
   meta: SyncedMeta;
 }
 
@@ -108,6 +114,7 @@ export function makeBackup(kept: Kept, app: string, now = Date.now()): Backup {
     state: { ...kept.state, settings: withoutKey(kept.state.settings) },
     collection: kept.collection,
     lists: kept.lists,
+    annotations: kept.annotations,
     meta: { covers, cv: kept.meta.cv ?? {}, arcs: kept.meta.arcs ?? {}, cvIssues: kept.meta.cvIssues ?? {} },
   };
 }
@@ -143,7 +150,7 @@ export async function decodeBackup(bytes: Uint8Array): Promise<Backup> {
     throw new BackupError('This isn’t a Longbox backup.');
   }
   if (!isObject(x) || x.format !== BACKUP_FORMAT) throw new BackupError('This isn’t a Longbox backup.');
-  const newer = typeof x.version !== 'number' || x.version > BACKUP_VERSION || [x.state, x.collection, x.lists].some((p) => isObject(p) && isNewerVersion(p));
+  const newer = typeof x.version !== 'number' || x.version > BACKUP_VERSION || [x.state, x.collection, x.lists, x.annotations].some((p) => isObject(p) && isNewerVersion(p));
   if (newer) throw new BackupError('This backup was made by a newer Longbox. Reload Longbox to update it, then try again.');
   if (!isSyncedState(x.state) || !isSyncedCollection(x.collection) || !isSyncedLists(x.lists)) throw new BackupError('This backup is missing parts, so Longbox won’t restore it.');
   const meta = isObject(x.meta) ? x.meta : {};
@@ -156,6 +163,7 @@ export async function decodeBackup(bytes: Uint8Array): Promise<Backup> {
     state: x.state,
     collection: x.collection,
     lists: x.lists,
+    ...(isSyncedAnnotations(x.annotations) ? { annotations: x.annotations } : {}),
     meta: { covers: part<CoverChoice>(meta.covers), cv: part<CvVolume>(meta.cv), arcs: part<CvArc>(meta.arcs), cvIssues: part<CvIssueDetail>(meta.cvIssues) },
   };
 }
@@ -169,6 +177,8 @@ export interface BackupSummary {
   print: number;
   readElsewhere: number;
   bookmarks: number;
+  /** Your notes and marginalia. */
+  annotations: number;
   lists: number;
   listIssues: number;
   orders: number;
@@ -195,6 +205,7 @@ export function summarizeBackup(b: Backup): BackupSummary {
     print: notes.filter((n) => n.print).length,
     readElsewhere: notes.filter((n) => n.read).length,
     bookmarks: Object.values(b.collection.bookmarks).filter((m) => !m.deleted).length,
+    annotations: Object.values(b.annotations?.notes ?? {}).filter((n) => !n.deleted).length,
     lists: lists.length,
     listIssues: lists.reduce((n, l) => n + l.items.length, 0),
     orders: Object.values(b.lists.orders).filter((o) => o.keys.length).length,
@@ -233,6 +244,7 @@ function mergeBackup(kept: Kept, b: Backup): Kept {
     state,
     collection: mergeCollection(kept.collection, b.collection),
     lists: mergeLists(kept.lists, b.lists),
+    annotations: b.annotations ? mergeAnnotations(kept.annotations, b.annotations) : kept.annotations,
     meta: { ...kept.meta, comics, ...mergeComicVinePart(kept.meta, b.meta) },
   };
 }
@@ -294,6 +306,16 @@ function replaceWithBackup(kept: Kept, b: Backup, now: number): Kept {
   const bookmarks: Record<string, Bookmark> = restamp(b.collection.bookmarks, put);
   for (const [k, m] of Object.entries(kept.collection.bookmarks)) if (!(k in bookmarks) && !m.deleted) bookmarks[k] = { ...m, deleted: true, updatedAt: put };
 
+  // Notes: the backup's, stamped as the newest change; any others deleted. A backup made before
+  // Longbox had notes says nothing about them, so they stay as they are.
+  let annotations = kept.annotations;
+  if (b.annotations) {
+    const notes: Record<string, Annotation> = {};
+    for (const [id, n] of Object.entries(b.annotations.notes)) notes[id] = { ...n, updatedAt: put, prev: [n.updatedAt, ...(kept.annotations.notes[id] ? [kept.annotations.notes[id].updatedAt] : [])] };
+    for (const [id, n] of Object.entries(kept.annotations.notes)) if (!(id in notes) && !n.deleted) notes[id] = { ...n, deleted: true, updatedAt: put, prev: [n.updatedAt] };
+    annotations = { ...kept.annotations, version: SYNC_VERSION, notes };
+  }
+
   const lists: Record<string, ReadingList> = {};
   for (const [id, l] of Object.entries(b.lists.lists)) {
     // The issues in it as the backup left them (one taken out after it was added stays out).
@@ -332,6 +354,7 @@ function replaceWithBackup(kept: Kept, b: Backup, now: number): Kept {
     state,
     collection: { ...kept.collection, version: SYNC_VERSION, notes, bookmarks },
     lists: { ...kept.lists, version: SYNC_VERSION, lists, orders },
+    annotations,
     meta: { ...kept.meta, comics, cv: cvPart.cv, cvIssues: cvPart.cvIssues, arcs },
   };
 }

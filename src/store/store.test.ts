@@ -344,3 +344,55 @@ describe('metadata in parts, from Longbox 1.5’s metadata.json (P4b)', () => {
     expect(remote.get('/Apps/Longbox/metadata.json')!.rev).toBe(downloadsBefore);
   });
 });
+
+describe('notes and marginalia', () => {
+  it('saves a new note to its part in Dropbox and keeps it on the device', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    const id = useStore.getState().addAnnotation({ kind: 'issue', key: 'saga||#1', f: 'id:a1' }, 'The splash page *frames* the whole run.', ['Framing'], 'Saga #1');
+    await useStore.getState().saveNow();
+    const part = uploaded(`/Apps/Longbox/annotations/notes-${id[0]}.json`);
+    expect(part?.notes[id]).toMatchObject({ text: 'The splash page *frames* the whole run.', tags: ['framing'], label: 'Saga #1' });
+    expect((idb.get('annotations') as { notes: Record<string, unknown> }).notes[id]).toBeTruthy();
+    // Only the part holding the note is written.
+    expect(uploads.filter((u) => u.path.startsWith('/Apps/Longbox/annotations/'))).toHaveLength(1);
+  });
+
+  it('brings in notes written on another device', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const path = '/Apps/Longbox/annotations/notes-a.json';
+    remote.set(path, { body: JSON.stringify({ version: 1, notes: { a1b2: { anchor: { kind: 'series', key: 'saga||' }, text: 'From the laptop', createdAt: 1, updatedAt: 1 } } }), rev: 1 });
+    listings.set('/Apps/Longbox/annotations', [{ id: 'id:n', name: 'notes-a.json', path }]);
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    await useStore.getState().flush();
+    expect(useStore.getState().annotations.notes.a1b2?.text).toBe('From the laptop');
+    // Nothing new to send back.
+    expect(uploads.filter((u) => u.path.startsWith('/Apps/Longbox/annotations/'))).toHaveLength(0);
+  });
+
+  it('deleting keeps a tombstone that syncs, and Undo brings the note back', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    const id = useStore.getState().addAnnotation({ kind: 'series', key: 'saga||' }, 'Temporary');
+    useStore.getState().deleteAnnotation(id);
+    await useStore.getState().saveNow();
+    expect(uploaded(`/Apps/Longbox/annotations/notes-${id[0]}.json`)?.notes[id].deleted).toBe(true);
+    useStore.getState().restoreAnnotation(id);
+    expect(useStore.getState().annotations.notes[id].deleted).toBeUndefined();
+    expect(useStore.getState().annotations.notes[id].text).toBe('Temporary');
+  });
+
+  it('are cleared from the device on Disconnect', async () => {
+    cachedLibrary('dbid:B', 'b@example.com');
+    const useStore = await freshStore();
+    await useStore.getState().boot();
+    useStore.getState().addAnnotation({ kind: 'series', key: 'saga||' }, 'Private');
+    await useStore.getState().saveNow();
+    expect(await useStore.getState().signOut()).toBe('done');
+    expect(idb.has('annotations')).toBe(false);
+    expect(Object.keys(useStore.getState().annotations.notes)).toHaveLength(0);
+  });
+});
