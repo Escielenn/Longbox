@@ -34,6 +34,8 @@ export function matchesSeriesQuery(name: string, query: string): boolean {
  * with an Undo, and follow them if the series on screen was emptied.
  */
 export function moveComicsWithUndo(comics: Comic[], target: Series | { name: string }) {
+  // Merging picked series into one of them: that one's own issues stay as they are.
+  if ('key' in target) comics = comics.filter((c) => c.seriesKey !== target.key);
   if (!comics.length) return;
   const { library: before, moveComics, restoreComicOverrides } = useStore.getState();
   const ids = comics.map((c) => c.id);

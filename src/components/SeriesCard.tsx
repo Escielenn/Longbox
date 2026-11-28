@@ -18,6 +18,9 @@ export function SeriesCard({
   onDropSeries,
   level = 3,
   anchor,
+  selecting = false,
+  selected = false,
+  onToggle,
 }: {
   series: Series;
   onDropSeries?: (fromKey: string, onto: Series) => void;
@@ -25,12 +28,16 @@ export function SeriesCard({
   level?: 2 | 3;
   /** An id for a jump to land on (the first series under a letter). */
   anchor?: string;
+  /** Picking several series: a click picks the card instead of opening it. */
+  selecting?: boolean;
+  selected?: boolean;
+  onToggle?: (series: Series) => void;
 }) {
   const Title = level === 2 ? 'h2' : 'h3';
   const missing = series.run.missing.length;
   const [over, setOver] = useState(false);
 
-  const dnd = onDropSeries
+  const dnd = onDropSeries && !selecting
     ? {
         draggable: true,
         onDragStart: (e: React.DragEvent) => {
@@ -63,8 +70,32 @@ export function SeriesCard({
       }
     : {};
 
+  const pick = selecting
+    ? {
+        role: 'checkbox',
+        'aria-checked': selected,
+        'aria-label': `${series.name}${series.volumeLabel ? ` (${series.volumeLabel})` : ''}`,
+        tabIndex: 0,
+        onClick: (e: React.MouseEvent) => {
+          e.preventDefault();
+          onToggle?.(series);
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key !== ' ' && e.key !== 'Enter') return;
+          e.preventDefault();
+          onToggle?.(series);
+        },
+      }
+    : { href: routeHref({ name: 'seriesDetail', key: series.key }) };
+
   return (
-    <a id={anchor} className={`series-card${over ? ' is-drop-target' : ''}`} href={routeHref({ name: 'seriesDetail', key: series.key })} {...dnd}>
+    <a
+      id={anchor}
+      className={`series-card${over ? ' is-drop-target' : ''}${selecting ? ' is-selecting' : ''}${selected ? ' is-selected' : ''}`}
+      {...pick}
+      {...dnd}
+    >
+      {selecting ? <span className="select-mark" aria-hidden="true" /> : null}
       <Cover file={series.cover.file} title={series.name} number={issueLabel(series.cover)} fallback={series.cover.cvCover} prefer={series.cover.preferCvCover} />
       <div className="series-card-body">
         <Title className="series-card-title">{series.name}</Title>

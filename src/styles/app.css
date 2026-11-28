@@ -6208,3 +6208,121 @@ a.order-title:hover {
   margin-top: 6px;
   flex-wrap: wrap;
 }
+
+/* Picking several series or issues at once */
+.series-card.is-selecting {
+  cursor: pointer;
+}
+
+.series-card.is-selecting:focus-visible {
+  outline: 3px solid var(--ballpoint);
+  outline-offset: 4px;
+}
+
+.series-card.is-selected > .cover {
+  box-shadow: 0 0 0 5px var(--ballpoint), 0 3px 8px 5px rgba(var(--shadow), 0.12);
+}
+
+.issue-cell.is-selecting {
+  position: relative;
+}
+
+.select-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.select-cover:focus-visible {
+  outline: 3px solid var(--ballpoint);
+  outline-offset: 3px;
+}
+
+.issue-cell.is-selected .issue-mat .cover {
+  box-shadow: 0 0 0 5px var(--ballpoint);
+}
+
+.select-mark {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.is-selected > .select-mark,
+.is-selected .select-mark {
+  background: var(--ballpoint);
+}
+
+.is-selected > .select-mark::after,
+.is-selected .select-mark::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 3px;
+  width: 7px;
+  height: 12px;
+  border: solid #fff;
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+
+.select-hint {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+}
+
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + var(--tabbar-h) + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 18px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(var(--shadow), 0.25);
+}
+
+.selection-count {
+  font-weight: 600;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+
+.page.has-selection-bar {
+  padding-bottom: calc(110px + var(--tabbar-h));
+}
+
+body:has(.selection-bar) .toast-host {
+  bottom: calc(96px + var(--tabbar-h) + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 560px) {
+  .selection-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    width: calc(100vw - 32px);
+  }
+
+  .selection-count {
+    flex: 1 1 100%;
+  }
+}

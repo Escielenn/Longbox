@@ -22,6 +22,8 @@ import { describeMissing, type RunCell } from '../lib/gaps';
 import { creatorKey, fileAddedAt, sortableName, type Comic, type Series } from '../lib/library';
 import { issueLabel, plural, seriesTitle, yearsLabel } from '../lib/format';
 import { navigate, openReader, routeHref } from '../router';
+import { MergeSelected } from '../components/MergeSelected';
+import { SelectionBar, SelectToggle, useSelection, type Selection } from '../components/Selection';
 import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
 import { creditsSummary } from './settings/MetronSection';
 import { useStore } from '../store/store';
@@ -155,7 +157,7 @@ const GRID_STEP = 120;
  * few screens' worth first and the rest in steps while idle, so the page opens
  * at once instead of waiting for every tile.
  */
-function RunGrid({ series, items }: { series: Series; items: GridItem[] }) {
+function RunGrid({ series, items, selection }: { series: Series; items: GridItem[]; selection: Selection }) {
   const [shown, setShown] = useState(GRID_STEP);
   useEffect(() => {
     if (shown >= items.length) return;
@@ -169,8 +171,24 @@ function RunGrid({ series, items }: { series: Series; items: GridItem[] }) {
     <div className="issue-grid">
       {drawn.map((item) =>
         item.kind === 'comic' ? (
-          <div key={item.comic.id} id={`issue-${item.comic.id}`} className="issue-cell">
+          <div
+            key={item.comic.id}
+            id={`issue-${item.comic.id}`}
+            className={`issue-cell${selection.on ? ' is-selecting' : ''}${selection.ids.has(item.comic.id) ? ' is-selected' : ''}`}
+          >
             <IssueTile comic={item.comic} />
+            {selection.on ? (
+              <button
+                type="button"
+                className="select-cover"
+                role="checkbox"
+                aria-checked={selection.ids.has(item.comic.id)}
+                aria-label={item.comic.label}
+                onClick={() => selection.toggle(item.comic.id)}
+              >
+                <span className="select-mark" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
         ) : (
           <div key={`gap-${item.cells[0].key}`} className={`issue-cell${item.cells.length > 1 ? ' issue-cell-wide' : ''}`}>
@@ -189,6 +207,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const [dialog, setDialog] = useState<'run' | 'match' | 'rename' | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [order, setOrder] = useState<Order>('issue');
+  const selection = useSelection();
+  const [merging, setMerging] = useState<string[] | null>(null);
   const items = useMemo(() => (series ? (order === 'added' ? addedItems(series) : gridItems(series)) : []), [series, order]);
   const cvKey = useStore((s) => s.state.settings.comicvineKey);
   const loadCvCovers = useStore((s) => s.loadCvCovers);
@@ -264,7 +284,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const reading = action.comic.status === 'reading' && action.comic.reading ? `, page ${action.comic.reading.page + 1}` : '';
 
   return (
-    <div className="page page-series">
+    <div className={`page page-series${selection.on ? ' has-selection-bar' : ''}`}>
       <a className="back-link" href="#/series">
         <Icon name="left" size={18} />
         All series
@@ -566,6 +586,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
               <option value="issue">Issue order</option>
               <option value="added">Date added (newest first)</option>
             </select>
+            <SelectToggle selection={selection} label="Select issues to move" />
           </div>
         </div>
         {lookups?.running && series.comics.some((c) => c.cvIssueId && lookupIds.includes(c.cvIssueId)) ? (
@@ -574,7 +595,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
             {lookups.pausedUntil ? `. ${pausedText(lookups)}` : ''}
           </p>
         ) : null}
-        <RunGrid key={`${series.key}|${filter}|${order}`} series={series} items={visible} />
+        <RunGrid key={`${series.key}|${filter}|${order}`} series={series} items={visible} selection={selection} />
         {!visible.length ? <p className="muted">Nothing here with that filter.</p> : null}
         {series.cv && series.cvCovers && run.missing.some((c) => series.cvCovers![c.key]) ? (
           <p className="cv-credit">
@@ -587,6 +608,14 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         ) : null}
       </section>
 
+      <SelectionBar
+        selection={selection}
+        noun="issue"
+        action="Move to one series"
+        allIds={visible.flatMap((it) => (it.kind === 'comic' ? [it.comic.id] : []))}
+        onMerge={() => setMerging(series.comics.filter((c) => selection.ids.has(c.id)).map((c) => c.id))}
+      />
+      <MergeSelected merge={false} comicIds={merging} onClose={() => setMerging(null)} onMoved={selection.stop} />
       {dialog === 'run' ? <EditRunDialog series={series} onClose={() => setDialog(null)} /> : null}
       {dialog === 'match' ? <MatchDialog series={series} onClose={() => setDialog(null)} /> : null}
       {dialog === 'rename' ? <RenameSeriesDialog series={series} onClose={() => setDialog(null)} /> : null}

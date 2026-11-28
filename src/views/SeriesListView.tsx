@@ -4,7 +4,9 @@ import { openDuplicates, openNameCleanup, openPublishers } from '../components/I
 import { LetterRail } from '../components/LetterRail';
 import { Menu } from '../components/Menu';
 import { Modal } from '../components/Modal';
+import { MergeSelected } from '../components/MergeSelected';
 import { moveComicsWithUndo } from '../components/moveComics';
+import { SelectionBar, SelectToggle, useSelection } from '../components/Selection';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural, seriesTitle } from '../lib/format';
@@ -52,6 +54,8 @@ export function SeriesListView() {
   const [filter, setFilter] = useState<FilterKey>('all');
   const [publisher, setPublisher] = useState('');
   const [q, setQ] = useState('');
+  const selection = useSelection();
+  const [merging, setMerging] = useState<string[] | null>(null);
 
   const publishers = useMemo(() => [...new Set(series.map((s) => s.publisher).filter(Boolean) as string[])].sort(naturalCompare), [series]);
 
@@ -64,6 +68,12 @@ export function SeriesListView() {
       .sort((a, b) => SORTS[sort].fn(a, b) || naturalCompare(sortableName(a.name), sortableName(b.name)));
   }, [series, sort, filter, publisher, q]);
 
+  // Picked series that are still on the list (a filter may hide some; they stay picked).
+  const pickedIssues = useMemo(
+    () => [...selection.ids].flatMap((k) => seriesByKey.get(k)?.comics.map((c) => c.id) ?? []),
+    [selection.ids, seriesByKey],
+  );
+
   // In title order, the first series under each letter is where the A to Z rail lands.
   const anchors = useMemo(() => {
     if (sort !== 'name' || shown.length < RAIL_FROM) return null;
@@ -72,7 +82,7 @@ export function SeriesListView() {
   }, [shown, sort]);
 
   return (
-    <div className="page">
+    <div className={`page${selection.on ? ' has-selection-bar' : ''}`}>
       <PageHeader
         title={
           <>
@@ -114,6 +124,7 @@ export function SeriesListView() {
               </option>
             ))}
           </select>
+          <SelectToggle selection={selection} label="Select series to merge" />
           <Menu
             label="Tidy up the library"
             trigger={
@@ -129,9 +140,13 @@ export function SeriesListView() {
           />
         </div>
       </div>
-      <p className="drag-hint muted" aria-hidden="true">
-        Drag a series onto another to file its issues there.
-      </p>
+      {selection.on ? (
+        <p className="select-hint muted">Pick the series to merge, then choose which series they all go under.</p>
+      ) : (
+        <p className="drag-hint muted" aria-hidden="true">
+          Drag a series onto another to file its issues there.
+        </p>
+      )}
       {anchors ? <LetterRail present={anchors.letters} target={anchorFor} label="Jump to series by letter" /> : null}
       {shown.length ? (
         <div className="series-grid">
@@ -141,6 +156,9 @@ export function SeriesListView() {
               key={s.key}
               series={s}
               anchor={anchors?.byKey.get(s.key)}
+              selecting={selection.on}
+              selected={selection.ids.has(s.key)}
+              onToggle={(x) => selection.toggle(x.key)}
               onDropSeries={(fromKey, into) => {
                 const from = seriesByKey.get(fromKey);
                 if (from) setMerge({ from, into });
@@ -153,6 +171,14 @@ export function SeriesListView() {
           <p>Try a different filter or publisher.</p>
         </EmptyState>
       )}
+      <SelectionBar
+        selection={selection}
+        noun="series"
+        issueCount={pickedIssues.length}
+        allIds={shown.map((s) => s.key)}
+        onMerge={() => setMerging(pickedIssues)}
+      />
+      <MergeSelected comicIds={merging} onClose={() => setMerging(null)} onMoved={selection.stop} />
       {merge ? (
         <Modal
           open
