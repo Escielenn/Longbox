@@ -26,6 +26,14 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.2',
+    date: '2026-11-28',
+    changes: [
+      "Date added: a series page can list its issues by date added, newest first (Issues, next to the filters), and Series’ Recently added sort is now Date added (newest first). Longbox remembers when it first saw each file, so a file you move or save details into keeps its date.",
+      "Merge into one series: on Series, tap Select, pick the series you want, then Merge into one series to file every issue under one of them, another series, or a new one you name. A series page’s issues have the same Select, with Move to one series. The files stay where they are in Dropbox, every device files them the new way, and you can undo it.",
+    ],
+  },
+  {
     version: '1.7.0-beta.1',
     date: '2026-11-25',
     changes: [

@@ -595,6 +595,38 @@ def main():
             page.get_by_role("button", name="Undo").click()
             expect(page.locator(".series-card")).to_have_count(4)
 
+            # Pick two series and merge them into one of them, then undo.
+            page.get_by_role("button", name="Select series to merge").click()
+            page.get_by_role("checkbox", name=re.compile(r"^Akira")).click()
+            page.get_by_role("checkbox", name=re.compile(r"^Saga")).click()
+            bar = page.get_by_role("region", name="Selected")
+            expect(bar).to_contain_text("2 series")
+            bar.get_by_role("button", name="Merge into one series").click()
+            merge = page.get_by_role("dialog", name=re.compile(r"Merge .* into one series"))
+            expect(merge).to_contain_text("The series they’re in now")
+            r.shot(page, "36b-merge-selected")
+            merge.get_by_role("button", name=re.compile(r"^Saga")).click()
+            expect(page.locator(".series-card")).to_have_count(3)
+            expect(bar).to_have_count(0)
+            page.get_by_role("button", name="Undo").click()
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # On a series page, pick issues and move them to another series, then undo.
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="Select issues to move").click()
+            page.locator(".select-cover").first.click()
+            bar = page.get_by_role("region", name="Selected")
+            expect(bar).to_contain_text("1 issue")
+            bar.get_by_role("button", name="Move to one series").click()
+            move = page.get_by_role("dialog", name=re.compile(r"^Move Saga"))
+            move.get_by_role("textbox", name="Find a series").fill("aki")
+            move.get_by_role("button", name=re.compile(r"^Akira")).click()
+            expect(page.locator(".toast")).to_contain_text("Moved Saga")
+            expect(bar).to_have_count(0)
+            page.get_by_role("button", name="Undo").click()
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
             # Publishers: merge two, then undo.
             page.get_by_role("button", name="Tidy up the library").click()
             page.get_by_role("menuitem", name="Merge publishers").click()
