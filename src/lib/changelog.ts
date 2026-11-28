@@ -26,6 +26,17 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.5',
+    date: '2026-11-28',
+    changes: [
+      "Citation style: Settings, Notes and marginalia now offers Chicago 17 alongside MLA 9. It's the same on all your devices, and the Markdown and PDF exports use it. JSON gives both.",
+      "Markdown and images (ZIP): one file with your notes, each under its issue's citation and with a short header (series, issue, page, tags), the images of your boxes in an images folder linked from the text, and the citation files.",
+      "PDF notebook: your notes laid out for paper, with each issue's citation, each box's image and your text. Choose Save as PDF in the print dialog to keep it as a PDF.",
+      "Citation files for Zotero, EndNote, Mendeley and LaTeX: biblatex (writers and artists in their own roles), BibTeX, CSL-JSON and RIS, one entry for each issue or series your notes are about.",
+      "The Notes page lists the issues and series whose citations are missing a writer, publisher or date, so you can open each one and fill in its details. Exports leave out a missing detail rather than guess it.",
+    ],
+  },
+  {
     version: '1.7.0-beta.4',
     date: '2026-11-28',
     changes: [

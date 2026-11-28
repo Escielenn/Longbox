@@ -9,6 +9,7 @@ export function NotesSection() {
   const on = useStore((s) => s.state.settings.annotations === true);
   const setSettings = useStore((s) => s.setSettings);
   const boxes = useStore((s) => !!s.local.reader.noteBoxes);
+  const style = useStore((s) => (s.state.settings.citationStyle === 'chicago' ? 'chicago' : 'mla'));
   const setReaderPrefs = useStore((s) => s.setReaderPrefs);
   const index = useAnnotationIndex();
   const count = index.all.length;
@@ -38,6 +39,28 @@ export function NotesSection() {
           onChange={(v) => setSettings({ annotations: v === 'on' })}
         />
       </div>
+      {on ? (
+        <div className="settings-row">
+          <div>
+            <strong>Citation style</strong>
+            <div className="muted">
+              {style === 'chicago'
+                ? 'Chicago 17 bibliography style, for example: Moore, Alan. “At Midnight, All the Agents . . .” Illustrated by Dave Gibbons. Watchmen, no. 1. DC Comics, September 1986.'
+                : 'MLA 9, for example: Moore, Alan, writer. “At Midnight, All the Agents . . .” Illustrated by Dave Gibbons, Watchmen, no. 1, DC Comics, Sept. 1986.'}{' '}
+              Used in the Markdown and PDF exports. The JSON export has both. This setting is the same on all your devices.
+            </div>
+          </div>
+          <Choice
+            label="Citation style"
+            value={style}
+            options={[
+              ['mla', 'MLA 9'],
+              ['chicago', 'Chicago 17'],
+            ]}
+            onChange={(v) => setSettings({ citationStyle: v === 'chicago' ? 'chicago' : undefined })}
+          />
+        </div>
+      ) : null}
       {on ? (
         <div className="settings-row">
           <div>

@@ -1,6 +1,6 @@
 /** MLA 9 citations for notes. */
 import { describe, expect, it } from 'vitest';
-import { citePage, invertName, missingFields, mlaCitation, withPage, type CiteFields } from './cite';
+import { chicagoCitation, citation, citePage, invertName, missingFields, mlaCitation, pageInStyle, withPage, type CiteFields } from './cite';
 
 const watchmen: CiteFields = {
   writers: ['Alan Moore'],
@@ -69,5 +69,37 @@ describe('pages', () => {
 
   it('puts the page in before the closing full stop', () => {
     expect(withPage('Moore, Alan. *Watchmen*, no. 1, 1986.', 'p. 12')).toBe('Moore, Alan. *Watchmen*, no. 1, 1986, p. 12.');
+  });
+});
+
+describe('Chicago 17 citations', () => {
+  const watchmen: CiteFields = { writers: ['Alan Moore'], artists: ['Dave Gibbons'], title: 'At Midnight, All the Agents...', series: 'Watchmen', number: '1', publisher: 'DC Comics', year: 1986, month: 9 };
+
+  it('cites an issue with its title, artist, series, number, publisher and date', () => {
+    expect(chicagoCitation(watchmen)).toBe('Moore, Alan. “At Midnight, All the Agents...” Illustrated by Dave Gibbons. *Watchmen*, no. 1. DC Comics, September 1986.');
+  });
+
+  it('names two or three writers, and the first with et al. past that', () => {
+    expect(chicagoCitation({ ...watchmen, writers: ['Alan Moore', 'Dave Gibbons'], artists: [] })).toMatch(/^Moore, Alan, and Dave Gibbons\. /);
+    expect(chicagoCitation({ ...watchmen, writers: ['A B', 'C D', 'E F'] })).toMatch(/^B, A, C D, and E F\. /);
+    expect(chicagoCitation({ ...watchmen, writers: ['A B', 'C D', 'E F', 'G H'] })).toMatch(/^B, A et al\. /);
+  });
+
+  it('leaves out what is not known, never guessing', () => {
+    expect(chicagoCitation({ ...watchmen, writers: [], artists: [], title: null, publisher: null, month: null })).toBe('*Watchmen*, no. 1. 1986.');
+  });
+
+  it('cites a whole series by its run', () => {
+    expect(chicagoCitation({ ...watchmen, title: null, number: null, month: null, year: 2012, endYear: 2018, series: 'Saga', publisher: 'Image Comics', writers: ['Brian K. Vaughan'], artists: ['Fiona Staples'] })).toBe(
+      'Vaughan, Brian K. Illustrated by Fiona Staples. *Saga*. Image Comics, 2012–2018.',
+    );
+  });
+
+  it('picks the style asked for, and writes the page the way each style does', () => {
+    expect(citation(watchmen, 'mla')).toBe(mlaCitation(watchmen));
+    expect(citation(watchmen, 'chicago')).toBe(chicagoCitation(watchmen));
+    expect(pageInStyle('p. 12', 'chicago')).toBe('12');
+    expect(pageInStyle('p. 12', 'mla')).toBe('p. 12');
+    expect(pageInStyle('[file p. 14]', 'chicago')).toBe('[file p. 14]');
   });
 });

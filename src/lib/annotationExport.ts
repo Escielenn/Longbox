@@ -4,7 +4,8 @@
  */
 import { notePage, noteRect, type AnnotationIndex, type AnnotationPlace } from './annotations';
 import { CROP_DIR } from './annotationImages';
-import { citeComic, citeMissingIssue, citePage, citeSeries, missingFields, mlaCitation, withPage, type CiteFields } from './cite';
+import type { CitedWork } from './bibliography';
+import { citation, citeComic, citeMissingIssue, citePage, citeSeries, missingFields, mlaCitation, pageInStyle, STYLE_NAMES, withPage, type CitationStyle, type CiteFields } from './cite';
 import type { Comic, Library, Series } from './library';
 import { naturalCompare } from './naturalSort';
 import type { Annotation } from './types';
@@ -91,6 +92,45 @@ export function notePosition(e: ExportEntry): { filePage: number; printed: numbe
   return { filePage: page + 1, printed: c.printed, cite: c.text, rect, image: rect && e.note.crop ? `${CROP_DIR}/${e.id}.jpg` : null };
 }
 
+/** The place key a note's issue or series goes under in an export. */
+export function placeKey(e: ExportEntry): string {
+  return e.place.kind === 'series' ? `series:${e.place.series?.key ?? e.place.label}` : `issue:${e.place.comic?.noteKey ?? `${e.place.series?.key ?? ''}#${e.place.issueKey ?? e.place.label}`}`;
+}
+
+/** Each issue or series the notes cite, once, in the export's order. */
+export function citedWorks(entries: ExportEntry[]): CitedWork[] {
+  const seen = new Set<string>();
+  const out: CitedWork[] = [];
+  for (const e of entries) {
+    if (!e.place.cite) continue;
+    const k = placeKey(e);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ place: k, cite: e.place.cite });
+  }
+  return out;
+}
+
+/** An issue or series the export cites without a field the citation needs, so its details can be filled in. */
+export interface CitationGap {
+  place: PlaceInfo;
+  missing: string[];
+}
+
+/** The issues and series in an export whose citations are incomplete (or impossible: an issue Longbox can't place). */
+export function citationGaps(entries: ExportEntry[]): CitationGap[] {
+  const seen = new Set<string>();
+  const out: CitationGap[] = [];
+  for (const e of entries) {
+    const k = placeKey(e);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const missing = e.place.cite ? missingFields(e.place.cite) : ['series details'];
+    if (missing.length) out.push({ place: e.place, missing });
+  }
+  return out;
+}
+
 function longDate(at: number): string {
   return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 }
@@ -100,10 +140,25 @@ function plain(s: string): string {
   return s.replace(/([\\`*_[\]#<>])/g, '\\$1');
 }
 
-/** Notes as one Markdown file: grouped by series and issue, each issue under its MLA 9 citation. */
-export function notesToMarkdown(entries: ExportEntry[], now = Date.now()): string {
+export interface MarkdownOptions {
+  style?: CitationStyle;
+  /** Where each box's image is: its path in Dropbox (the default), or in an images folder next to the file (the ZIP export), for the notes whose image is in it. */
+  images?: { kind: 'dropbox' } | { kind: 'folder'; have: Set<string> };
+  now?: number;
+}
+
+/** A YAML string, quoted. */
+function yaml(s: string): string {
+  return JSON.stringify(s);
+}
+
+/** Notes as one Markdown file: grouped by series and issue, each issue under its citation, each note with a short header. */
+export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = {}): string {
+  const style = opts.style ?? 'mla';
+  const now = opts.now ?? Date.now();
+  const images = opts.images ?? { kind: 'dropbox' };
   const lines: string[] = [];
-  lines.push('---', 'title: "Notes from Longbox"', `exported: ${new Date(now).toISOString()}`, `notes: ${entries.length}`, 'citation_style: MLA 9', '---', '');
+  lines.push('---', 'title: "Notes from Longbox"', `exported: ${new Date(now).toISOString()}`, `notes: ${entries.length}`, `citation_style: ${STYLE_NAMES[style]}`, '---', '');
   lines.push('# Notes from Longbox', '', `Exported ${longDate(now)}. ${entries.length} ${entries.length === 1 ? 'note' : 'notes'}.`, '');
   let series: string | null = null;
   let place: string | null = null;
@@ -119,16 +174,25 @@ export function notesToMarkdown(entries: ExportEntry[], now = Date.now()): strin
       place = pKey;
       lines.push(`### ${e.place.kind === 'series' ? 'The series' : plain(e.place.label)}`, '');
       if (e.place.cite) {
-        lines.push(`> ${mlaCitation(e.place.cite)}`, '');
+        lines.push(`> ${citation(e.place.cite, style)}`, '');
         const missing = missingFields(e.place.cite);
         if (missing.length) lines.push(`*Citation incomplete: Longbox doesn't know the ${missing.join(', ')}.*`, '');
       }
     }
     const pos = notePosition(e);
+    const head = [`series: ${yaml(e.place.series?.name ?? e.place.label)}`];
+    if (e.place.kind === 'issue') head.push(`issue: ${yaml(e.place.label)}`);
+    if (pos) head.push(`page: ${yaml(pos.cite)}`, `file_page: ${pos.filePage}`);
+    if (e.note.tags?.length) head.push(`tags: [${e.note.tags.map(yaml).join(', ')}]`);
+    lines.push('```yaml', ...head, '```', '');
     if (pos) {
       const where = `${pos.rect ? 'A part of the page, ' : ''}${pos.cite}${pos.printed != null ? ` (page ${pos.filePage} of the file)` : ''}`;
       lines.push(`**${plain(where)}**`, '');
-      if (pos.image) lines.push(`*Image: Dropbox${pos.image}*`, '');
+      if (pos.image) {
+        if (images.kind === 'folder') {
+          if (images.have.has(e.id)) lines.push(`![${plain(where)}](images/${e.id}.jpg)`, '');
+        } else lines.push(`*Image: Dropbox${pos.image}*`, '');
+      }
     }
     lines.push(e.note.text.trim() || '*(empty note)*', '');
     const meta = [`Written ${longDate(e.note.createdAt)}`];
@@ -142,7 +206,7 @@ export function notesToMarkdown(entries: ExportEntry[], now = Date.now()): strin
 
 export const NOTES_FORMAT = 'longbox-notes';
 
-/** Notes as JSON: every field, with each one's citation worked out. */
+/** Notes as JSON: every field, with each one's citation worked out in both styles. */
 export function notesToJson(entries: ExportEntry[], app: string, now = Date.now()): string {
   return JSON.stringify(
     {
@@ -156,7 +220,7 @@ export function notesToJson(entries: ExportEntry[], app: string, now = Date.now(
         label: e.place.label,
         series: e.place.series?.name ?? null,
         issue: e.place.comic?.number ?? (e.place.issueKey && !e.place.issueKey.startsWith('@') ? e.place.issueKey : null),
-        citation: e.place.cite ? { mla: mlaCitation(e.place.cite), ...e.place.cite } : null,
+        citation: e.place.cite ? { mla: mlaCitation(e.place.cite), chicago: citation(e.place.cite, 'chicago'), ...e.place.cite } : null,
         comicVineIssueId: e.place.comic?.cvIssueId ?? null,
         file: e.place.comic?.file.path ?? null,
         text: e.note.text,
@@ -167,7 +231,7 @@ export function notesToJson(entries: ExportEntry[], app: string, now = Date.now(
         ...(() => {
           const pos = notePosition(e);
           return pos
-            ? { page: { file: pos.filePage, printed: pos.printed, cite: pos.cite }, region: pos.rect, image: pos.image, citationWithPage: e.place.cite ? withPage(mlaCitation(e.place.cite), pos.cite) : null }
+            ? { page: { file: pos.filePage, printed: pos.printed, cite: pos.cite }, region: pos.rect, image: pos.image, citationWithPage: e.place.cite ? withPage(mlaCitation(e.place.cite), pos.cite) : null, chicagoWithPage: e.place.cite ? withPage(citation(e.place.cite, 'chicago'), pageInStyle(pos.cite, 'chicago')) : null }
             : {};
         })(),
         ...(e.note.conflictOf ? { otherVersionOf: e.note.conflictOf } : {}),

@@ -1020,12 +1020,12 @@ def main():
             page.get_by_label("Find words in your notes").fill("")
             r.shot(page, "25d-notes-page", full=True)
             with page.expect_download() as dl:
-                page.get_by_role("button", name="Markdown").click()
+                page.get_by_role("button", name="Markdown", exact=True).click()
             md = open(dl.value.path(), encoding="utf-8").read()
             assert "## Saga" in md and "### The series" in md and "### Saga \\#1" in md, md
             assert "*Saga*" in md and "The opening line is spoken over a birth." in md and "#narration" in md, md
             with page.expect_download() as dl2:
-                page.get_by_role("button", name="JSON").click()
+                page.get_by_role("button", name="JSON", exact=True).click()
             data = json.load(open(dl2.value.path(), encoding="utf-8"))
             assert data["format"] == "longbox-notes" and len(data["notes"]) == 2, data
             assert all(n["citation"]["mla"] for n in data["notes"]), data
@@ -1102,12 +1102,52 @@ def main():
             expect(box.locator(".note-where")).to_contain_text("Box on page 2 (printed p. 1)")
             expect(box.locator("img.note-crop")).to_be_visible()
             with page.expect_download() as dl3:
-                page.get_by_role("button", name="JSON").click()
+                page.get_by_role("button", name="JSON", exact=True).click()
             data = json.load(open(dl3.value.path(), encoding="utf-8"))
             boxed = [n for n in data["notes"] if n.get("region")]
             assert len(boxed) == 1 and boxed[0]["page"] == {"file": 2, "printed": 1, "cite": "p. 1"}, data
             assert boxed[0]["image"].startswith("/Apps/Longbox/annotation-images/"), boxed
             r.shot(page, "25f-notes-pages", full=True)
+            # The full export: Markdown with the box's image in a ZIP, and the citation files.
+            import zipfile
+            with page.expect_download() as dl4:
+                page.get_by_role("button", name="Markdown and images (ZIP)").click()
+            with zipfile.ZipFile(dl4.value.path()) as z:
+                names = z.namelist()
+                box_id = boxed[0]["id"]
+                assert f"images/{box_id}.jpg" in names and "notes.md" in names and "references/biblatex.bib" in names, names
+                assert z.read(f"images/{box_id}.jpg")[:3] == b"\xff\xd8\xff"
+                zmd = z.read("notes.md").decode("utf-8")
+                assert f"](images/{box_id}.jpg)" in zmd and "citation_style: MLA 9" in zmd, zmd
+            with page.expect_download() as dl5:
+                page.get_by_role("button", name="biblatex").click()
+            bib = open(dl5.value.path(), encoding="utf-8").read()
+            assert bib.startswith("@book{") and "series" in bib and "Saga" in bib, bib
+            with page.expect_download() as dl6:
+                page.get_by_role("button", name="RIS").click()
+            assert open(dl6.value.path(), encoding="utf-8").read().startswith("TY  - BOOK"), "RIS"
+            # Chicago 17, chosen in Settings, and the PDF notebook laid out in it.
+            page.goto(BASE + "#/settings")
+            page.get_by_role("radiogroup", name="Citation style").get_by_role("radio", name="Chicago 17").click()
+            expect(page.get_by_role("radiogroup", name="Citation style").get_by_role("radio", name="Chicago 17")).to_have_attribute("aria-checked", "true")
+            page.goto(BASE + "#/notes")
+            expect(page.locator(".notes-export")).to_contain_text("Citations in Chicago 17")
+            # (Ends with a value: Playwright calls a function an expression ends with.)
+            page.evaluate("window.__printed = 0; window.print = () => { window.__printed++; }; 0")
+            page.get_by_role("button", name="PDF notebook").click()
+            notebook = page.locator(".print-notebook")
+            expect(notebook).to_be_visible()
+            expect(notebook.locator(".notebook-cite").first).to_contain_text("Saga")
+            expect(notebook.locator("img.notebook-crop")).to_have_count(1)
+            deadline = time.time() + 15
+            while page.evaluate("window.__printed") != 1 and time.time() < deadline:
+                page.wait_for_timeout(200)
+            assert page.evaluate("window.__printed") == 1, "the print dialog wasn't opened exactly once"
+            r.shot(page, "25g-notes-notebook", full=False)
+            notebook.get_by_role("button", name="Close").click()
+            expect(notebook).to_have_count(0)
+            page.goto(BASE + "#/settings")
+            page.get_by_role("radiogroup", name="Citation style").get_by_role("radio", name="MLA 9").click()
             # The bookmark keeps a short note of its own again, for the second device later.
             page.goto(BASE + "#/bookmarks")
             bm = page.get_by_role("textbox", name="Note for page 2")
