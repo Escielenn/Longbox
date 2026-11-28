@@ -200,6 +200,18 @@ describe('settings merge one by one (D6)', () => {
     expect(mergeSettings(off, phone).annotations).toBeUndefined();
   });
 
+  it('the citation style chosen on one device is the style everywhere, and back to MLA the same way', () => {
+    const phone = base({ citationStyle: 'chicago', updatedAt: 100, changedAt: { citationStyle: 100 } });
+    const laptop = base({ annotations: true, updatedAt: 50, changedAt: { annotations: 50 } });
+    for (const merged of [mergeSettings(laptop, phone), mergeSettings(phone, laptop)]) {
+      expect(merged.citationStyle).toBe('chicago');
+      expect(merged.annotations).toBe(true);
+    }
+    const mla = base({ updatedAt: 200, changedAt: { citationStyle: 200 } });
+    expect(mergeSettings(phone, mla).citationStyle).toBeUndefined();
+    expect(mergeSettings(mla, phone).citationStyle).toBeUndefined();
+  });
+
   it('merges publisher names key by key, including ones taken back out', () => {
     const a = base({ publisherNames: { atlas: 'Marvel' }, updatedAt: 100, changedAt: { publishers: { atlas: 100 } } });
     const b = base({ publisherNames: { boom: 'BOOM! Studios' }, updatedAt: 150, changedAt: { publishers: { boom: 150 } } });

@@ -210,6 +210,8 @@ export interface SyncedSettings {
   weeklyBackups?: boolean;
   /** Notes and marginalia are turned on (absent: off, the default). */
   annotations?: boolean;
+  /** The citation style notes are exported in (absent: MLA 9, the default). */
+  citationStyle?: 'chicago';
   updatedAt: number;
   /**
    * When each setting last changed, so settings changed on two devices merge
@@ -226,6 +228,7 @@ export interface SettingsStamps {
   comicvineKey?: number;
   weeklyBackups?: number;
   annotations?: number;
+  citationStyle?: number;
   publishers?: Record<string, number>;
 }
 

@@ -9,7 +9,12 @@ import { openIssueSheet } from '../components/IssueSheet';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
 import { noteMatches, notePage } from '../lib/annotations';
-import { comicsByNoteKey, describePlace, exportEntries, notesToJson, notesToMarkdown, type PlaceInfo } from '../lib/annotationExport';
+import { printNotebook } from '../components/PrintNotebook';
+import { citationGaps, citedWorks, comicsByNoteKey, describePlace, exportEntries, notesToJson, notesToMarkdown, type PlaceInfo } from '../lib/annotationExport';
+import { cropBytes } from '../lib/annotationImages';
+import { toBibtex, toCslJson, toRis } from '../lib/bibliography';
+import { STYLE_NAMES } from '../lib/cite';
+import { notesZip } from '../lib/notesZip';
 import { plural } from '../lib/format';
 import { naturalCompare } from '../lib/naturalSort';
 import { dayStamp, saveBlob } from '../lib/saveFile';
@@ -18,6 +23,15 @@ import { navigate, routeHref } from '../router';
 import { useStore } from '../store/store';
 
 type Kind = 'all' | 'issue' | 'page' | 'series';
+type Format = 'zip' | 'pdf' | 'md' | 'json' | 'bibtex' | 'biblatex' | 'csl' | 'ris';
+
+/** Open the card of the issue (or the series page) whose details a citation is missing, to fill them in. */
+function openPlace(place: PlaceInfo) {
+  if (place.kind === 'series') {
+    if (place.series) navigate({ name: 'seriesDetail', key: place.series.key });
+  } else if (place.comic) openIssueSheet({ kind: 'comic', id: place.comic.id });
+  else if (place.series) navigate({ name: 'seriesDetail', key: place.series.key });
+}
 
 /** What a note is about, as a link: the issue card, or the series page. */
 export function NoteAbout({ place }: { place: PlaceInfo }) {
@@ -61,6 +75,8 @@ export function NotesView({ tag }: { tag: string | null }) {
   const [q, setQ] = useState('');
   const [seriesKey, setSeriesKey] = useState('');
   const [kind, setKind] = useState<Kind>('all');
+  const [busy, setBusy] = useState<Format | null>(null);
+  const style = useStore((s) => (s.state.settings.citationStyle === 'chicago' ? 'chicago' : 'mla'));
 
   const byKey = useMemo(() => comicsByNoteKey(library), [library]);
   const entries = useMemo(() => index.all.map((e) => ({ ...e, info: describePlace(e.note, e.place, library, byKey) })), [index, library, byKey]);
@@ -80,6 +96,18 @@ export function NotesView({ tag }: { tag: string | null }) {
     });
   }, [entries, q, tag, seriesKey, kind]);
 
+  const gaps = useMemo(
+    () =>
+      citationGaps(
+        exportEntries(
+          shown.map((e) => e.id),
+          index,
+          library,
+        ),
+      ),
+    [shown, index, library],
+  );
+
   if (!on) {
     return (
       <div className="page page-notes">
@@ -97,20 +125,55 @@ export function NotesView({ tag }: { tag: string | null }) {
     );
   }
 
-  const exportAs = (format: 'md' | 'json') => {
-    if (!shown.length) return;
+  const exportAs = async (format: Format) => {
+    if (!shown.length || busy) return;
     const list = exportEntries(
       shown.map((e) => e.id),
       index,
       library,
     );
     const base = `longbox-notes-${dayStamp()}`;
-    if (format === 'md') saveBlob(new Blob([notesToMarkdown(list)], { type: 'text/markdown' }), `${base}.md`);
-    else saveBlob(new Blob([notesToJson(list, APP_VERSION)], { type: 'application/json' }), `${base}.json`);
-    toast(`Exported ${plural(list.length, 'note')}`);
+    const works = citedWorks(list);
+    const text = (body: string, type: string, ext: string) => saveBlob(new Blob([body], { type }), `${base}.${ext}`);
+    setBusy(format);
+    try {
+      switch (format) {
+        case 'zip': {
+          const { zip, missingImages } = await notesZip(list, { style, app: APP_VERSION, getImage: cropBytes });
+          saveBlob(new Blob([zip as BlobPart], { type: 'application/zip' }), `${base}.zip`);
+          toast(missingImages ? `Exported ${plural(list.length, 'note')}. ${plural(missingImages, 'image')} couldn’t be fetched; connect to the internet and export again to include them.` : `Exported ${plural(list.length, 'note')}`);
+          return;
+        }
+        case 'pdf':
+          await printNotebook(list, style);
+          return;
+        case 'md':
+          text(notesToMarkdown(list, { style }), 'text/markdown', 'md');
+          break;
+        case 'json':
+          text(notesToJson(list, APP_VERSION), 'application/json', 'json');
+          break;
+        case 'bibtex':
+        case 'biblatex':
+          text(toBibtex(works, format), 'application/x-bibtex', format === 'biblatex' ? 'biblatex.bib' : 'bib');
+          break;
+        case 'csl':
+          text(toCslJson(works), 'application/vnd.citationstyles.csl+json', 'csl.json');
+          break;
+        case 'ris':
+          text(toRis(works), 'application/x-research-info-systems', 'ris');
+          break;
+      }
+      toast(format === 'md' || format === 'json' ? `Exported ${plural(list.length, 'note')}` : `Exported ${plural(works.length, 'citation')}`);
+    } catch {
+      toast('The export didn’t work. Try again.', 'error');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const filtered = !!(q.trim() || tag || seriesKey || kind !== 'all');
+
 
   return (
     <div className="page page-notes">
@@ -157,13 +220,59 @@ export function NotesView({ tag }: { tag: string | null }) {
             </p>
             <div className="button-row">
               <span className="muted">Export {filtered ? 'these' : 'all'}:</span>
-              <button type="button" className="button" onClick={() => exportAs('md')} disabled={!shown.length}>
-                Markdown
-              </button>
-              <button type="button" className="button" onClick={() => exportAs('json')} disabled={!shown.length}>
-                JSON
-              </button>
+              {(
+                [
+                  ['zip', 'Markdown and images (ZIP)'],
+                  ['pdf', 'PDF notebook'],
+                  ['md', 'Markdown'],
+                  ['json', 'JSON'],
+                ] as const
+              ).map(([f, label]) => (
+                <button key={f} type="button" className="button" onClick={() => void exportAs(f)} disabled={!shown.length || !!busy} aria-busy={busy === f || undefined}>
+                  {busy === f ? (f === 'pdf' ? 'Laying out…' : 'Exporting…') : label}
+                </button>
+              ))}
             </div>
+            <div className="button-row">
+              <span className="muted">Citation files:</span>
+              {(
+                [
+                  ['biblatex', 'biblatex'],
+                  ['bibtex', 'BibTeX'],
+                  ['csl', 'CSL-JSON'],
+                  ['ris', 'RIS'],
+                ] as const
+              ).map(([f, label]) => (
+                <button key={f} type="button" className="button" onClick={() => void exportAs(f)} disabled={!shown.length || !!busy}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="muted">
+              Citations in {STYLE_NAMES[style]}.{' '}
+              <a className="text-link" href={routeHref({ name: 'settings' })}>
+                Change in Settings
+              </a>
+              . biblatex names artists in their own roles; BibTeX can’t, so it puts them in a note. CSL-JSON and RIS are for Zotero, EndNote and Mendeley.
+            </p>
+            {gaps.length ? (
+              <details className="notes-gaps">
+                <summary>
+                  {gaps.length === 1 ? '1 issue or series is' : `${gaps.length.toLocaleString()} issues and series are`} missing details its citation needs
+                </summary>
+                <ul>
+                  {gaps.map((g, i) => (
+                    <li key={i}>
+                      <button type="button" className="link-button" onClick={() => openPlace(g.place)}>
+                        {g.place.label}
+                      </button>{' '}
+                      <span className="muted">no {g.missing.join(', no ')}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted">Open one to fill in its details (Edit details on an issue’s card). Exports leave a missing detail out rather than guess it.</p>
+              </details>
+            ) : null}
           </div>
 
           {shown.length ? (

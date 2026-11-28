@@ -6774,6 +6774,155 @@ button.tag-chip:hover {
   color: #86abff;
 }
 
+/* ---------- Notes: the printable notebook ---------- */
+
+.print-notebook {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: auto;
+  background: #fff;
+  color: #111;
+}
+
+.notebook-bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: #f3f0e8;
+  border-bottom: 1px solid #d8d2c4;
+  font-size: 14px;
+}
+
+.notebook-bar span {
+  flex: 1 1 240px;
+}
+
+.notebook {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 32px 16px 64px;
+  font-family: var(--font-body, Georgia, serif);
+  font-size: 11pt;
+  line-height: 1.5;
+}
+
+.notebook h1 {
+  margin: 0 0 4px;
+  font-size: 22pt;
+}
+
+.notebook-head p,
+.notebook-meta,
+.notebook-gap {
+  color: #555;
+  font-size: 9pt;
+}
+
+.notebook-head {
+  border-bottom: 2px solid #111;
+  margin-bottom: 20px;
+}
+
+.notebook-series > h2 {
+  font-size: 16pt;
+  margin: 28px 0 8px;
+  break-after: avoid;
+}
+
+.notebook-place > h3 {
+  font-size: 12.5pt;
+  margin: 18px 0 4px;
+  break-after: avoid;
+}
+
+.notebook-cite {
+  padding-left: 1.5em;
+  text-indent: -1.5em;
+  break-after: avoid;
+}
+
+.notebook-cite .note-text p {
+  margin: 0;
+}
+
+.notebook-gap {
+  font-style: italic;
+  margin: 2px 0 0;
+}
+
+.notebook-note {
+  margin: 12px 0 0 1.5em;
+  padding-left: 12px;
+  border-left: 2px solid #ccc;
+  break-inside: avoid;
+}
+
+.notebook-page {
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.notebook-crop {
+  display: block;
+  max-width: 100%;
+  max-height: 9cm;
+  margin: 4px 0 8px;
+  border: 1px solid #ccc;
+}
+
+.notebook-meta {
+  margin: 4px 0 0;
+}
+
+@media print {
+  html.is-printing-notebook body > :not(.print-notebook) {
+    display: none !important;
+  }
+
+  html.is-printing-notebook .print-notebook {
+    position: static;
+    overflow: visible;
+  }
+
+  .notebook-bar {
+    display: none;
+  }
+
+  .notebook {
+    max-width: none;
+    padding: 0;
+  }
+}
+
+/* ---------- Notes: citation details missing ---------- */
+
+.notes-gaps {
+  margin: 0 0 16px;
+}
+
+.notes-gaps summary {
+  cursor: pointer;
+}
+
+.notes-gaps ul {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+}
+
+.notes-gaps li {
+  margin: 2px 0;
+}
+
+.print-notebook .note-text,
+.print-notebook .note-text * {
+  color: #111;
+}
+
 /* Archived series and issues */
 .archived-intro {
   max-width: 68ch;

@@ -96,26 +96,24 @@ export function flushCrops(): Promise<void> {
   return flushing;
 }
 
-const loading = new Map<string, Promise<string | null>>();
+const loading = new Map<string, Promise<{ at: number; blob: Blob } | null>>();
 
-/** A note's crop as a URL to show: from this device, or else from Dropbox. Null when there's none to be had. */
-export function cropUrl(id: string, at: number): Promise<string | null> {
+/** A note's crop: from this device, or else from Dropbox (kept here once fetched). Null when there's none to be had. */
+function cropBlob(id: string, at: number): Promise<{ at: number; blob: Blob } | null> {
   const key = `${id}@${at}`;
-  const known = urls.get(key);
-  if (known) return Promise.resolve(known);
   let p = loading.get(key);
   if (!p) {
     p = (async () => {
       const local = await getNoteCrop(id);
-      if (local && local.at >= at) return remember(id, local.at, local.blob);
-      if (!dropbox.signedIn) return local ? remember(id, local.at, local.blob) : null;
+      if (local && local.at >= at) return local;
+      if (!dropbox.signedIn) return local ?? null;
       try {
         const { bytes } = await dropbox.download(cropPath(id));
         const blob = new Blob([bytes as BlobPart], { type: 'image/jpeg' });
         await putNoteCrop(id, { at, blob });
-        return remember(id, at, blob);
+        return { at, blob };
       } catch {
-        return local ? remember(id, local.at, local.blob) : null;
+        return local ?? null;
       }
     })().finally(() => loading.delete(key));
     loading.set(key, p);
@@ -123,9 +121,23 @@ export function cropUrl(id: string, at: number): Promise<string | null> {
   return p;
 }
 
+/** A note's crop as a URL to show: from this device, or else from Dropbox. Null when there's none to be had. */
+export async function cropUrl(id: string, at: number): Promise<string | null> {
+  const known = urls.get(`${id}@${at}`);
+  if (known) return known;
+  const crop = await cropBlob(id, at);
+  return crop ? remember(id, crop.at, crop.blob) : null;
+}
+
 /** Forget every crop kept on this device (signing out). */
 export async function forgetCrops(): Promise<void> {
   for (const url of urls.values()) URL.revokeObjectURL(url);
   urls.clear();
   await clearNoteCrops();
+}
+
+/** A note's crop as bytes, for export (read from storage: the app's security policy keeps fetch() off blob: URLs). Null when there's none to be had. */
+export async function cropBytes(id: string, at: number): Promise<Uint8Array | null> {
+  const crop = await cropBlob(id, at);
+  return crop ? new Uint8Array(await crop.blob.arrayBuffer()) : null;
 }

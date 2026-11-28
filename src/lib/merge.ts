@@ -41,8 +41,8 @@ export function mergeRecords<T extends Stamped>(a: Record<string, T>, b: Record<
 
 // --- Settings ----------------------------------------------------------------
 
-type SettingField = 'roots' | 'gapStart' | 'comicvineKey' | 'weeklyBackups' | 'annotations';
-const SETTING_FIELDS: SettingField[] = ['roots', 'gapStart', 'comicvineKey', 'weeklyBackups', 'annotations'];
+type SettingField = 'roots' | 'gapStart' | 'comicvineKey' | 'weeklyBackups' | 'annotations' | 'citationStyle';
+const SETTING_FIELDS: SettingField[] = ['roots', 'gapStart', 'comicvineKey', 'weeklyBackups', 'annotations', 'citationStyle'];
 
 /**
  * When a setting last changed on one side of a merge.
@@ -67,7 +67,7 @@ function stampOf(s: SyncedSettings, field: number | undefined, differs: boolean)
 function unstampedEdit(s: SyncedSettings): number {
   const c = s.changedAt;
   if (!c) return 0;
-  let newest = Math.max(c.roots ?? 0, c.gapStart ?? 0, c.comicvineKey ?? 0, c.weeklyBackups ?? 0, c.annotations ?? 0);
+  let newest = Math.max(c.roots ?? 0, c.gapStart ?? 0, c.comicvineKey ?? 0, c.weeklyBackups ?? 0, c.annotations ?? 0, c.citationStyle ?? 0);
   for (const t of Object.values(c.publishers ?? {})) newest = Math.max(newest, t);
   return (s.updatedAt ?? 0) > newest ? (s.updatedAt ?? 0) : 0;
 }
@@ -102,7 +102,7 @@ export function seedStamps(s: SyncedSettings): SettingsStamps {
   const at = s.updatedAt ?? 0;
   const publishers: Record<string, number> = {};
   for (const k of Object.keys(s.publisherNames ?? {})) publishers[k] = at;
-  return { roots: at, gapStart: at, comicvineKey: at, weeklyBackups: at, annotations: at, publishers };
+  return { roots: at, gapStart: at, comicvineKey: at, weeklyBackups: at, annotations: at, citationStyle: at, publishers };
 }
 
 /**
@@ -131,6 +131,9 @@ export function mergeSettings(local: SyncedSettings | undefined, remote: SyncedS
     } else if (f === 'annotations') {
       if (winner.annotations === true) out.annotations = true;
       else delete out.annotations;
+    } else if (f === 'citationStyle') {
+      if (winner.citationStyle === 'chicago') out.citationStyle = 'chicago';
+      else delete out.citationStyle;
     } else {
       out.gapStart = winner.gapStart ?? loser.gapStart;
     }

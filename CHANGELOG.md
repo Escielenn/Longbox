@@ -3,6 +3,14 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.5 (2026-11-28)
+
+- Citation style: Settings, Notes and marginalia now offers Chicago 17 alongside MLA 9. It's the same on all your devices, and the Markdown and PDF exports use it. JSON gives both.
+- Markdown and images (ZIP): one file with your notes, each under its issue's citation and with a short header (series, issue, page, tags), the images of your boxes in an images folder linked from the text, and the citation files.
+- PDF notebook: your notes laid out for paper, with each issue's citation, each box's image and your text. Choose Save as PDF in the print dialog to keep it as a PDF.
+- Citation files for Zotero, EndNote, Mendeley and LaTeX: biblatex (writers and artists in their own roles), BibTeX, CSL-JSON and RIS, one entry for each issue or series your notes are about.
+- The Notes page lists the issues and series whose citations are missing a writer, publisher or date, so you can open each one and fill in its details. Exports leave out a missing detail rather than guess it.
+
 ## 1.7.0-beta.4 (2026-11-28)
 
 - Notes on pages: in the reader, the pen at the top opens your notes for the page you're on. Write a note on the page, or choose Mark a region and drag a box over a panel or a balloon to write a note about just that part.

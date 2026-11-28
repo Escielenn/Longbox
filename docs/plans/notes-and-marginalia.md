@@ -157,11 +157,13 @@ Each phase ends in a working release you can use before the next one starts.
 
 As built: a page or region note is an issue note with `page` (and `rect`) on its anchor, so it counts toward its issue and series with no extra index. The crop is `annotation-images/<note id>.jpg`, and the note's `crop` field holds when it was made. Crops are kept on the device in their own IndexedDB store and uploaded after each notes save or pull, so one made offline goes up later; they aren't in backups. Printed page 1 is `pageOne` on the issue's corrections (ComicOverride), and "Use details from the file" keeps it. "Show boxes when the reader opens" is a per-device reader setting. Keys: N opens the notes panel, O shows or hides the boxes.
 
-**Phase 3: citations and the full export**
+**Phase 3: citations and the full export** (built in 1.7.0 beta 5)
 - Chicago 17 alongside MLA 9, chosen in Settings.
 - BibTeX/biblatex, CSL-JSON and RIS export.
 - Markdown export as a ZIP with images. PDF notebook.
 - Warnings for issues missing citation details.
+
+As built: the style is a synced setting (`citationStyle`, absent means MLA 9). Chicago 17 follows the bibliography form, with the place of publication left out because Longbox doesn't know it. The ZIP holds `notes.md`, `notes.json`, `images/<note id>.jpg` and `references/` (BibTeX, biblatex, CSL-JSON, RIS); images are read from the device or Dropbox, and the toast says how many couldn't be fetched. The PDF notebook is a print layout shown over the app with Print and Close, using the browser's own Save as PDF. biblatex puts pencillers in `illustrator` and inkers, colourists and letterers in `editora`/`b`/`c` with their types; BibTeX puts the artists in `note`; RIS uses `A3` for artists. The Notes page lists issues and series missing a writer, publisher or date.
 
 **Phase 4: subjects**
 - Link notes to characters, creators and storylines.

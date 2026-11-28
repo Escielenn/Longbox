@@ -1,5 +1,5 @@
 /**
- * Citations for notes: an issue or a series in MLA 9 style, built from what
+ * Citations for notes: an issue or a series in MLA 9 or Chicago 17 style, built from what
  * Longbox knows (the file's tags, ComicVine, Metron, your corrections). A
  * field that isn't known is left out, never guessed, and `missing` says
  * which ones, so an export can point them out.
@@ -10,6 +10,10 @@ export interface CiteFields {
   writers: string[];
   /** Pencillers ("Artist" in Longbox). */
   artists: string[];
+  /** Inkers, colourists and letterers, when known (for the citation files; the styles name the writers and pencillers). */
+  inkers?: string[];
+  colorists?: string[];
+  letterers?: string[];
   /** The issue's own title. */
   title: string | null;
   series: string;
@@ -96,6 +100,54 @@ export function mlaCitation(f: CiteFields): string {
   return out.join(' ');
 }
 
+/** Chicago's months, in full. */
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** The author part in Chicago: "Moore, Alan", "Moore, Alan, and Dave Gibbons", "A, B, and C", or "A et al." past three. */
+function chicagoAuthors(writers: string[]): string {
+  if (!writers.length) return '';
+  if (writers.length > 3) return `${invertName(writers[0])} et al`;
+  const rest = writers.slice(1).map((w) => w.trim());
+  if (!rest.length) return invertName(writers[0]);
+  if (rest.length === 1) return `${invertName(writers[0])}, and ${rest[0]}`;
+  return `${invertName(writers[0])}, ${rest[0]}, and ${rest[1]}`;
+}
+
+/**
+ * A Chicago 17 bibliography entry, in Markdown (the series in italics). The
+ * place of publication is left out, since Longbox doesn't know it. For example:
+ * Moore, Alan. "At Midnight, All the Agents..." Illustrated by Dave Gibbons. *Watchmen*, no. 1. DC Comics, September 1986.
+ */
+export function chicagoCitation(f: CiteFields): string {
+  const out: string[] = [];
+  const authors = chicagoAuthors(f.writers);
+  if (authors) out.push(endWithPeriod(authors));
+  if (f.title) {
+    const t = f.title.trim();
+    out.push(/[.!?…]$/.test(t) ? `“${t}”` : `“${t}.”`);
+  }
+  if (f.artists.length) out.push(`Illustrated by ${joinNames(f.artists.map((a) => a.trim()))}.`);
+  out.push(`${em(f.series)}${f.number ? `, ${f.collected ? 'vol.' : 'no.'} ${f.number}` : ''}.`);
+  const date = f.endYear && f.year && f.endYear !== f.year ? `${f.year}–${f.endYear}` : f.year ? `${f.month ? `${MONTHS[f.month - 1]} ` : ''}${f.year}` : '';
+  const pub = [f.publisher, date].filter(Boolean).join(', ');
+  if (pub) out.push(`${pub}.`);
+  return out.join(' ');
+}
+
+export type CitationStyle = 'mla' | 'chicago';
+
+export const STYLE_NAMES: Record<CitationStyle, string> = { mla: 'MLA 9', chicago: 'Chicago 17' };
+
+/** A citation in the style chosen in Settings. */
+export function citation(f: CiteFields, style: CitationStyle): string {
+  return style === 'chicago' ? chicagoCitation(f) : mlaCitation(f);
+}
+
+/** A page as each style writes it after a citation: "p. 12" in MLA, "12" in Chicago; a file page stays in brackets. */
+export function pageInStyle(page: string, style: CitationStyle): string {
+  return style === 'chicago' ? page.replace(/^p\. /, '') : page;
+}
+
 /** Which of the fields a citation needs aren't known. */
 export function missingFields(f: CiteFields): string[] {
   const out: string[] = [];
@@ -113,6 +165,9 @@ export function citeComic(c: Comic): CiteFields {
   return {
     writers: names(c.creators.writer),
     artists: names(c.creators.penciller),
+    inkers: names(c.creators.inker),
+    colorists: names(c.creators.colorist),
+    letterers: names(c.creators.letterer),
     title: c.title,
     series: c.seriesName,
     number: c.number,
