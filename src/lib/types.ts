@@ -10,7 +10,14 @@ export interface FileEntry {
   size: number;
   /** Dropbox content_hash. Used to key covers and metadata so they survive moves. */
   hash: string;
+  /** Dropbox server_modified: when the file's current contents were saved. */
   modified: string;
+  /**
+   * When Longbox first saw this file, kept when the file is rewritten (say,
+   * with its details saved into it) or moved. Older entries lack it; read
+   * it through fileAddedAt, which falls back to modified.
+   */
+  added?: string;
   root: string;
 }
 

@@ -10,7 +10,7 @@ import { useStore } from '../store/store';
 import { BookmarkCard } from './BookmarksView';
 import { suggestHomeScreen } from '../lib/device';
 import { cachedReleases, followedSeries, localDay, newThisWeek, releaseWeeks } from '../lib/newIssues';
-import type { Library } from '../lib/library';
+import { fileAddedAt, type Library } from '../lib/library';
 
 /** A line linking to New issues, with what this week brought when this device has checked already (Home never asks ComicVine itself). */
 function NewIssuesLine({ library }: { library: Library }) {
@@ -204,7 +204,7 @@ export function HomeView() {
       .filter((s) => s.nextUp && s.nextUp.status === 'unread' && s.readCount > 0)
       .sort((a, b) => b.lastActivity - a.lastActivity)
       .map((s) => s.nextUp!);
-    const added = [...library.comics].sort((a, b) => Date.parse(b.file.modified) - Date.parse(a.file.modified)).slice(0, 18);
+    const added = [...library.comics].sort((a, b) => fileAddedAt(b.file) - fileAddedAt(a.file)).slice(0, 18);
     const finished = library.comics
       .filter((c) => c.status === 'read' && c.reading?.readAt)
       .sort((a, b) => (b.reading?.readAt ?? 0) - (a.reading?.readAt ?? 0))

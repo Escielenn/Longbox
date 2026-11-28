@@ -1,6 +1,7 @@
 /** Small helpers the library's parts share: sorting, dates, creator names and keys. */
 import type { Comic, Series } from '../library';
 import { naturalCompare } from '../naturalSort';
+import type { FileEntry } from '../types';
 
 export function bookmarkKey(fileId: string, page: number): string {
   return `${fileId}@${page}`;
@@ -84,4 +85,13 @@ export function surnameSort(name: string): string {
 
 export function sortableName(name: string): string {
   return name.replace(/^(the|a|an)\s+/i, '');
+}
+
+/**
+ * When a file was added to the library: when Longbox first saw it, or for an
+ * entry from before that was kept, when its contents were last saved. 0 when
+ * neither can be read.
+ */
+export function fileAddedAt(f: Pick<FileEntry, 'added' | 'modified'>): number {
+  return Date.parse(f.added ?? f.modified) || 0;
 }

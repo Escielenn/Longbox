@@ -12,7 +12,7 @@ import { identifyOnce, splitByEra, volumeKey, type Identity } from './library/id
 import { buildCharacters } from './library/people';
 import { publisherFromPath, publisherKey, publisherResolver } from './library/publishers';
 import { buildLists } from './library/readingLists';
-import { compareComics, creatorKey, mergeNames, mostCommon, newer, sortableName, surnameSort } from './library/shared';
+import { compareComics, creatorKey, fileAddedAt, mergeNames, mostCommon, newer, sortableName, surnameSort } from './library/shared';
 import { buildStorylines, makeLocator } from './library/storylines';
 import { naturalCompare } from './naturalSort';
 import { parseSeriesFolder, type ComicFormat } from './parseFilename';
@@ -22,7 +22,7 @@ export { publisherFromPath, publisherKey } from './library/publishers';
 export { seriesStartYear, listItemsFrom, listItemsForComics } from './library/readingLists';
 export { relinkBookmarks, relinkMovedFiles, relinkReading } from './library/relink';
 export type { Relinked } from './library/relink';
-export { bookmarkKey, compareComics, creatorKey, surnameSort, sortableName } from './library/shared';
+export { bookmarkKey, compareComics, creatorKey, fileAddedAt, surnameSort, sortableName } from './library/shared';
 export { entryKey, nextInStoryline, gapLabel } from './library/storylines';
 
 export interface Comic {
@@ -471,7 +471,7 @@ export function buildLibrary(input: LibraryInput): Library {
 
     const years = seriesComics.map((c) => c.year).filter((y): y is number => y != null);
     const lastActivity = Math.max(0, ...seriesComics.map((c) => c.reading?.updatedAt ?? 0));
-    const addedAt = Math.max(0, ...seriesComics.map((c) => Date.parse(c.file.modified) || 0));
+    const addedAt = Math.max(0, ...seriesComics.map((c) => fileAddedAt(c.file)));
 
     let lastReadIdx = -1;
     seriesComics.forEach((c, idx) => {
