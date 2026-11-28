@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { LetterRail } from '../components/LetterRail';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural } from '../lib/format';
@@ -7,6 +7,7 @@ import { sortableName, type CharacterEntry } from '../lib/library';
 import { routeHref } from '../router';
 import { useStore } from '../store/store';
 import { PeopleTabs, RAIL_FROM } from './CreatorsView';
+import { useRemembered } from '../hooks/useRemembered';
 
 type Kind = 'all' | 'characters' | 'teams';
 
@@ -20,8 +21,8 @@ export function characterCount(c: CharacterEntry): string {
 
 export function CharactersView() {
   const characters = useStore((s) => s.library.characters);
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<Kind>('all');
+  const [q, setQ] = useRemembered('characters.q', '');
+  const [kind, setKind] = useRemembered<Kind>('characters.kind', 'all');
 
   const groups = useMemo(() => {
     const needle = q.trim().toLowerCase();

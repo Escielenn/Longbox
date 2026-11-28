@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { RunLegend, RunStrip } from '../components/RunStrip';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { Icon } from '../components/Icon';
@@ -12,6 +12,7 @@ import { routeHref } from '../router';
 import { useStore } from '../store/store';
 import { saveBlob, toCsv } from '../lib/saveFile';
 import { SHOP_NAME, shopCollectedUrl, shopIssueUrl } from '../lib/shop';
+import { useRemembered } from '../hooks/useRemembered';
 
 type SortKey = 'complete' | 'fewest' | 'most' | 'name';
 type FilterKey = 'all' | 'close' | 'few';
@@ -134,9 +135,9 @@ export function GapsView() {
   const all = library.series;
   const gapStart = useStore((s) => s.state.settings.gapStart);
   const setSettings = useStore((s) => s.setSettings);
-  const [sort, setSort] = useState<SortKey>('complete');
-  const [filter, setFilter] = useState<FilterKey>('all');
-  const [skipPrint, setSkipPrint] = useState(false);
+  const [sort, setSort] = useRemembered<SortKey>('gaps.sort', 'complete');
+  const [filter, setFilter] = useRemembered<FilterKey>('gaps.filter', 'all');
+  const [skipPrint, setSkipPrint] = useRemembered('gaps.skipPrint', false);
   const gaps: Gaps = useMemo(() => (skipPrint ? (s: Series) => s.run.wanted : (s: Series) => s.run.missing), [skipPrint]);
   const SORTS = useMemo(() => sorts(gaps), [gaps]);
   const FILTERS = useMemo(() => filters(gaps), [gaps]);
