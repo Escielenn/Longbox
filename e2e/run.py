@@ -171,6 +171,63 @@ def main():
 
         _()
 
+        @step("going back to a list puts you where you were, sorted the way you left it")
+        def _():
+            # (The page's CSP rules out wait_for_function, which evaluates a string.)
+            def wait_scroll(y, timeout=5000):
+                at = None
+                for _ in range(timeout // 100):
+                    at = page.evaluate("window.scrollY")
+                    if abs(at - y) <= 2:
+                        return
+                    page.wait_for_timeout(100)
+                room = page.evaluate("document.documentElement.scrollHeight - window.innerHeight")
+                raise AssertionError(f"scrolled to {at}, not {y} (room {room})")
+
+            # A phone-sized window, so four series are taller than the screen.
+            page.set_viewport_size({"width": 390, "height": 520})
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4, timeout=10000)
+            page.get_by_label("Sort by").select_option("added")
+            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            last = page.locator(".series-card").last
+            name = last.locator(".series-card-title").inner_text()
+            # Hovered first: Playwright scrolls a card clear of the tab bar before pressing it.
+            last.hover()
+            page.wait_for_timeout(300)
+            before = page.evaluate("window.scrollY")
+            assert before > 300, before
+            last.click()
+            expect(page.locator(".series-title")).to_have_text(name)
+            wait_scroll(0)
+            # The series page's own "All series" link goes back to the same place.
+            page.locator(".back-link", has_text="All series").click()
+            expect(page.locator(".series-card")).to_have_count(4)
+            wait_scroll(before)
+            expect(page.get_by_label("Sort by")).to_have_value("added")
+            expect(page.locator(".series-card").last).to_be_in_viewport()
+            expect(page.locator(".series-card").last).to_be_focused()
+            # So does the browser's Back, and Forward goes back to the top of the series page you left from.
+            page.locator(".series-card").last.click()
+            expect(page.locator(".series-title")).to_have_text(name)
+            page.evaluate("window.scrollTo(0, 400)")
+            page.wait_for_timeout(300)
+            page.go_back()
+            expect(page.locator(".series-card")).to_have_count(4)
+            wait_scroll(before)
+            page.go_forward()
+            expect(page.locator(".series-title")).to_have_text(name)
+            wait_scroll(400)
+            # Somewhere new (the Series tab) starts at the top.
+            page.get_by_role("link", name="Series", exact=True).last.click()
+            expect(page.locator(".series-card")).to_have_count(4)
+            wait_scroll(0)
+            page.get_by_label("Sort by").select_option("name")
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.goto(BASE + "#/series")
+
+        _()
+
         @step("series page slots missing issues into the run")
         def _():
             page.locator(".series-card", has_text="Saga").click()
@@ -596,7 +653,7 @@ def main():
             expect(page.locator(".series-card")).to_have_count(4)
 
             # Pick two series and merge them into one of them, then undo.
-            page.get_by_role("button", name="Select series to merge").click()
+            page.get_by_role("button", name="Select series to merge or archive").click()
             page.get_by_role("checkbox", name=re.compile(r"^Akira")).click()
             page.get_by_role("checkbox", name=re.compile(r"^Saga")).click()
             bar = page.get_by_role("region", name="Selected")
@@ -613,7 +670,7 @@ def main():
 
             # On a series page, pick issues and move them to another series, then undo.
             page.locator(".series-card", has_text="Saga").click()
-            page.get_by_role("button", name="Select issues to move").click()
+            page.get_by_role("button", name="Select issues to move or archive").click()
             page.locator(".select-cover").first.click()
             bar = page.get_by_role("region", name="Selected")
             expect(bar).to_contain_text("1 issue")
@@ -624,6 +681,43 @@ def main():
             expect(page.locator(".toast")).to_contain_text("Moved Saga")
             expect(bar).to_have_count(0)
             page.get_by_role("button", name="Undo").click()
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Archive a series from Select: it leaves the list, shows under Archived, and comes back on Restore.
+            page.get_by_role("button", name="Select series to merge or archive").click()
+            page.get_by_role("checkbox", name=re.compile(r"^Akira")).click()
+            bar = page.get_by_role("region", name="Selected")
+            bar.get_by_role("button", name="Archive").click()
+            expect(page.locator(".toast")).to_contain_text("Archived Akira")
+            expect(page.locator(".toast")).to_contain_text("The files stay in Dropbox")
+            expect(page.locator(".series-card")).to_have_count(3)
+            page.get_by_role("button", name="Tidy up the library").click()
+            page.get_by_role("menuitem", name="Archived (1)").click()
+            expect(page.get_by_role("heading", name=re.compile(r"^Archived"))).to_be_visible()
+            archived_series = page.get_by_role("region", name="Archived series")
+            expect(archived_series.locator(".series-card")).to_have_count(1)
+            r.shot(page, "36c-archived")
+            # Its series page says it's archived; Restore there puts it back.
+            archived_series.locator(".series-card").click()
+            expect(page.locator(".archived-banner")).to_contain_text("This series is archived")
+            page.locator(".archived-banner").get_by_role("button", name="Restore").click()
+            expect(page.locator(".archived-banner")).to_have_count(0)
+            page.goto(BASE + "#/series")
+            expect(page.locator(".series-card")).to_have_count(4)
+
+            # Archive one issue from a series page's Select, then restore it from the Archived page.
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="Select issues to move or archive").click()
+            page.locator(".select-cover").first.click()
+            bar = page.get_by_role("region", name="Selected")
+            bar.get_by_role("button", name="Archive").click()
+            expect(page.locator(".toast")).to_contain_text("Archived Saga")
+            page.goto(BASE + "#/archived")
+            archived_issues = page.get_by_role("region", name="Archived issues")
+            expect(archived_issues.locator(".issue")).to_have_count(1)
+            archived_issues.get_by_role("button", name=re.compile(r"^Restore Saga")).click()
+            expect(page.get_by_role("heading", name="Nothing archived")).to_be_visible()
             page.goto(BASE + "#/series")
             expect(page.locator(".series-card")).to_have_count(4)
 

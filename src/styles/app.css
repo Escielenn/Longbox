@@ -6922,3 +6922,40 @@ button.tag-chip:hover {
 .print-notebook .note-text * {
   color: #111;
 }
+
+/* Archived series and issues */
+.archived-intro {
+  max-width: 68ch;
+  margin: 6px 0 24px;
+}
+
+.archived-section + .archived-section {
+  margin-top: 40px;
+}
+
+.archived-item {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.archived-item > .button {
+  justify-self: start;
+}
+
+.archived-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+}
+
+.archived-banner p {
+  margin: 0;
+}

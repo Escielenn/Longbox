@@ -73,6 +73,8 @@ export interface Comic {
   teams: string[];
   /** Storylines it's part of. */
   storylines: Array<{ key: string; name: string }>;
+  /** Archived, on its own or with its series: shown only on the Archived page. */
+  archived: boolean;
 }
 
 export interface Series {
@@ -207,6 +209,11 @@ export interface Library {
   bookmarks: Array<{ comic: Comic; bookmark: Bookmark }>;
   /** Publishers as shown, with the spellings and groups each one covers. */
   publishers: PublisherEntry[];
+  /**
+   * What you archived: whole series, and single issues of series you keep.
+   * They're left out of everything else (byId and seriesByKey still find them).
+   */
+  archived: { series: Series[]; comics: Comic[] };
 }
 
 export interface PublisherEntry {
@@ -376,18 +383,21 @@ export function buildLibrary(input: LibraryInput): Library {
 
   const comics: Comic[] = [];
   const series: Series[] = [];
-  for (const group of finalGroups) {
+  const archivedSeries: Series[] = [];
+  const archivedComics: Comic[] = [];
+  /** A series from some of a group's comics (`whole` is the group, which names it). */
+  const makeSeries = (group: Identity[], whole: Identity[]): Series => {
     const head = group[0];
-    const key = `${head.nameKey}|${volumeKey(head)}|${head.format === 'collected' ? 'tpb' : ''}`;
+    const key = keyOf(head);
     const so = input.seriesOverrides[key] ?? null;
     // Comics moved here by hand don't get a say in the name: their own files disagree with it.
-    const native = group.filter((i) => !i.override?.seriesKey);
+    const native = whole.filter((i) => !i.override?.seriesKey);
     const displayName =
       so?.name ||
       mostCommon(native.map((i) => i.info?.series)) ||
       mostCommon(native.map((i) => (i.folder ? parseSeriesFolder(i.folder).name : null))) ||
-      mostCommon(group.map((i) => i.name)) ||
-      head.name;
+      mostCommon(whole.map((i) => i.name)) ||
+      whole[0].name;
 
     const seriesNotes = notesBySeries.get(key);
     const cv = so?.cvId ? input.cv[String(so.cvId)] ?? null : null;
@@ -442,10 +452,10 @@ export function buildLibrary(input: LibraryInput): Library {
         characters: mergeNames(i.info?.characters, cvDetail?.characters.map((r) => r.name)),
         teams: mergeNames(i.info?.teams, cvDetail?.teams.map((r) => r.name)),
         storylines: [],
+        archived: !!i.override?.archived || !!so?.archived,
       };
     });
     seriesComics.sort(compareComics);
-    comics.push(...seriesComics);
 
     const notes = new Map<string, IssueNote>(seriesNotes ?? []);
     for (const c of seriesComics) if (c.note) notes.set(comicIssueKey(c), c.note);
@@ -502,7 +512,7 @@ export function buildLibrary(input: LibraryInput): Library {
     const manga =
       so?.manga ?? seriesComics.some((c) => (c.info?.manga ?? '').toLowerCase() === 'yesandrighttoleft');
 
-    series.push({
+    return {
       key,
       name: displayName,
       volumeLabel,
@@ -531,13 +541,31 @@ export function buildLibrary(input: LibraryInput): Library {
       notes,
       printCount: printed.size,
       rating: ratingCount ? { average: ratingSum / ratingCount, count: ratingCount } : null,
-    });
+    };
+  };
+
+  // Archived series and issues are kept apart: they show only on the Archived page.
+  for (const whole of finalGroups) {
+    if (input.seriesOverrides[keyOf(whole[0])]?.archived) {
+      archivedSeries.push(makeSeries(whole, whole));
+      continue;
+    }
+    const kept = whole.filter((i) => !i.override?.archived);
+    if (kept.length) {
+      const s = makeSeries(kept, whole);
+      series.push(s);
+      comics.push(...s.comics);
+    }
+    if (kept.length < whole.length) archivedComics.push(...makeSeries(whole.filter((i) => i.override?.archived), whole).comics);
   }
 
-  series.sort((a, b) => naturalCompare(sortableName(a.name), sortableName(b.name)) || naturalCompare(a.volumeLabel ?? '', b.volumeLabel ?? ''));
-
-  const byId = new Map(comics.map((c) => [c.id, c]));
-  const seriesByKey = new Map(series.map((s) => [s.key, s]));
+  const bySeriesName = (a: Series, b: Series) => naturalCompare(sortableName(a.name), sortableName(b.name)) || naturalCompare(a.volumeLabel ?? '', b.volumeLabel ?? '');
+  series.sort(bySeriesName);
+  archivedSeries.sort(bySeriesName);
+  archivedComics.sort((a, b) => naturalCompare(sortableName(a.seriesName), sortableName(b.seriesName)) || compareComics(a, b));
+  // Archived ones can still be looked up (to read one, or open its series), just not listed.
+  const byId = new Map([...comics, ...archivedSeries.flatMap((s) => s.comics), ...archivedComics].map((c) => [c.id, c]));
+  const seriesByKey = new Map([...series, ...archivedSeries].map((s) => [s.key, s]));
 
   // Creator index from per-issue credits, plus series-level credits from ComicVine.
   const creatorMap = new Map<string, { names: Map<string, number>; roles: Set<CreatorRoleOrContributor>; comics: Set<string>; series: Set<string> }>();
@@ -630,5 +658,6 @@ export function buildLibrary(input: LibraryInput): Library {
     listsById: new Map(lists.map((l) => [l.id, l])),
     bookmarks,
     publishers,
+    archived: { series: archivedSeries, comics: archivedComics },
   };
 }

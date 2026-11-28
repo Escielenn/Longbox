@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { keptState } from './lib/scrollMemory';
 
 export type Route =
   | { name: 'home' }
@@ -14,6 +15,7 @@ export type Route =
   | { name: 'characterDetail'; key: string }
   | { name: 'gaps' }
   | { name: 'bookmarks' }
+  | { name: 'archived' }
   | { name: 'notes'; tag?: string }
   | { name: 'stats' }
   | { name: 'new' }
@@ -84,6 +86,9 @@ export function parseHash(hash: string): Loc {
     case 'bookmarks':
       route = { name: 'bookmarks' };
       break;
+    case 'archived':
+      route = { name: 'archived' };
+      break;
     case 'notes':
       route = params.get('tag') ? { name: 'notes', tag: params.get('tag')! } : { name: 'notes' };
       break;
@@ -146,6 +151,8 @@ export function routeHref(route: Route): string {
       return '#/gaps';
     case 'bookmarks':
       return '#/bookmarks';
+    case 'archived':
+      return '#/archived';
     case 'notes':
       return route.tag ? `#/notes?tag=${encodeURIComponent(route.tag)}` : '#/notes';
     case 'stats':
@@ -184,6 +191,7 @@ export function useLocation(): Loc {
 
 export function navigate(route: Route, replace = false) {
   const href = routeHref(route);
+  // A replaced entry is a new page: it starts at the top.
   if (replace) window.history.replaceState(null, '', href);
   else window.location.hash = href.slice(1);
   if (replace) window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -248,7 +256,8 @@ export function closeReader() {
   if ((window.history.state as { longboxReader?: boolean } | null)?.longboxReader) {
     window.history.back();
   } else {
-    window.history.replaceState(null, '', stripRead(window.location.hash) || '#/');
+    // Same page as before the comic opened: it keeps its place.
+    window.history.replaceState(keptState(), '', stripRead(window.location.hash) || '#/');
     emit();
   }
 }

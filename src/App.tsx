@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import { CrashNotice, ErrorBoundary } from './components/ErrorBoundary';
 import { Mark } from './components/Icon';
 import { DialogHost } from './components/IssueSheet';
@@ -6,6 +6,7 @@ import { Shell } from './components/Shell';
 import { ToastHost } from './components/Toast';
 import { useDocumentTitle } from './hooks/useDocumentTitle';
 import { keepDeviceData } from './lib/device';
+import { pageShown } from './lib/scrollMemory';
 import { closeReader, useLocation } from './router';
 import { useStore } from './store/store';
 import { HomeView } from './views/HomeView';
@@ -21,6 +22,7 @@ const SeriesView = lazy(() => import('./views/SeriesView').then((m) => ({ defaul
 const CreatorsView = lazy(() => import('./views/CreatorsView').then((m) => ({ default: m.CreatorsView })));
 const CreatorView = lazy(() => import('./views/CreatorView').then((m) => ({ default: m.CreatorView })));
 const GapsView = lazy(() => import('./views/GapsView').then((m) => ({ default: m.GapsView })));
+const ArchivedView = lazy(() => import('./views/ArchivedView').then((m) => ({ default: m.ArchivedView })));
 const NotesView = lazy(() => import('./views/NotesView').then((m) => ({ default: m.NotesView })));
 const BookmarksView = lazy(() => import('./views/BookmarksView').then((m) => ({ default: m.BookmarksView })));
 const NewIssuesView = lazy(() => import('./views/NewIssuesView').then((m) => ({ default: m.NewIssuesView })));
@@ -48,8 +50,9 @@ function useTheme() {
 function Routes() {
   const loc = useLocation();
   const r = loc.route;
-  useEffect(() => {
-    if (!loc.read) window.scrollTo({ top: 0 });
+  // A new page starts at the top; going back to one puts you where you were.
+  useLayoutEffect(() => {
+    pageShown(loc.path, !loc.read);
   }, [loc.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (r.name === 'home') return <HomeView />;
@@ -65,7 +68,7 @@ function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['r
     case 'series':
       return <SeriesListView />;
     case 'seriesDetail':
-      return <SeriesView seriesKey={r.key} />;
+      return <SeriesView key={r.key} seriesKey={r.key} />;
     case 'creators':
       return <CreatorsView />;
     case 'creatorDetail':
@@ -86,6 +89,8 @@ function Screen({ route: r }: { route: Exclude<ReturnType<typeof useLocation>['r
       return <GapsView />;
     case 'bookmarks':
       return <BookmarksView />;
+    case 'archived':
+      return <ArchivedView />;
     case 'notes':
       return <NotesView tag={r.tag ?? null} />;
     case 'stats':

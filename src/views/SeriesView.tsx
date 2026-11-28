@@ -10,6 +10,7 @@ import { GapTile, IssueTile, dropboxWebUrl } from '../components/IssueTile';
 import { MatchDialog } from '../components/MatchDialog';
 import { useOffline } from '../components/OfflineControls';
 import { pendingTags, saveDetailsWithToasts } from '../components/saveToFiles';
+import { archiveComics, archiveSeries } from '../components/archive';
 import { Menu } from '../components/Menu';
 import { RenameSeriesDialog } from '../components/RenameSeriesDialog';
 import { ChecklistLegend, RunChecklist } from '../components/RunChecklist';
@@ -28,6 +29,7 @@ import { SelectionBar, SelectToggle, useSelection, type Selection } from '../com
 import { creditsToFill, fillMetronCredits } from '../store/metronCredits';
 import { creditsSummary } from './settings/MetronSection';
 import { useStore } from '../store/store';
+import { useRemembered } from '../hooks/useRemembered';
 
 /** Matched volumes whose covers this session already asked ComicVine for. */
 const coversAsked = new Set<number>();
@@ -206,8 +208,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
   const markRead = useStore((s) => s.markRead);
   const setSeriesOverride = useStore((s) => s.setSeriesOverride);
   const [dialog, setDialog] = useState<'run' | 'match' | 'rename' | null>(null);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [order, setOrder] = useState<Order>('issue');
+  const [filter, setFilter] = useRemembered<Filter>(`series:${seriesKey}.filter`, 'all');
+  const [order, setOrder] = useRemembered<Order>(`series:${seriesKey}.order`, 'issue');
   const selection = useSelection();
   const [merging, setMerging] = useState<string[] | null>(null);
   const items = useMemo(() => (series ? (order === 'added' ? addedItems(series) : gridItems(series)) : []), [series, order]);
@@ -293,10 +295,20 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
 
   return (
     <div className={`page page-series${selection.on ? ' has-selection-bar' : ''}`}>
-      <a className="back-link" href="#/series">
+      <a className="back-link" href={series.override?.archived ? '#/archived' : '#/series'}>
         <Icon name="left" size={18} />
-        All series
+        {series.override?.archived ? 'Archived' : 'All series'}
       </a>
+      {series.override?.archived ? (
+        <div className="archived-banner" role="status">
+          <p>
+            <strong>This series is archived.</strong> It is hidden from the rest of Longbox. The files are still in Dropbox.
+          </p>
+          <button type="button" className="button" onClick={() => archiveSeries([series], false)}>
+            <Icon name="archive" size={18} /> Restore
+          </button>
+        </div>
+      ) : null}
       <header className="index-card series-card-head">
         <div className="index-card-top">
           <h1 className="series-title">{series.name}</h1>
@@ -511,6 +523,9 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
                     },
                   },
                   { label: 'Open folder in Dropbox', icon: 'external', onSelect: () => window.open(dropboxWebUrl(`${folder}/`), '_blank', 'noopener') },
+                  series.override?.archived
+                    ? { label: 'Restore from the archive', icon: 'archive', onSelect: () => archiveSeries([series], false) }
+                    : { label: 'Archive series', icon: 'archive', onSelect: () => archiveSeries([series]) },
                 ]}
               />
             </div>
@@ -597,7 +612,7 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
               <option value="issue">Issue order</option>
               <option value="added">Date added (newest first)</option>
             </select>
-            <SelectToggle selection={selection} label="Select issues to move" />
+            <SelectToggle selection={selection} label="Select issues to move or archive" />
           </div>
         </div>
         {lookups?.running && series.comics.some((c) => c.cvIssueId && lookupIds.includes(c.cvIssueId)) ? (
@@ -625,6 +640,19 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         action="Move to one series"
         allIds={visible.flatMap((it) => (it.kind === 'comic' ? [it.comic.id] : []))}
         onMerge={() => setMerging(series.comics.filter((c) => selection.ids.has(c.id)).map((c) => c.id))}
+        extra={(n) => (
+          <button
+            type="button"
+            className="button"
+            disabled={!n}
+            onClick={() => {
+              archiveComics(series.comics.filter((c) => selection.ids.has(c.id)));
+              selection.stop();
+            }}
+          >
+            <Icon name="archive" size={18} /> Archive
+          </button>
+        )}
       />
       <MergeSelected merge={false} comicIds={merging} onClose={() => setMerging(null)} onMoved={selection.stop} />
       {dialog === 'run' ? <EditRunDialog series={series} onClose={() => setDialog(null)} /> : null}
