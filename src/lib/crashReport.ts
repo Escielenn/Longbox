@@ -21,7 +21,7 @@ const MAX_PER_LOAD = 10;
 let sent = 0;
 const seen = new Set<string>();
 let namesSource: () => readonly string[] = () => [];
-let sentry: Promise<typeof import('@sentry/browser') | null> | null = null;
+let sentry: Promise<typeof import('./sentryClient') | null> | null = null;
 
 /** Whether this Longbox was built to send crash reports at all. */
 export function crashReportsAvailable(dsn: string = DSN): boolean {
@@ -67,6 +67,8 @@ export function scrubEvent<E extends object>(event: E, names: readonly string[])
   delete out.user;
   delete out.breadcrumbs;
   delete out.server_name;
+  // Don't let Sentry work out the sender's IP address either.
+  out.sdk = { ...out.sdk, settings: { ...out.sdk?.settings, infer_ip: 'never' } };
   if (typeof out.message === 'string') out.message = scrub(out.message, names);
   if (out.exception?.values) {
     out.exception = {
@@ -92,8 +94,8 @@ export function scrubEvent<E extends object>(event: E, names: readonly string[])
   return out as E;
 }
 
-function load(): Promise<typeof import('@sentry/browser') | null> {
-  sentry ??= import('@sentry/browser')
+function load(): Promise<typeof import('./sentryClient') | null> {
+  sentry ??= import('./sentryClient')
     .then((S) => {
       S.init({
         dsn: DSN,
@@ -104,6 +106,8 @@ function load(): Promise<typeof import('@sentry/browser') | null> {
         defaultIntegrations: false,
         integrations: [S.dedupeIntegration(), S.linkedErrorsIntegration()],
         sendDefaultPii: false,
+        // No user, IP address, cookies, headers or query strings.
+        dataCollection: { userInfo: false, cookies: false, httpHeaders: false, urlQueryParams: false },
         tracesSampleRate: 0,
         beforeSend: (event) => scrubEvent(event, knownNames()),
       } as Parameters<typeof S.init>[0]);

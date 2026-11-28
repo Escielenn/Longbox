@@ -19,6 +19,7 @@ describe('crash reports', () => {
       user: { id: 'u1', email: 'jason@example.com' },
       breadcrumbs: [{ message: 'opened Saga 054' }],
       server_name: 'host',
+      sdk: { name: 'sentry.javascript.browser', settings: { infer_ip: 'auto' } },
       exception: {
         values: [
           {
@@ -38,6 +39,7 @@ describe('crash reports', () => {
     expect(out).not.toHaveProperty('user');
     expect(out).not.toHaveProperty('breadcrumbs');
     expect(out).not.toHaveProperty('server_name');
+    expect(out.sdk.settings.infer_ip).toBe('never');
     // Where in Longbox's code it happened stays.
     expect(out.exception.values[0].stacktrace.frames[0]).toEqual({ filename: 'https://longbox.example/assets/reader-abc.js', function: 'openComic', lineno: 3 });
     expect(out.exception.values[0].type).toBe('Error');
