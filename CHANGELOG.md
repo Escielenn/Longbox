@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.2 (2026-11-28)
+
+- Date added: a series page can list its issues by date added, newest first (Issues, next to the filters), and Series’ Recently added sort is now Date added (newest first). Longbox remembers when it first saw each file, so a file you move or save details into keeps its date.
+- Merge into one series: on Series, tap Select, pick the series you want, then Merge into one series to file every issue under one of them, another series, or a new one you name. A series page’s issues have the same Select, with Move to one series. The files stay where they are in Dropbox, every device files them the new way, and you can undo it.
+
 ## 1.7.0-beta.1 (2026-11-25)
 
 - New issues: follow a series from its page (Follow, next to Mark all read; it needs a ComicVine match) and New issues, from Home, lists what the series you follow put out in the last four weeks and what’s due in the next four, week by week, with the issues you don’t have yet picked out. Longbox asks ComicVine at most twice a day, one lookup for up to 100 series, and the page offers to follow the matched series you’ve read in the last three months.
