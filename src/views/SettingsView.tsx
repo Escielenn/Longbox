@@ -104,14 +104,22 @@ export function SettingsView() {
                 type="button"
                 className="button"
                 onClick={async () => {
-                  await s.flush();
+                  // Nothing that opens your library stays on a locked device: Dropbox and the Longbox account let go here too.
+                  if ((await s.signOut()) === 'unsaved') {
+                    if (!window.confirm('Your latest changes haven’t reached Dropbox yet, perhaps because you’re offline. Locking now loses them. Lock anyway?')) return;
+                    await s.signOut(true);
+                  }
                   await lockThisDevice();
                 }}
               >
                 Lock this device
               </button>
             </div>
-            <p className="muted">To change the password, edit LONGBOX_PASSWORD in your Vercel project and redeploy. Every device will need the new one.</p>
+            <p className="muted">
+              Locking also disconnects Dropbox and signs this device out of its Longbox account, so nothing on it can open your library. To change the password, edit
+              LONGBOX_PASSWORD in your Vercel project and redeploy. Every device will need the new one. To sign every device out without changing it, change
+              LONGBOX_LOCK_EPOCH.
+            </p>
           </>
         ) : (
           <p className="muted">

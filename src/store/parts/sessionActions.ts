@@ -237,6 +237,8 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
       dropbox.setTokens(null);
       await forgetLocalLibrary();
       if (hasAccountSession()) await (await accountCode()).signOutHere();
+      // The Metron password is kept in this browser only while it's in use.
+      if (get().local.metron) get().setLocal({ metron: undefined });
       set({ phase: getAppKey() ? 'signed-out' : 'setup', account: null, member: null, authError: null });
       return 'done';
     },
