@@ -331,9 +331,34 @@ export type AnnotationAnchor =
    * has its page (zero-based, the image's place in the file), and a note on a
    * part of a page (a panel, a balloon) has that part as a box too.
    */
-  | { kind: 'issue'; key: string; f?: string; h?: string; page?: number; rect?: NoteRect }
-  /** A whole series, by series key. */
+  | {
+      kind: 'issue';
+      key: string;
+      f?: string;
+      h?: string;
+      page?: number;
+      rect?: NoteRect;
+      /** A note on a page: a tiny fingerprint of the page's image (see pageFingerprint), to tell whether a replaced file still has the same page there. */
+      fp?: string;
+    }
+  /**
+   * A whole series, by series key. A note on a character in general is a
+   * series note whose key is "@character:<character key>" (see
+   * characterAnchor), so a Longbox that doesn't know character notes still
+   * keeps them when it syncs.
+   */
   | { kind: 'series'; key: string };
+
+/** What a note can be about, besides where it's attached. */
+export type NoteSubjectKind = 'character' | 'creator' | 'storyline' | 'series' | 'other';
+
+/** A character, creator, storyline or series a note is about (or a subject typed with no match: kind "other", key ""). */
+export interface NoteSubject {
+  kind: NoteSubjectKind;
+  key: string;
+  /** As it was shown when picked, so it still reads well if it leaves the library. */
+  name: string;
+}
 
 /** A box on a page, in fractions of the page's width and height (0 to 1), so it lands in the same place at any size. */
 export interface NoteRect {
@@ -351,6 +376,10 @@ export interface Annotation {
   /** The note itself, in Markdown. */
   text: string;
   tags?: string[];
+  /** The characters, creators, storylines or series it's about. */
+  subjects?: NoteSubject[];
+  /** The exact words from a balloon or caption, kept apart from the note so exports can set them as a quotation. */
+  quote?: string;
   createdAt: number;
   updatedAt: number;
   /** When this note changed before, newest first: how a merge tells an edit made on top of another from two made at once. */

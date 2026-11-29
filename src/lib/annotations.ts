@@ -10,7 +10,7 @@
  * how a merge tells an edit made on top of another from two made at once.
  */
 import { stableJson, SYNC_VERSION } from './merge';
-import type { Annotation, AnnotationAnchor, NoteRect, SyncedAnnotations } from './types';
+import type { Annotation, AnnotationAnchor, NoteRect, NoteSubject, NoteSubjectKind, SyncedAnnotations } from './types';
 
 /** How many earlier change times a note keeps. */
 const PREV_KEPT = 30;
@@ -53,7 +53,13 @@ export function isAnnotation(x: unknown): x is Annotation {
 
 /** Did these two say different things (not just at different times)? */
 function differ(a: Annotation, b: Annotation): boolean {
-  return a.text !== b.text || stableJson(a.tags ?? []) !== stableJson(b.tags ?? []) || stableJson(a.anchor) !== stableJson(b.anchor);
+  return (
+    a.text !== b.text ||
+    (a.quote ?? '') !== (b.quote ?? '') ||
+    stableJson(a.tags ?? []) !== stableJson(b.tags ?? []) ||
+    stableJson(a.subjects ?? []) !== stableJson(b.subjects ?? []) ||
+    stableJson(a.anchor) !== stableJson(b.anchor)
+  );
 }
 
 /** Was `b` written on top of `a` (a is one of b's earlier versions)? */
@@ -170,8 +176,47 @@ export function parseTags(text: string): string[] {
 /** The longest note kept, in characters (about 40 pages of text). */
 export const MAX_NOTE_LENGTH = 100_000;
 
+/** The longest quotation kept, in characters. */
+export const MAX_QUOTE_LENGTH = 5_000;
+
+const SUBJECT_KINDS: NoteSubjectKind[] = ['character', 'creator', 'storyline', 'series', 'other'];
+
+/** Subjects as given (or read from a file): each a known kind with a name, each once, at most 40. */
+export function cleanSubjects(list: unknown): NoteSubject[] {
+  if (!Array.isArray(list)) return [];
+  const out: NoteSubject[] = [];
+  const seen = new Set<string>();
+  for (const x of list) {
+    if (!isObject(x) || !SUBJECT_KINDS.includes(x.kind as NoteSubjectKind) || typeof x.name !== 'string') continue;
+    const name = x.name.trim().replace(/\s+/g, ' ').slice(0, 120);
+    if (!name) continue;
+    const kind = x.kind as NoteSubjectKind;
+    const key = kind === 'other' || typeof x.key !== 'string' ? '' : x.key;
+    const id = subjectId({ kind, key, name });
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ kind: key ? kind : 'other', key, name });
+  }
+  return out.slice(0, 40);
+}
+
+/** One key for a subject: "character:4005-1234", or "other:rorschach" for one typed with no match. */
+export function subjectId(s: NoteSubject): string {
+  return s.key ? `${s.kind}:${s.key}` : `other:${s.name.trim().toLowerCase()}`;
+}
+
+/** A note's subjects, as safe to show (a synced file might hold anything). */
+export function noteSubjects(note: Annotation): NoteSubject[] {
+  return note.subjects ? cleanSubjects(note.subjects) : [];
+}
+
+/** A note's quotation, or null. */
+export function noteQuote(note: Annotation): string | null {
+  return typeof note.quote === 'string' && note.quote.trim() ? note.quote.trim() : null;
+}
+
 /** What a note's change can touch. */
-export type AnnotationPatch = Partial<Pick<Annotation, 'text' | 'tags' | 'anchor' | 'label' | 'crop'>>;
+export type AnnotationPatch = Partial<Pick<Annotation, 'text' | 'tags' | 'anchor' | 'label' | 'crop' | 'subjects' | 'quote'>>;
 
 /** A changed copy of a note, with when it changed before. */
 export function editedAnnotation(prev: Annotation, patch: AnnotationPatch, now: number): Annotation {
@@ -183,7 +228,31 @@ export function editedAnnotation(prev: Annotation, patch: AnnotationPatch, now: 
   }
   if ('text' in patch) next.text = (patch.text ?? '').slice(0, MAX_NOTE_LENGTH);
   if ('crop' in patch && patch.crop == null) delete next.crop;
+  if ('subjects' in patch) {
+    const subjects = cleanSubjects(patch.subjects);
+    if (subjects.length) next.subjects = subjects;
+    else delete next.subjects;
+  }
+  if ('quote' in patch) {
+    const q = (patch.quote ?? '').trim().slice(0, MAX_QUOTE_LENGTH);
+    if (q) next.quote = q;
+    else delete next.quote;
+  }
   return next;
+}
+
+// --- Characters ------------------------------------------------------------------
+
+const CHARACTER_PREFIX = '@character:';
+
+/** The anchor for a note on a character in general (see AnnotationAnchor). */
+export function characterAnchor(key: string): AnnotationAnchor {
+  return { kind: 'series', key: `${CHARACTER_PREFIX}${key}` };
+}
+
+/** The character a note is on, for a note on a character; otherwise null. */
+export function anchorCharacter(anchor: AnnotationAnchor): string | null {
+  return anchor.kind === 'series' && anchor.key.startsWith(CHARACTER_PREFIX) ? anchor.key.slice(CHARACTER_PREFIX.length) : null;
 }
 
 // --- Pages and boxes -------------------------------------------------------------
@@ -246,8 +315,10 @@ export function notesByPage(ids: string[], notes: Record<string, Annotation>): M
 export interface AnnotationPlace {
   /** The issue's note key, for an issue note. */
   issueKey: string | null;
-  /** The series it's in (an issue note's series, or the series a series note is on). */
+  /** The series it's in (an issue note's series, or the series a series note is on); "" for a note on a character. */
   seriesKey: string;
+  /** The character, for a note on a character. */
+  characterKey: string | null;
 }
 
 /** Where notes are, for showing marks and lists without looking through all of them each time. */
@@ -262,6 +333,13 @@ export interface AnnotationIndex {
   inSeries: Map<string, number>;
   /** Every tag in use, with how many notes have it, most used first. */
   tags: Array<{ tag: string; count: number }>;
+  /**
+   * Notes by what they're about, by subjectId: a note naming Rorschach as a
+   * subject, or written on his character page, is under "character:<key>".
+   */
+  bySubject: Map<string, string[]>;
+  /** Every subject in use, with how many notes have it, most used first. */
+  subjects: Array<{ subject: NoteSubject; id: string; count: number }>;
 }
 
 /**
@@ -275,22 +353,39 @@ export function indexAnnotations(a: SyncedAnnotations, fileKeys: Map<string, str
   const bySeries = new Map<string, string[]>();
   const inSeries = new Map<string, number>();
   const tagCounts = new Map<string, number>();
+  const bySubject = new Map<string, string[]>();
+  const subjectInfo = new Map<string, NoteSubject>();
+  const addSubject = (sid: string, s: NoteSubject, id: string) => {
+    const list = bySubject.get(sid) ?? [];
+    if (list.includes(id)) return;
+    list.push(id);
+    bySubject.set(sid, list);
+    if (!subjectInfo.has(sid)) subjectInfo.set(sid, s);
+  };
   for (const [id, note] of Object.entries(a.notes)) {
     if (note.deleted || !isAnnotation(note)) continue;
     const place = placeOf(note.anchor, fileKeys);
     all.push({ id, note, place });
-    if (place.issueKey) byIssue.set(place.issueKey, [...(byIssue.get(place.issueKey) ?? []), id]);
-    else bySeries.set(place.seriesKey, [...(bySeries.get(place.seriesKey) ?? []), id]);
-    inSeries.set(place.seriesKey, (inSeries.get(place.seriesKey) ?? 0) + 1);
+    if (place.characterKey) addSubject(`character:${place.characterKey}`, { kind: 'character', key: place.characterKey, name: note.label ?? place.characterKey }, id);
+    else {
+      if (place.issueKey) byIssue.set(place.issueKey, [...(byIssue.get(place.issueKey) ?? []), id]);
+      else bySeries.set(place.seriesKey, [...(bySeries.get(place.seriesKey) ?? []), id]);
+      inSeries.set(place.seriesKey, (inSeries.get(place.seriesKey) ?? 0) + 1);
+    }
     for (const t of note.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    for (const s of noteSubjects(note)) addSubject(subjectId(s), s, id);
   }
   all.sort((x, y) => y.note.updatedAt - x.note.updatedAt || (x.id < y.id ? -1 : 1));
   const order = new Map(all.map((e, i) => [e.id, i]));
   const byOrder = (x: string, y: string) => order.get(x)! - order.get(y)!;
   for (const ids of byIssue.values()) ids.sort(byOrder);
   for (const ids of bySeries.values()) ids.sort(byOrder);
+  for (const ids of bySubject.values()) ids.sort(byOrder);
   const tags = [...tagCounts.entries()].map(([tag, count]) => ({ tag, count })).sort((x, y) => y.count - x.count || (x.tag < y.tag ? -1 : 1));
-  return { all, byIssue, bySeries, inSeries, tags };
+  const subjects = [...bySubject.entries()]
+    .map(([sid, ids]) => ({ subject: subjectInfo.get(sid)!, id: sid, count: ids.length }))
+    .sort((x, y) => y.count - x.count || x.subject.name.localeCompare(y.subject.name));
+  return { all, byIssue, bySeries, inSeries, tags, bySubject, subjects };
 }
 
 /** The series key of an issue note key ("saga#54" is in "saga"). */
@@ -300,22 +395,27 @@ export function seriesOfIssueKey(key: string): string {
 }
 
 function placeOf(anchor: AnnotationAnchor, fileKeys: Map<string, string>): AnnotationPlace {
-  if (anchor.kind === 'series') return { issueKey: null, seriesKey: anchor.key };
+  const character = anchorCharacter(anchor);
+  if (character) return { issueKey: null, seriesKey: '', characterKey: character };
+  if (anchor.kind === 'series') return { issueKey: null, seriesKey: anchor.key, characterKey: null };
   const key = (anchor.f && fileKeys.get(anchor.f)) || anchor.key;
-  return { issueKey: key, seriesKey: seriesOfIssueKey(key) };
+  return { issueKey: key, seriesKey: seriesOfIssueKey(key), characterKey: null };
 }
 
-export const EMPTY_INDEX: AnnotationIndex = { all: [], byIssue: new Map(), bySeries: new Map(), inSeries: new Map(), tags: [] };
+export const EMPTY_INDEX: AnnotationIndex = { all: [], byIssue: new Map(), bySeries: new Map(), inSeries: new Map(), tags: [], bySubject: new Map(), subjects: [] };
 
 /** Text folded for matching: lower case, accents off. */
 function fold(s: string): string {
   return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
-/** Does this note hold every word of the search (in its text, tags, or what it's about)? */
+/** Does this note hold every word of the search (in its text, quotation, tags, subjects, or what it's about)? */
 export function noteMatches(note: Annotation, about: string, q: string): boolean {
   const words = fold(q).split(/\s+/).filter(Boolean);
   if (!words.length) return false;
-  const hay = fold(`${note.text}\n${about}\n${(note.tags ?? []).map((t) => `#${t} ${t}`).join(' ')}`);
+  const subjects = noteSubjects(note)
+    .map((s) => s.name)
+    .join(' ');
+  const hay = fold(`${note.text}\n${noteQuote(note) ?? ''}\n${about}\n${subjects}\n${(note.tags ?? []).map((t) => `#${t} ${t}`).join(' ')}`);
   return words.every((w) => hay.includes(w));
 }

@@ -5,6 +5,7 @@ import { Menu, type MenuItem } from '../components/Menu';
 import { useOffline } from '../components/OfflineControls';
 import { OrderList } from '../components/OrderList';
 import { EmptyState } from '../components/Shell';
+import { SubjectNotes } from '../components/SubjectNotes';
 import { toast } from '../components/Toast';
 import { issueLabel, plural } from '../lib/format';
 import { entryKey, gapLabel, listItemsFrom, type ComicEntry, type StorylineGap } from '../lib/library';
@@ -230,6 +231,7 @@ export function StorylineView({ storylineKey }: { storylineKey: string }) {
           </p>
         ) : null}
       </section>
+      <SubjectNotes subject={{ kind: 'storyline', key: st.key, name: st.name }} />
     </div>
   );
 }

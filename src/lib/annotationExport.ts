@@ -2,7 +2,7 @@
  * Where a note is, in words, and notes exported as Markdown or JSON with a
  * citation for each issue or series they're about.
  */
-import { notePage, noteRect, type AnnotationIndex, type AnnotationPlace } from './annotations';
+import { notePage, noteQuote, noteRect, noteSubjects, type AnnotationIndex, type AnnotationPlace } from './annotations';
 import { CROP_DIR } from './annotationImages';
 import type { CitedWork } from './bibliography';
 import { citation, citeComic, citeMissingIssue, citePage, citeSeries, missingFields, mlaCitation, pageInStyle, STYLE_NAMES, withPage, type CitationStyle, type CiteFields } from './cite';
@@ -25,7 +25,7 @@ export function noteKeysByFile(library: Library): Map<string, string> {
 }
 
 export interface PlaceInfo {
-  kind: 'issue' | 'series';
+  kind: 'issue' | 'series' | 'character';
   /** "Saga #54", or the series' name. */
   label: string;
   series: Series | null;
@@ -33,6 +33,8 @@ export interface PlaceInfo {
   /** The issue part of the note key, for an issue you have no file for. */
   issueKey: string | null;
   cite: CiteFields | null;
+  /** The character, for a note on a character. */
+  characterKey?: string;
 }
 
 /** The issue part of an issue note key. */
@@ -43,6 +45,10 @@ function issuePart(key: string): string {
 
 /** What a note is about, as the library now knows it (falling back to the label it was written with). */
 export function describePlace(note: Annotation, place: AnnotationPlace, library: Library, byKey: Map<string, Comic>): PlaceInfo {
+  if (place.characterKey) {
+    const ch = library.charactersByKey.get(place.characterKey);
+    return { kind: 'character', label: ch?.name ?? note.label ?? place.characterKey, series: null, comic: null, issueKey: null, cite: null, characterKey: place.characterKey };
+  }
   const series = library.seriesByKey.get(place.seriesKey) ?? null;
   if (!place.issueKey) {
     return { kind: 'series', label: series?.name ?? note.label ?? 'A series no longer in your library', series, comic: null, issueKey: null, cite: series ? citeSeries(series) : null };
@@ -68,7 +74,7 @@ export function exportEntries(ids: Iterable<string>, index: AnnotationIndex, lib
   const entries = index.all.filter((e) => wanted.has(e.id)).map((e) => ({ id: e.id, note: e.note, place: describePlace(e.note, e.place, library, byKey) }));
   const seriesName = (e: ExportEntry) => e.place.series?.name ?? e.place.label;
   const issueOrder = (e: ExportEntry): number => {
-    if (e.place.kind === 'series') return -1e9;
+    if (e.place.kind !== 'issue') return -1e9;
     const n = e.place.comic?.numberValue ?? Number.parseFloat(e.place.issueKey ?? '');
     return Number.isFinite(n) ? n : 1e9;
   };
@@ -94,6 +100,7 @@ export function notePosition(e: ExportEntry): { filePage: number; printed: numbe
 
 /** The place key a note's issue or series goes under in an export. */
 export function placeKey(e: ExportEntry): string {
+  if (e.place.kind === 'character') return `character:${e.place.characterKey}`;
   return e.place.kind === 'series' ? `series:${e.place.series?.key ?? e.place.label}` : `issue:${e.place.comic?.noteKey ?? `${e.place.series?.key ?? ''}#${e.place.issueKey ?? e.place.label}`}`;
 }
 
@@ -125,6 +132,8 @@ export function citationGaps(entries: ExportEntry[]): CitationGap[] {
     const k = placeKey(e);
     if (seen.has(k)) continue;
     seen.add(k);
+    // A note on a character in general cites nothing.
+    if (e.place.kind === 'character') continue;
     const missing = e.place.cite ? missingFields(e.place.cite) : ['series details'];
     if (missing.length) out.push({ place: e.place, missing });
   }
@@ -169,10 +178,10 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
       place = null;
       lines.push(`## ${plain(e.place.series?.name ?? e.place.label)}`, '');
     }
-    const pKey = `${e.place.kind}:${e.place.comic?.noteKey ?? e.place.issueKey ?? ''}`;
+    const pKey = placeKey(e);
     if (pKey !== place) {
       place = pKey;
-      lines.push(`### ${e.place.kind === 'series' ? 'The series' : plain(e.place.label)}`, '');
+      lines.push(`### ${e.place.kind === 'series' ? 'The series' : e.place.kind === 'character' ? 'The character' : plain(e.place.label)}`, '');
       if (e.place.cite) {
         lines.push(`> ${citation(e.place.cite, style)}`, '');
         const missing = missingFields(e.place.cite);
@@ -180,9 +189,11 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
       }
     }
     const pos = notePosition(e);
-    const head = [`series: ${yaml(e.place.series?.name ?? e.place.label)}`];
+    const head = e.place.kind === 'character' ? [`character: ${yaml(e.place.label)}`] : [`series: ${yaml(e.place.series?.name ?? e.place.label)}`];
     if (e.place.kind === 'issue') head.push(`issue: ${yaml(e.place.label)}`);
     if (pos) head.push(`page: ${yaml(pos.cite)}`, `file_page: ${pos.filePage}`);
+    const subjects = noteSubjects(e.note);
+    if (subjects.length) head.push(`subjects: [${subjects.map((x) => yaml(x.name)).join(', ')}]`);
     if (e.note.tags?.length) head.push(`tags: [${e.note.tags.map(yaml).join(', ')}]`);
     lines.push('```yaml', ...head, '```', '');
     if (pos) {
@@ -194,7 +205,9 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
         } else lines.push(`*Image: Dropbox${pos.image}*`, '');
       }
     }
-    lines.push(e.note.text.trim() || '*(empty note)*', '');
+    const quote = noteQuote(e.note);
+    if (quote) lines.push(...quote.split('\n').map((l, i, all) => `> ${i === 0 ? '“' : ''}${l}${i === all.length - 1 ? '”' : ''}`), '');
+    if (e.note.text.trim() || !quote) lines.push(e.note.text.trim() || '*(empty note)*', '');
     const meta = [`Written ${longDate(e.note.createdAt)}`];
     if (e.note.updatedAt - e.note.createdAt > 60_000) meta.push(`changed ${longDate(e.note.updatedAt)}`);
     if (e.note.tags?.length) meta.push(`tags: ${e.note.tags.map((t) => `#${t}`).join(' ')}`);
@@ -224,10 +237,14 @@ export function notesToJson(entries: ExportEntry[], app: string, now = Date.now(
         comicVineIssueId: e.place.comic?.cvIssueId ?? null,
         file: e.place.comic?.file.path ?? null,
         text: e.note.text,
+        quote: noteQuote(e.note),
+        subjects: noteSubjects(e.note),
         tags: e.note.tags ?? [],
+        noteLabel: e.note.label ?? null,
         createdAt: new Date(e.note.createdAt).toISOString(),
         updatedAt: new Date(e.note.updatedAt).toISOString(),
         anchor: e.note.anchor,
+        ...(e.note.crop ? { crop: e.note.crop } : {}),
         ...(() => {
           const pos = notePosition(e);
           return pos

@@ -165,15 +165,19 @@ As built: a page or region note is an issue note with `page` (and `rect`) on its
 
 As built: the style is a synced setting (`citationStyle`, absent means MLA 9). Chicago 17 follows the bibliography form, with the place of publication left out because Longbox doesn't know it. The ZIP holds `notes.md`, `notes.json`, `images/<note id>.jpg` and `references/` (BibTeX, biblatex, CSL-JSON, RIS); images are read from the device or Dropbox, and the toast says how many couldn't be fetched. The PDF notebook is a print layout shown over the app with Print and Close, using the browser's own Save as PDF. biblatex puts pencillers in `illustrator` and inkers, colourists and letterers in `editora`/`b`/`c` with their types; BibTeX puts the artists in `note`; RIS uses `A3` for artists. The Notes page lists issues and series missing a writer, publisher or date.
 
-**Phase 4: subjects**
+**Phase 4: subjects** (built in 1.7.0 beta 6)
 - Link notes to characters, creators and storylines.
 - Character notes written on the character page.
 - Notes listed on character, creator and storyline pages.
 - The quotation field.
 
-**Phase 5: holding up over time**
+**Phase 5: holding up over time** (built in 1.7.0 beta 6)
 - When a comic file is replaced with a different scan, check that page and region notes still point at the right page (each page note keeps a tiny fingerprint of its page image to compare), and ask you to confirm or move them if not.
 - Import from Longbox's JSON export.
+
+As built (Phase 4): a note's `subjects` lists who or what it's about, each `{kind, key, name}` with kind character, creator, storyline, series or other (a typed name with no match). The editor offers the issue's characters, creators and storylines before anything is typed, then matches from the whole library. The quotation is its own field (`quote`), shown as a block quotation and written as one in Markdown. A note written on a character's page is a series anchor with key `@character:<key>`, so devices still on an older Longbox keep it rather than drop it. The index groups notes by subject (`bySubject`); character, creator and storyline pages list them, and the Notes page filters by subject, by notes on characters and by notes with a quotation. Following a link out of an issue card now closes the card.
+
+As built (Phase 5): each page or region note keeps a 64-bit difference hash of its page (`fp`, the page shrunk to 9 by 8 greys) and the file it was taken from (`h`). Notes written before this get one, quietly, the next time their page is on screen. Opening a comic whose file has changed compares each note's page: a match within 10 bits on the same page moves the note silently; otherwise the six pages either side are tried, nearest first, and a bar over the reader asks to move the note, keep it, or look at the page. Import takes the JSON export or the ZIP (with its images), shows what's new, newer, already here or changed on both sides, and merges note by note the way sync does. The export carries no edit history, so a note changed both here and in the file keeps both versions.
 
 ## 9. Questions for you
 

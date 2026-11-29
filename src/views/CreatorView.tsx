@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { IssueTile } from '../components/IssueTile';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState } from '../components/Shell';
+import { SubjectNotes } from '../components/SubjectNotes';
 import { Icon } from '../components/Icon';
 import { CREATOR_ROLES, ROLE_LABELS } from '../lib/comicInfo';
 import { compareComics, creatorKey, type Comic } from '../lib/library';
@@ -101,6 +102,7 @@ export function CreatorView({ creator }: { creator: string }) {
           </div>
         </section>
       ) : null}
+      <SubjectNotes subject={{ kind: 'creator', key: entry.key, name: entry.name }} />
     </div>
   );
 }

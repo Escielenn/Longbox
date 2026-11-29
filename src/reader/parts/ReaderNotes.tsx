@@ -4,7 +4,8 @@
  * printed page numbering, and the rest of the issue's notes.
  */
 import { useMemo, useRef, useState } from 'react';
-import { NoteEditor, NoteItem, pageAnchor, pageWords, useAnnotationIndex } from '../../components/Annotations';
+import { NoteEditor, NoteItem, pageAnchor, pageWords, useAnnotationIndex, type NoteDraft } from '../../components/Annotations';
+import { issueSubjects } from '../../lib/subjects';
 import { Icon } from '../../components/Icon';
 import { toast } from '../../components/Toast';
 import { notePage, noteRect, notesByPage } from '../../lib/annotations';
@@ -154,9 +155,12 @@ export function ReaderNotes({
 
   const elsewhere = [...byPage.keys()].filter((p) => !current.includes(p)).sort((a, b) => a - b);
 
-  const saveRegion = (text: string, tags: string[]) => {
+  const library = useStore((s) => s.library);
+  const suggest = useMemo(() => issueSubjects(library, comic), [library, comic]);
+
+  const saveRegion = (d: NoteDraft) => {
     if (!drawn) return;
-    const id = addAnnotation(pageAnchor(comic, drawn.page, drawn.rect), text, tags, comic.label);
+    const id = addAnnotation(pageAnchor(comic, drawn.page, drawn.rect), d.text, d.tags, comic.label, { subjects: d.subjects, quote: d.quote });
     if (drawn.crop) {
       const at = Date.now();
       void saveCrop(id, at, drawn.crop.blob)
@@ -191,7 +195,7 @@ export function ReaderNotes({
         <section className="reader-notes-page" aria-label={`New note on page ${drawn.page + 1}`}>
           <h3>Box on {pageWords(drawn.page, comic.pageOne).replace(/^P/, 'p')}</h3>
           {drawn.crop ? <img className="note-crop" src={drawn.crop.url} alt="The part of the page you marked" /> : null}
-          <NoteEditor key={`${drawn.page}:${drawn.rect.x}:${drawn.rect.y}`} draftKey={`new:region:${comic.noteKey}:${drawn.page}`} saveLabel="Save note" onSave={saveRegion} onCancel={onDrawnDone} />
+          <NoteEditor key={`${drawn.page}:${drawn.rect.x}:${drawn.rect.y}`} draftKey={`new:region:${comic.noteKey}:${drawn.page}`} saveLabel="Save note" suggestSubjects={suggest} onSave={saveRegion} onCancel={onDrawnDone} />
         </section>
       ) : null}
 
@@ -203,7 +207,7 @@ export function ReaderNotes({
             {ids.length ? (
               <ul className="note-list">
                 {ids.map((id, i) =>
-                  notes[id] ? <NoteItem key={id} id={id} note={notes[id]} n={i + 1} selected={selected === id} onSelect={() => onSelect(id)} onPage={goTo} here /> : null,
+                  notes[id] ? <NoteItem key={id} id={id} note={notes[id]} n={i + 1} selected={selected === id} onSelect={() => onSelect(id)} onPage={goTo} here suggestSubjects={suggest} /> : null,
                 )}
               </ul>
             ) : null}
@@ -211,8 +215,9 @@ export function ReaderNotes({
               <NoteEditor
                 draftKey={`new:page:${comic.noteKey}:${p}`}
                 saveLabel="Save note"
-                onSave={(text, tags) => {
-                  const id = addAnnotation(pageAnchor(comic, p), text, tags, comic.label);
+                suggestSubjects={suggest}
+                onSave={(d) => {
+                  const id = addAnnotation(pageAnchor(comic, p), d.text, d.tags, comic.label, { subjects: d.subjects, quote: d.quote });
                   setWritingOn(null);
                   onSelect(id);
                   toast('Note saved');

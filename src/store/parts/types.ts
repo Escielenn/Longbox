@@ -3,7 +3,7 @@ import type { TagMatchResult } from '../../lib/autoMatch';
 import type { Library } from '../../lib/library';
 import type { NewListItem } from '../../lib/lists';
 import type { AnnotationPatch } from '../../lib/annotations';
-import type { AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
+import type { Annotation, AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
 import type { Backup } from '../../lib/backup';
 import type { DropboxBackup } from '../../lib/dropbox/backups';
 
@@ -171,12 +171,16 @@ export interface StoreActions {
   removeBookmark(fileId: string, page: number): void;
   setBookmarkNote(fileId: string, page: number, note: string): void;
   /** A new note. Returns its id. */
-  addAnnotation(anchor: AnnotationAnchor, text: string, tags?: string[], label?: string): string;
+  /** Write a note; returns its id. `extra` holds its subjects and quotation. */
+  addAnnotation(anchor: AnnotationAnchor, text: string, tags?: string[], label?: string, extra?: Pick<AnnotationPatch, 'subjects' | 'quote'>): string;
   /** Change a note's text, tags, or what it's attached to. */
-  updateAnnotation(id: string, patch: AnnotationPatch): void;
+  /** Change a note. `quiet` is for Longbox's own bookkeeping (a page's fingerprint): the note doesn't count as changed by you. */
+  updateAnnotation(id: string, patch: AnnotationPatch, opts?: { quiet?: boolean }): void;
   /** Delete a note; it stays as a tombstone so the deletion syncs, and restoreAnnotation brings it back. */
   deleteAnnotation(id: string): void;
   restoreAnnotation(id: string): void;
+  /** Put notes read from an export in, as planned by planImport (already merged with the ones here). */
+  importAnnotations(notes: Record<string, Annotation>): void;
   /** A new reading list, empty or with these issues. Returns its id. */
   createList(name: string, items?: NewListItem[], source?: string): string;
   renameList(id: string, name: string): void;

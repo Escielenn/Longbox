@@ -6,9 +6,11 @@
 import { useMemo, useState } from 'react';
 import { NoteItem, useAnnotationIndex, useNotesEnabled } from '../components/Annotations';
 import { openIssueSheet } from '../components/IssueSheet';
+import { NoteAbout } from '../components/NoteAbout';
+import { NotesImport } from '../components/NotesImport';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { toast } from '../components/Toast';
-import { noteMatches, notePage } from '../lib/annotations';
+import { noteMatches, notePage, noteQuote } from '../lib/annotations';
 import { printNotebook } from '../components/PrintNotebook';
 import { citationGaps, citedWorks, comicsByNoteKey, describePlace, exportEntries, notesToJson, notesToMarkdown, type PlaceInfo } from '../lib/annotationExport';
 import { cropBytes } from '../lib/annotationImages';
@@ -22,7 +24,7 @@ import { APP_VERSION } from '../lib/version';
 import { navigate, routeHref } from '../router';
 import { useStore } from '../store/store';
 
-type Kind = 'all' | 'issue' | 'page' | 'series';
+type Kind = 'all' | 'issue' | 'page' | 'series' | 'character' | 'quote';
 type Format = 'zip' | 'pdf' | 'md' | 'json' | 'bibtex' | 'biblatex' | 'csl' | 'ris';
 
 /** Open the card of the issue (or the series page) whose details a citation is missing, to fill them in. */
@@ -33,41 +35,6 @@ function openPlace(place: PlaceInfo) {
   else if (place.series) navigate({ name: 'seriesDetail', key: place.series.key });
 }
 
-/** What a note is about, as a link: the issue card, or the series page. */
-export function NoteAbout({ place }: { place: PlaceInfo }) {
-  if (place.kind === 'series') {
-    return (
-      <p className="note-about">
-        <span className="note-about-kind">Series</span>
-        {place.series ? <a href={routeHref({ name: 'seriesDetail', key: place.series.key })}>{place.label}</a> : <span>{place.label}</span>}
-      </p>
-    );
-  }
-  const series = place.series;
-  const open = place.comic
-    ? () => openIssueSheet({ kind: 'comic', id: place.comic!.id })
-    : series && place.issueKey
-      ? () => openIssueSheet({ kind: 'gap', seriesKey: series.key, cellKey: place.issueKey!, label: place.issueKey!.startsWith('@') ? '' : place.issueKey! })
-      : null;
-  return (
-    <p className="note-about">
-      <span className="note-about-kind">Issue</span>
-      {open ? (
-        <button type="button" className="link-button" onClick={open}>
-          {place.label}
-        </button>
-      ) : (
-        <span>{place.label}</span>
-      )}
-      {series ? (
-        <a className="muted" href={routeHref({ name: 'seriesDetail', key: series.key })}>
-          {series.name}
-        </a>
-      ) : null}
-    </p>
-  );
-}
-
 export function NotesView({ tag }: { tag: string | null }) {
   const on = useNotesEnabled();
   const index = useAnnotationIndex();
@@ -75,6 +42,7 @@ export function NotesView({ tag }: { tag: string | null }) {
   const [q, setQ] = useState('');
   const [seriesKey, setSeriesKey] = useState('');
   const [kind, setKind] = useState<Kind>('all');
+  const [subject, setSubject] = useState('');
   const [busy, setBusy] = useState<Format | null>(null);
   const style = useStore((s) => (s.state.settings.citationStyle === 'chicago' ? 'chicago' : 'mla'));
 
@@ -83,7 +51,7 @@ export function NotesView({ tag }: { tag: string | null }) {
 
   const seriesOptions = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const e of entries) if (!seen.has(e.place.seriesKey)) seen.set(e.place.seriesKey, e.info.series?.name ?? e.info.label);
+    for (const e of entries) if (e.place.seriesKey && !seen.has(e.place.seriesKey)) seen.set(e.place.seriesKey, e.info.series?.name ?? e.info.label);
     return [...seen.entries()].sort((a, b) => naturalCompare(a[1], b[1]));
   }, [entries]);
 
@@ -91,10 +59,11 @@ export function NotesView({ tag }: { tag: string | null }) {
     return entries.filter((e) => {
       if (tag && !(e.note.tags ?? []).includes(tag)) return false;
       if (seriesKey && e.place.seriesKey !== seriesKey) return false;
-      if (kind === 'page' ? notePage(e.note) == null : kind !== 'all' && e.info.kind !== kind) return false;
+      if (kind === 'page' ? notePage(e.note) == null : kind === 'quote' ? !noteQuote(e.note) : kind !== 'all' && e.info.kind !== kind) return false;
+      if (subject && !(index.bySubject.get(subject) ?? []).includes(e.id)) return false;
       return !q.trim() || noteMatches(e.note, e.info.label, q);
     });
-  }, [entries, q, tag, seriesKey, kind]);
+  }, [entries, q, tag, seriesKey, kind, subject, index]);
 
   const gaps = useMemo(
     () =>
@@ -172,12 +141,13 @@ export function NotesView({ tag }: { tag: string | null }) {
     }
   };
 
-  const filtered = !!(q.trim() || tag || seriesKey || kind !== 'all');
+  const filtered = !!(q.trim() || tag || seriesKey || kind !== 'all' || subject);
 
 
   return (
     <div className="page page-notes">
       <PageHeader title="Notes">
+        <NotesImport />
         <a className="button button-quiet" href={routeHref({ name: 'bookmarks' })}>
           Bookmarks
         </a>
@@ -197,11 +167,23 @@ export function NotesView({ tag }: { tag: string | null }) {
                 ))}
               </select>
               <select className="select" value={kind} onChange={(e) => setKind(e.target.value as Kind)} aria-label="Notes on">
-                <option value="all">Issues and series</option>
+                <option value="all">Everything</option>
                 <option value="issue">Notes on issues</option>
                 <option value="page">Notes on pages</option>
                 <option value="series">Notes on series</option>
+                <option value="character">Notes on characters</option>
+                <option value="quote">Notes with a quotation</option>
               </select>
+              {index.subjects.length ? (
+                <select className="select" value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="About">
+                  <option value="">About anyone or anything</option>
+                  {index.subjects.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.subject.name} ({x.count.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <select className="select" value={tag ?? ''} onChange={(e) => navigate(e.target.value ? { name: 'notes', tag: e.target.value } : { name: 'notes' })} aria-label="Tag">
                 <option value="">Every tag</option>
                 {index.tags.map((t) => (
