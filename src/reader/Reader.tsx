@@ -21,6 +21,7 @@ import { useReaderKeyboard, type ReaderPanel } from './parts/useReaderKeyboard';
 import { cancelPrefetches, prefetchComic } from './prefetch';
 import { ReaderKeys } from './parts/ReaderKeys';
 import { NoteLayer } from './parts/NoteLayer';
+import { NoteRelocationBar, useNoteRelocation } from './parts/NoteRelocation';
 import { ReaderNotes, useIssueBoxes, type DrawnRegion } from './parts/ReaderNotes';
 import type { NoteRect } from '../lib/types';
 import { useComicArchive } from './useComicArchive';
@@ -80,6 +81,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const [drawn, setDrawn] = useState<DrawnRegion | null>(null);
   const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const issueNotes = useIssueBoxes(comic);
+  const relocation = useNoteRelocation(comic, status.phase === 'ready', pageCount, pages, requestPage);
   const spreadRef = useRef<HTMLDivElement>(null);
 
   // Focus goes into the reader when it opens (the page behind it is inert) and back to
@@ -493,6 +495,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
           onClose={() => setPanel(null)}
         />
       ) : null}
+
+      {ready && notesOn && !drawing ? <NoteRelocationBar pending={relocation.pending} resolve={relocation.resolve} goTo={goTo} /> : null}
 
       {drawing ? (
         <div className="reader-goto reader-drawing" role="status">

@@ -9,7 +9,8 @@ import { createRoot } from 'react-dom/client';
 import { citationGaps, notePosition, placeKey, type ExportEntry } from '../lib/annotationExport';
 import { cropUrl } from '../lib/annotationImages';
 import { citation, STYLE_NAMES, type CitationStyle } from '../lib/cite';
-import { NoteText } from './Annotations';
+import { noteQuote, noteSubjects } from '../lib/annotations';
+import { NoteQuote, NoteText } from './Annotations';
 
 interface Group {
   key: string;
@@ -58,7 +59,7 @@ export function Notebook({ entries, style, images, now }: { entries: ExportEntry
             const place = p.entries[0].place;
             return (
               <section key={p.key} className="notebook-place">
-                <h3>{place.kind === 'series' ? 'The series' : place.label}</h3>
+                <h3>{place.kind === 'series' ? 'The series' : place.kind === 'character' ? 'The character' : place.label}</h3>
                 {place.cite ? (
                   <div className="notebook-cite">
                     <NoteText text={citation(place.cite, style)} />
@@ -78,7 +79,9 @@ export function Notebook({ entries, style, images, now }: { entries: ExportEntry
                         </p>
                       ) : null}
                       {img ? <img className="notebook-crop" src={img} alt="" /> : null}
-                      <NoteText text={e.note.text.trim() || '(empty note)'} />
+                      <NoteQuote note={e.note} />
+                      {e.note.text.trim() || !noteQuote(e.note) ? <NoteText text={e.note.text.trim() || '(empty note)'} /> : null}
+                      {noteSubjects(e.note).length ? <p className="notebook-meta">About {noteSubjects(e.note).map((x) => x.name).join(', ')}</p> : null}
                       <p className="notebook-meta">
                         Written {longDate(e.note.createdAt)}
                         {e.note.tags?.length ? ` · ${e.note.tags.map((t) => `#${t}`).join(' ')}` : ''}

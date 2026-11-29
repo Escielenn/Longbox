@@ -6959,3 +6959,102 @@ button.tag-chip:hover {
 .archived-banner p {
   margin: 0;
 }
+
+/* ---------- Notes: quotations and subjects ---------- */
+
+.note-quote {
+  margin: 6px 0 8px;
+  padding: 6px 0 6px 12px;
+  border-left: 3px solid var(--margin-red);
+  font-family: var(--font-display);
+  font-size: 1.05em;
+  line-height: 1.45;
+}
+
+.note-subjects {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+}
+
+.note-quote-field textarea {
+  font-family: var(--font-display);
+}
+
+.note-subjects-field {
+  display: grid;
+  gap: 6px;
+}
+
+.subject-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subject-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  font-size: 13px;
+}
+
+.subject-kind {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+
+.subject-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* ---------- Notes: importing ---------- */
+
+.notes-import {
+  flex-basis: 100%;
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+}
+
+.notes-import p {
+  margin: 0 0 8px;
+}
+
+.notes-import-error {
+  color: var(--margin-red);
+}
+
+/* ---------- Reader: notes on a replaced file ---------- */
+
+.reader-relocate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: min(680px, calc(100vw - 32px));
+  pointer-events: auto;
+}
+
+.reader-relocate .button {
+  --card: #1a1e28;
+  --ink: #ece8dc;
+  min-height: 32px;
+}

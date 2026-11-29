@@ -3,7 +3,7 @@ import { NoteItem, useAnnotationIndex, useNotesEnabled } from '../components/Ann
 import { IssueTile } from '../components/IssueTile';
 import { noteMatches } from '../lib/annotations';
 import { comicsByNoteKey, describePlace } from '../lib/annotationExport';
-import { NoteAbout } from './NotesView';
+import { NoteAbout } from '../components/NoteAbout';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState, PageHeader } from '../components/Shell';
 import { plural } from '../lib/format';

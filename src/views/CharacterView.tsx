@@ -3,6 +3,7 @@ import { Icon } from '../components/Icon';
 import { IssueTile } from '../components/IssueTile';
 import { SeriesCard } from '../components/SeriesCard';
 import { EmptyState } from '../components/Shell';
+import { SubjectNotes } from '../components/SubjectNotes';
 import { plural, seriesTitle } from '../lib/format';
 import { compareComics, type Comic } from '../lib/library';
 import { naturalCompare } from '../lib/naturalSort';
@@ -68,6 +69,7 @@ export function CharacterView({ characterKey }: { characterKey: string }) {
           {entry.series.length ? <span>In {plural(entry.series.length, 'matched series', 'matched series')} per ComicVine</span> : null}
         </p>
       </header>
+      <SubjectNotes subject={{ kind: 'character', key: entry.key, name: entry.name }} writable />
       {storylines.length ? (
         <section aria-label="Storylines">
           <div className="section-head">

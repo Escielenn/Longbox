@@ -26,6 +26,18 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.6',
+    date: '2026-11-29',
+    changes: [
+      "Say who or what a note is about: under Say who or what it’s about, pick the issue’s characters, creators and storylines, or type any name in your library (or any name at all). The note shows them as links.",
+      "Character pages have notes of their own: Add a note on a character from their page. Character, creator and storyline pages list every note about them, and the Notes page can show only the notes about one of them, only notes on characters, or only notes with a quotation.",
+      "A quotation field for the exact words from a balloon or caption, kept apart from what you write about them. Exports give it as a block quotation, and search finds it.",
+      "When a comic’s file is replaced by another scan, Longbox checks that each page note still points at the right page. If a page seems to have moved (a scan with an extra ad, say) or can’t be found, a bar in the reader asks whether to move the note, keep it where it is, or look at the page first.",
+      "Import notes, on the Notes page: choose a Longbox notes export (JSON, or the ZIP with its images). It shows what’s new before anything changes, and a note changed both here and in the file keeps both versions.",
+      "Following a link out of an issue card (a character, a storyline, a note’s subject) now closes the card.",
+    ],
+  },
+  {
     version: '1.7.0-beta.5',
     date: '2026-11-28',
     changes: [

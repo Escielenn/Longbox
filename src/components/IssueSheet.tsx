@@ -29,6 +29,7 @@ import { dropboxWebUrl } from './IssueTile';
 import { Modal } from './Modal';
 import { PrintCopiesDialog } from './PrintCopiesDialog';
 import { toast } from './Toast';
+import { issueSubjects } from '../lib/subjects';
 
 export type SheetTarget = { kind: 'comic'; id: string } | { kind: 'gap'; seriesKey: string; cellKey: string; label: string };
 
@@ -358,6 +359,15 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
   const shown = comic ?? gapComic;
   const coverIssue = useCoverProblem(shown?.file.hash);
   const noteIndex = useAnnotationIndex();
+  // Any link in the card (a note's "About" line, say) takes you elsewhere: the card goes with it.
+  // Added once: a listener swapped while the hashchange is being handled would miss it.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const leave = () => closeRef.current();
+    window.addEventListener('hashchange', leave);
+    return () => window.removeEventListener('hashchange', leave);
+  }, []);
 
   if (!series || (target.kind === 'comic' && !comic)) return null;
 
@@ -476,6 +486,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
         anchor={shown ? { kind: 'issue', key: shown.noteKey, f: shown.id, h: shown.file.hash } : { kind: 'issue', key: noteTarget.key }}
         label={shown ? shown.label : `${series.name} #${target.kind === 'gap' ? target.label : ''}`}
         ids={noteIndex.byIssue.get(shown ? shown.noteKey : noteTarget.key) ?? []}
+        suggestSubjects={shown ? issueSubjects(library, shown) : undefined}
       />
 
       {shown ? (

@@ -1248,11 +1248,75 @@ def main():
             bm.fill("Check the map")
             bm.press("Enter")
 
+            # Who a note is about, and the words quoted: on the issue card, then on the character's page.
+            page.goto(BASE + "#/series")
+            page.locator(".series-card", has_text="Saga").click()
+            page.get_by_role("button", name="No. 1: rating, print copy and bookmarks").click()
+            sheet = page.get_by_role("dialog", name="Saga No. 1")
+            sheet.get_by_role("button", name="Add a note").click()
+            sheet.get_by_role("button", name="Add a quotation").click()
+            sheet.get_by_label("Quotation: the exact words from a balloon or caption").fill("This is how an idea becomes real.")
+            sheet.get_by_label("Note", exact=True).fill("Hazel names the series' theme.")
+            sheet.get_by_role("button", name="Say who or what it’s about").click()
+            sheet.locator(".note-tag-suggestions").get_by_role("button", name=re.compile("^Hazel")).click()
+            expect(sheet.get_by_role("list", name="This note is about")).to_contain_text("Hazel")
+            sheet.get_by_label("About (characters, creators, storylines, series)").fill("Vaugh")
+            sheet.locator(".note-tag-suggestions").get_by_role("button", name=re.compile("^Brian K. Vaughan")).click()
+            sheet.get_by_role("button", name="Save note").click()
+            item = sheet.locator(".note-item", has_text="Hazel names")
+            expect(item.locator(".note-quote")).to_contain_text("This is how an idea becomes real.")
+            expect(item.locator(".note-subjects")).to_contain_text("Brian K. Vaughan")
+            r.shot(page, "25h-note-subjects")
+            item.locator(".note-subjects").get_by_role("link", name="Hazel").click()
+            about_hazel = page.get_by_role("region", name="Notes about Hazel")
+            expect(about_hazel.locator(".note-item")).to_have_count(1)
+            expect(about_hazel.locator(".note-about")).to_contain_text("Saga #1")
+            about_hazel.get_by_role("button", name="Add a note on Hazel").click()
+            about_hazel.get_by_label("Note", exact=True).fill("Narrates from adulthood; never seen as an adult on the page.")
+            about_hazel.get_by_role("button", name="Save note").click()
+            expect(about_hazel.locator(".note-item")).to_have_count(2)
+            r.shot(page, "25i-character-notes", full=True)
+
+            page.goto(BASE + "#/notes")
+            page.get_by_label("About", exact=True).select_option("character:hazel")
+            expect(page.locator(".note-item")).to_have_count(2)
+            page.get_by_label("About", exact=True).select_option("")
+            page.get_by_label("Notes on", exact=True).select_option("character")
+            expect(page.locator(".note-item")).to_have_count(1)
+            page.get_by_label("Notes on", exact=True).select_option("quote")
+            expect(page.locator(".note-item")).to_have_count(1)
+            page.get_by_label("Notes on", exact=True).select_option("all")
+
+            # Import: the JSON export back in, with one note changed in the file. The file
+            # carries no history, so that note keeps both versions rather than guessing.
+            with page.expect_download() as dl3:
+                page.get_by_role("button", name="JSON", exact=True).click()
+            data = json.load(open(dl3.value.path(), encoding="utf-8"))
+            changed = next(n for n in data["notes"] if n["text"].startswith("Narrates from adulthood"))
+            assert changed.get("noteLabel") == "Hazel", changed
+            quoted = next(n for n in data["notes"] if n["text"].startswith("Hazel names"))
+            assert quoted["quote"] == "This is how an idea becomes real." and [x["name"] for x in quoted["subjects"]] == ["Hazel", "Brian K. Vaughan"], quoted
+            changed["text"] = "Narrates from adulthood, looking back."
+            changed["updatedAt"] = "2099-01-01T00:00:00.000Z"
+            import_path = os.path.join(os.path.dirname(dl3.value.path()), "notes-to-import.json")
+            with open(import_path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            page.get_by_label("Notes export to import").set_input_files(import_path)
+            dialog = page.get_by_role("dialog", name="Import notes")
+            expect(dialog).to_contain_text("1 changed both here and in the file (both versions kept), 6 already here")
+            dialog.get_by_role("button", name="Import 1 note").click()
+            expect(page.locator(".toast")).to_contain_text("Imported 1 note")
+            expect(page.locator(".note-item", has_text="looking back")).to_have_count(1)
+            expect(page.locator(".note-item", has_text="never seen as an adult")).to_have_count(1)
+            page.get_by_label("Notes export to import").set_input_files(import_path)
+            expect(page.get_by_role("dialog", name="Import notes")).to_contain_text("already here")
+            expect(page.get_by_role("dialog", name="Import notes").get_by_role("button", name="Nothing to import")).to_be_disabled()
+
             # Off: everything about notes is hidden, and nothing is lost.
             page.goto(BASE + "#/settings")
             section = page.locator(".settings-section", has_text="Notes and marginalia")
             section.get_by_role("radio", name="Off").click()
-            expect(section).to_contain_text("Your 5 notes stay saved")
+            expect(section).to_contain_text("Your 8 notes stay saved")
             page.goto(BASE + "#/series")
             expect(page.locator(".notes-mark")).to_have_count(0)
             page.locator(".series-card", has_text="Saga").click()
