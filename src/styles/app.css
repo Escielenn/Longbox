@@ -6980,6 +6980,11 @@ button.tag-chip:hover {
   font-family: var(--font-display);
 }
 
+.note-quote-status {
+  margin: -4px 0 0;
+  font-size: 13.5px;
+}
+
 .note-subjects-field {
   display: grid;
   gap: 6px;

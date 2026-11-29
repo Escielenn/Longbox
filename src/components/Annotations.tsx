@@ -335,6 +335,8 @@ export function NoteEditor({
   initialQuote = '',
   suggestSubjects = [],
   focusQuote = false,
+  quoteFill,
+  quoteStatus,
   saveLabel,
   onSave,
   onCancel,
@@ -349,6 +351,10 @@ export function NoteEditor({
   suggestSubjects?: NoteSubject[];
   /** Open on the quotation (a box drawn around a balloon to quote). */
   focusQuote?: boolean;
+  /** Words read from the balloon: they fill the quotation when they arrive, unless something's been typed there. */
+  quoteFill?: string;
+  /** Said under the quotation (while the balloon is being read, and after). */
+  quoteStatus?: ReactNode;
   saveLabel: string;
   onSave(draft: NoteDraft): void;
   onCancel(): void;
@@ -382,6 +388,15 @@ export function NoteEditor({
   };
 
   const quoteBox = useRef<HTMLTextAreaElement>(null);
+  const quoteTyped = useRef(false);
+  useEffect(() => {
+    if (!quoteFill || quoteTyped.current) return;
+    setQuote((q) => (q.trim() ? q : quoteFill));
+    requestAnimationFrame(() => {
+      const el = quoteBox.current;
+      if (el && document.activeElement === el) el.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, [quoteFill]);
   useEffect(() => {
     const el = focusQuote ? (quoteBox.current ?? box.current) : box.current;
     if (!el) return;
@@ -430,8 +445,23 @@ export function NoteEditor({
       {showQuote ? (
         <label className="field note-quote-field">
           <span>Quotation: the exact words from a balloon or caption</span>
-          <textarea ref={quoteBox} className="input note-quote-input" value={quote} rows={Math.min(6, Math.max(2, quote.split('\n').length))} onChange={(e) => setQuote(e.target.value)} onKeyDown={keys} />
+          <textarea
+            ref={quoteBox}
+            className="input note-quote-input"
+            value={quote}
+            rows={Math.min(6, Math.max(2, quote.split('\n').length, Math.ceil(quote.length / 48)))}
+            onChange={(e) => {
+              quoteTyped.current = true;
+              setQuote(e.target.value);
+            }}
+            onKeyDown={keys}
+          />
         </label>
+      ) : null}
+      {showQuote && quoteStatus ? (
+        <p className="note-quote-status muted" role="status">
+          {quoteStatus}
+        </p>
       ) : null}
       <label className="visually-hidden" htmlFor={`${id}-text`}>
         Note
