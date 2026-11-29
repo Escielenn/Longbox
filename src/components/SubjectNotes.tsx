@@ -6,7 +6,9 @@
  */
 import { useMemo, useState } from 'react';
 import { characterAnchor, subjectId } from '../lib/annotations';
-import { comicsByNoteKey, describePlace } from '../lib/annotationExport';
+import { comicsByNoteKey, describePlace, exportEntries } from '../lib/annotationExport';
+import { notesAbout } from '../lib/noteLinks';
+import { exportNotes, type ExportFormat } from './notesExportRun';
 import type { NoteSubject } from '../lib/types';
 import { useStore } from '../store/store';
 import { NoteEditor, NoteItem, useAnnotationIndex, useNotesEnabled } from './Annotations';
@@ -23,7 +25,9 @@ export function SubjectNotes({ subject, writable = false }: { subject: NoteSubje
   const anchor = useMemo(() => characterAnchor(subject.key), [subject.key]);
   const draftKey = `new:character:${subject.key}`;
   const [writing, setWriting] = useState(false);
-  const ids = index.bySubject.get(subjectId(subject)) ?? [];
+  const ids = useMemo(() => notesAbout(index, library, subjectId(subject)), [index, library, subject]);
+  const style = useStore((s) => (s.state.settings.citationStyle === 'chicago' ? 'chicago' : 'mla'));
+  const [busy, setBusy] = useState<ExportFormat | null>(null);
   const byKey = useMemo(() => comicsByNoteKey(library), [library]);
   const entries = useMemo(() => {
     const places = new Map(index.all.map((e) => [e.id, e]));
@@ -45,13 +49,43 @@ export function SubjectNotes({ subject, writable = false }: { subject: NoteSubje
         ) : null}
       </div>
       {entries.length ? (
+        <div className="button-row notes-chapter-export">
+          <span className="muted">Export these as a chapter on {subject.name}:</span>
+          {(
+            [
+              ['zip', 'Markdown and images (ZIP)'],
+              ['pdf', 'PDF notebook'],
+              ['md', 'Markdown'],
+            ] as const
+          ).map(([f, label]) => (
+            <button
+              key={f}
+              type="button"
+              className="button button-small"
+              disabled={!!busy}
+              aria-busy={busy === f || undefined}
+              onClick={async () => {
+                setBusy(f);
+                try {
+                  await exportNotes(exportEntries(ids, index, library), f, style, `Notes on ${subject.name}`);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === f ? (f === 'pdf' ? 'Laying out…' : 'Exporting…') : label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {entries.length ? (
         <ul className="note-list">
           {entries.map((e) => (notes[e.id] ? <NoteItem key={e.id} id={e.id} note={notes[e.id]} about={own(e.info.characterKey) ? undefined : <NoteAbout place={e.info} />} /> : null))}
         </ul>
       ) : !writing ? (
         <p className="muted">
           No notes about {subject.name} yet.{' '}
-          {writable ? 'Write one here, or name them' : 'Name them'} under “Say who or what it’s about” when you write a note on an issue, a page or a series, and it’s listed here too.
+          {writable ? 'Write one here, or name them' : 'Name them'} under “Say who or what it’s about” when you write a note on an issue, a page or a series (or link to them with [[{subject.name}]]), and it’s listed here too.
         </p>
       ) : null}
       {writable ? (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Expandable } from '../components/About';
 import { NotesSection, useAnnotationIndex, useNotesEnabled } from '../components/Annotations';
+import { LinkedNotes } from '../components/LinkedNotes';
 import { Stars } from '../components/Collection';
 import { Cover } from '../components/Cover';
 import { EditRunDialog } from '../components/EditRunDialog';
@@ -259,6 +260,16 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
 
   const action = primaryAction(series);
   const run = series.run;
+  // Every issue of the run and every one you have, in order, for a note on several of them.
+  const runIssues = (() => {
+    const out = new Map<string, { key: string; label: string; value: number }>();
+    for (const c of run.cells) out.set(c.key, { key: c.key, label: `No. ${c.label}`, value: c.value });
+    for (const c of series.comics) {
+      const k = c.noteKey.slice(c.noteKey.indexOf('#') + 1);
+      if (c.number && !out.has(k)) out.set(k, { key: k, label: issueLabel(c), value: c.numberValue ?? Number.MAX_SAFE_INTEGER });
+    }
+    return [...out.values()].sort((a, b) => a.value - b.value);
+  })();
   const years = yearsLabel(series);
   const unreadIds = series.comics.filter((c) => c.status !== 'read').map((c) => c.id);
   const folder = series.cover.file.path.slice(0, series.cover.file.path.lastIndexOf('/'));
@@ -543,7 +554,8 @@ export function SeriesView({ seriesKey }: { seriesKey: string }) {
         </section>
       ) : null}
 
-      <NotesSection page anchor={{ kind: 'series', key: series.key }} label={series.name} ids={noteIndex.bySeries.get(series.key) ?? []} />
+      <NotesSection page anchor={{ kind: 'series', key: series.key }} label={series.name} ids={noteIndex.bySeries.get(series.key) ?? []} runIssues={runIssues} />
+      <LinkedNotes page targetId={`series:${series.key}`} exclude={noteIndex.bySeries.get(series.key)} />
 
       {run.cells.length ? (
         <section className="run-panel" aria-label="Checklist">

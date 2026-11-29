@@ -2,7 +2,7 @@
  * Where a note is, in words, and notes exported as Markdown or JSON with a
  * citation for each issue or series they're about.
  */
-import { notePage, noteQuote, noteRect, noteSubjects, type AnnotationIndex, type AnnotationPlace } from './annotations';
+import { notePage, noteQuote, noteRect, noteSubjects, type AnnotationIndex, type AnnotationPlace, runWords } from './annotations';
 import { CROP_DIR } from './annotationImages';
 import type { CitedWork } from './bibliography';
 import { citation, citeComic, citeMissingIssue, citePage, citeSeries, missingFields, mlaCitation, pageInStyle, STYLE_NAMES, withPage, type CitationStyle, type CiteFields } from './cite';
@@ -25,8 +25,8 @@ export function noteKeysByFile(library: Library): Map<string, string> {
 }
 
 export interface PlaceInfo {
-  kind: 'issue' | 'series' | 'character';
-  /** "Saga #54", or the series' name. */
+  kind: 'issue' | 'series' | 'character' | 'run';
+  /** "Saga #54", "Saga #1–#6", or the series' name. */
   label: string;
   series: Series | null;
   comic: Comic | null;
@@ -35,6 +35,13 @@ export interface PlaceInfo {
   cite: CiteFields | null;
   /** The character, for a note on a character. */
   characterKey?: string;
+  /** The issue keys, for a note on a run of issues. */
+  run?: string[];
+}
+
+/** "#1", or the label of an issue key that isn't a number. */
+export function issueKeyWords(key: string): string {
+  return key.startsWith('@') ? key.slice(1) : `#${key}`;
 }
 
 /** The issue part of an issue note key. */
@@ -50,6 +57,10 @@ export function describePlace(note: Annotation, place: AnnotationPlace, library:
     return { kind: 'character', label: ch?.name ?? note.label ?? place.characterKey, series: null, comic: null, issueKey: null, cite: null, characterKey: place.characterKey };
   }
   const series = library.seriesByKey.get(place.seriesKey) ?? null;
+  if (place.run) {
+    const name = series?.name ?? note.label?.replace(/ #.*$/, '') ?? 'A series no longer in your library';
+    return { kind: 'run', label: `${name} ${runWords(place.run.map(issueKeyWords))}`, series, comic: null, issueKey: null, cite: series ? citeSeries(series) : null, run: place.run };
+  }
   if (!place.issueKey) {
     return { kind: 'series', label: series?.name ?? note.label ?? 'A series no longer in your library', series, comic: null, issueKey: null, cite: series ? citeSeries(series) : null };
   }
@@ -74,6 +85,7 @@ export function exportEntries(ids: Iterable<string>, index: AnnotationIndex, lib
   const entries = index.all.filter((e) => wanted.has(e.id)).map((e) => ({ id: e.id, note: e.note, place: describePlace(e.note, e.place, library, byKey) }));
   const seriesName = (e: ExportEntry) => e.place.series?.name ?? e.place.label;
   const issueOrder = (e: ExportEntry): number => {
+    if (e.place.kind === 'run') return -1e8 + (Number.parseFloat(e.place.run?.[0] ?? '') || 0);
     if (e.place.kind !== 'issue') return -1e9;
     const n = e.place.comic?.numberValue ?? Number.parseFloat(e.place.issueKey ?? '');
     return Number.isFinite(n) ? n : 1e9;
@@ -101,6 +113,7 @@ export function notePosition(e: ExportEntry): { filePage: number; printed: numbe
 /** The place key a note's issue or series goes under in an export. */
 export function placeKey(e: ExportEntry): string {
   if (e.place.kind === 'character') return `character:${e.place.characterKey}`;
+  if (e.place.kind === 'run') return `run:${e.place.series?.key ?? e.place.label}:${(e.place.run ?? []).join(',')}`;
   return e.place.kind === 'series' ? `series:${e.place.series?.key ?? e.place.label}` : `issue:${e.place.comic?.noteKey ?? `${e.place.series?.key ?? ''}#${e.place.issueKey ?? e.place.label}`}`;
 }
 
@@ -154,6 +167,8 @@ export interface MarkdownOptions {
   /** Where each box's image is: its path in Dropbox (the default), or in an images folder next to the file (the ZIP export), for the notes whose image is in it. */
   images?: { kind: 'dropbox' } | { kind: 'folder'; have: Set<string> };
   now?: number;
+  /** The heading, for a chapter of notes ("Notes on Hazel"); "Notes from Longbox" by default. */
+  title?: string;
 }
 
 /** A YAML string, quoted. */
@@ -167,8 +182,9 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
   const now = opts.now ?? Date.now();
   const images = opts.images ?? { kind: 'dropbox' };
   const lines: string[] = [];
-  lines.push('---', 'title: "Notes from Longbox"', `exported: ${new Date(now).toISOString()}`, `notes: ${entries.length}`, `citation_style: ${STYLE_NAMES[style]}`, '---', '');
-  lines.push('# Notes from Longbox', '', `Exported ${longDate(now)}. ${entries.length} ${entries.length === 1 ? 'note' : 'notes'}.`, '');
+  const title = opts.title?.trim() || 'Notes from Longbox';
+  lines.push('---', `title: ${yaml(title)}`, `exported: ${new Date(now).toISOString()}`, `notes: ${entries.length}`, `citation_style: ${STYLE_NAMES[style]}`, '---', '');
+  lines.push(`# ${title}`, '', `Exported ${longDate(now)}. ${entries.length} ${entries.length === 1 ? 'note' : 'notes'}.`, '');
   let series: string | null = null;
   let place: string | null = null;
   for (const e of entries) {
@@ -181,7 +197,7 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
     const pKey = placeKey(e);
     if (pKey !== place) {
       place = pKey;
-      lines.push(`### ${e.place.kind === 'series' ? 'The series' : e.place.kind === 'character' ? 'The character' : plain(e.place.label)}`, '');
+      lines.push(`### ${e.place.kind === 'series' ? 'The series' : e.place.kind === 'character' ? 'The character' : e.place.kind === 'run' ? `Issues ${plain(runWords((e.place.run ?? []).map(issueKeyWords)))}` : plain(e.place.label)}`, '');
       if (e.place.cite) {
         lines.push(`> ${citation(e.place.cite, style)}`, '');
         const missing = missingFields(e.place.cite);
@@ -191,6 +207,7 @@ export function notesToMarkdown(entries: ExportEntry[], opts: MarkdownOptions = 
     const pos = notePosition(e);
     const head = e.place.kind === 'character' ? [`character: ${yaml(e.place.label)}`] : [`series: ${yaml(e.place.series?.name ?? e.place.label)}`];
     if (e.place.kind === 'issue') head.push(`issue: ${yaml(e.place.label)}`);
+    if (e.place.kind === 'run') head.push(`issues: ${yaml(e.place.label)}`);
     if (pos) head.push(`page: ${yaml(pos.cite)}`, `file_page: ${pos.filePage}`);
     const subjects = noteSubjects(e.note);
     if (subjects.length) head.push(`subjects: [${subjects.map((x) => yaml(x.name)).join(', ')}]`);
@@ -230,6 +247,7 @@ export function notesToJson(entries: ExportEntry[], app: string, now = Date.now(
       notes: entries.map((e) => ({
         id: e.id,
         about: e.place.kind,
+        ...(e.place.run ? { issues: e.place.run } : {}),
         label: e.place.label,
         series: e.place.series?.name ?? null,
         issue: e.place.comic?.number ?? (e.place.issueKey && !e.place.issueKey.startsWith('@') ? e.place.issueKey : null),

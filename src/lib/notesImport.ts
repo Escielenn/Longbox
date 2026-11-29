@@ -6,7 +6,7 @@
  * the file that isn't a note Longbox can read is skipped, never trusted.
  */
 import { strFromU8, unzipSync } from 'fflate';
-import { cleanRect, cleanSubjects, cleanTags, isAnnotation, MAX_NOTE_LENGTH, MAX_QUOTE_LENGTH, mergeAnnotation } from './annotations';
+import { cleanRect, cleanSubjects, cleanTags, isAnnotation, MAX_NOTE_LENGTH, MAX_QUOTE_LENGTH, mergeAnnotation, noteRun, runAnchor } from './annotations';
 import { NOTES_FORMAT } from './annotationExport';
 import { cleanFingerprint } from './pageFingerprint';
 import type { Annotation, AnnotationAnchor } from './types';
@@ -34,7 +34,10 @@ function time(x: unknown): number | null {
 /** An anchor from the file, with only the fields Longbox knows, each checked. */
 function cleanAnchor(x: unknown): AnnotationAnchor | null {
   if (!isObject(x) || typeof x.key !== 'string' || !x.key || x.key.length > 500) return null;
-  if (x.kind === 'series') return { kind: 'series', key: x.key };
+  if (x.kind === 'series') {
+    const run = noteRun({ kind: 'series', key: x.key, issues: x.issues as string[] });
+    return run ? runAnchor(x.key, run) : { kind: 'series', key: x.key };
+  }
   if (x.kind !== 'issue') return null;
   const a: Extract<AnnotationAnchor, { kind: 'issue' }> = { kind: 'issue', key: x.key };
   if (typeof x.f === 'string' && x.f.length < 200) a.f = x.f;

@@ -30,6 +30,7 @@ import { Modal } from './Modal';
 import { PrintCopiesDialog } from './PrintCopiesDialog';
 import { toast } from './Toast';
 import { issueSubjects } from '../lib/subjects';
+import { LinkedNotes } from './LinkedNotes';
 
 export type SheetTarget = { kind: 'comic'; id: string } | { kind: 'gap'; seriesKey: string; cellKey: string; label: string };
 
@@ -488,6 +489,7 @@ export function IssueSheet({ target, onClose }: { target: SheetTarget; onClose: 
         ids={noteIndex.byIssue.get(shown ? shown.noteKey : noteTarget.key) ?? []}
         suggestSubjects={shown ? issueSubjects(library, shown) : undefined}
       />
+      <LinkedNotes targetId={`issue:${shown ? shown.noteKey : noteTarget.key}`} exclude={noteIndex.byIssue.get(shown ? shown.noteKey : noteTarget.key)} />
 
       {shown ? (
         <section className="sheet-bookmarks" aria-label="Bookmarks">

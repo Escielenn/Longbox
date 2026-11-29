@@ -179,6 +179,13 @@ As built (Phase 4): a note's `subjects` lists who or what it's about, each `{kin
 
 As built (Phase 5): each page or region note keeps a 64-bit difference hash of its page (`fp`, the page shrunk to 9 by 8 greys) and the file it was taken from (`h`). Notes written before this get one, quietly, the next time their page is on screen. Opening a comic whose file has changed compares each note's page: a match within 10 bits on the same page moves the note silently; otherwise the six pages either side are tried, nearest first, and a bar over the reader asks to move the note, keep it, or look at the page. Import takes the JSON export or the ZIP (with its images), shows what's new, newer, already here or changed on both sides, and merges note by note the way sync does. The export carries no edit history, so a note changed both here and in the file keeps both versions.
 
+**After the plan: five follow-ups** (built in 1.7.0 beta 7, picked by Jason)
+- Links between notes: `[[name]]` in a note's text links to the issue ("Saga #1", "Saga No. 1", "Saga (2012) #1"), series, character, creator or storyline of that name, resolved against the library each time it's shown (a name with no match stays as written). An issue's card, a series page and a subject's page list "Notes that link here". The editor offers names after `[[`. A subject's notes include the ones linking to it.
+- Saved views: `noteViews` in synced settings (the whole list merges as one setting, newest wins), each `{id, name, q?, seriesKey?, kind?, subject?, tag?}`.
+- Export by subject: the subject page exports its notes as a chapter (ZIP, PDF, Markdown) titled "Notes on <name>".
+- Notes on a run of issues: a series anchor with `issues: [issue keys]`. Indexed under the series and under each issue; a Longbox without runs shows it as a series note. Exports give it its own place ("Issues #1–#6", the series' citation).
+- Quick quotation: Q in the reader (or Quote a balloon) draws a box whose note opens on the quotation field. Longbox doesn't read the text from the image; you type the words.
+
 ## 9. Questions for you
 
 I have picked a default for each, so these do not block the start of Phase 1.

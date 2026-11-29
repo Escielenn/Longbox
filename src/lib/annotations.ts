@@ -255,6 +255,31 @@ export function anchorCharacter(anchor: AnnotationAnchor): string | null {
   return anchor.kind === 'series' && anchor.key.startsWith(CHARACTER_PREFIX) ? anchor.key.slice(CHARACTER_PREFIX.length) : null;
 }
 
+// --- Runs of issues ---------------------------------------------------------------
+
+/** The most issues one note can be on. */
+export const MAX_RUN = 200;
+
+/** The issues a note on a run is on (their issue keys, each once), or null for any other note. */
+export function noteRun(anchor: AnnotationAnchor): string[] | null {
+  if (anchor.kind !== 'series' || !Array.isArray(anchor.issues) || anchorCharacter(anchor)) return null;
+  const out: string[] = [];
+  for (const k of anchor.issues) if (typeof k === 'string' && k && !k.includes('#') && !out.includes(k)) out.push(k);
+  return out.length ? out.slice(0, MAX_RUN) : null;
+}
+
+/** The anchor for a note on these issues of a series (one issue alone is still a run of one). */
+export function runAnchor(seriesKey: string, issues: string[]): AnnotationAnchor {
+  return { kind: 'series', key: seriesKey, issues: [...new Set(issues)].slice(0, MAX_RUN) };
+}
+
+/** "#1–#6", "#3", or "#1, #3 and #4" when the issues aren't one after another in the list given. */
+export function runWords(labels: string[]): string {
+  if (!labels.length) return '';
+  if (labels.length === 1) return labels[0];
+  return `${labels[0]}–${labels[labels.length - 1]}`;
+}
+
 // --- Pages and boxes -------------------------------------------------------------
 
 /** The page a note is on (zero-based), or null for a note on a whole issue or series. Anything odd in a synced file counts as no page. */
@@ -319,15 +344,17 @@ export interface AnnotationPlace {
   seriesKey: string;
   /** The character, for a note on a character. */
   characterKey: string | null;
+  /** The issue keys, for a note on a run of issues. */
+  run?: string[];
 }
 
 /** Where notes are, for showing marks and lists without looking through all of them each time. */
 export interface AnnotationIndex {
   /** Live notes, newest first. */
   all: Array<{ id: string; note: Annotation; place: AnnotationPlace }>;
-  /** Issue notes by issue note key. */
+  /** Issue notes by issue note key, with the notes on runs that take the issue in. */
   byIssue: Map<string, string[]>;
-  /** Notes on the series itself, by series key. */
+  /** Notes on the series itself (and on runs of its issues), by series key. */
   bySeries: Map<string, string[]>;
   /** Every note in a series (its own and its issues'), by series key. */
   inSeries: Map<string, number>;
@@ -370,6 +397,11 @@ export function indexAnnotations(a: SyncedAnnotations, fileKeys: Map<string, str
     else {
       if (place.issueKey) byIssue.set(place.issueKey, [...(byIssue.get(place.issueKey) ?? []), id]);
       else bySeries.set(place.seriesKey, [...(bySeries.get(place.seriesKey) ?? []), id]);
+      // A note on a run is on each of its issues too.
+      for (const k of place.run ?? []) {
+        const key = `${place.seriesKey}#${k}`;
+        byIssue.set(key, [...(byIssue.get(key) ?? []), id]);
+      }
       inSeries.set(place.seriesKey, (inSeries.get(place.seriesKey) ?? 0) + 1);
     }
     for (const t of note.tags ?? []) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
@@ -397,7 +429,10 @@ export function seriesOfIssueKey(key: string): string {
 function placeOf(anchor: AnnotationAnchor, fileKeys: Map<string, string>): AnnotationPlace {
   const character = anchorCharacter(anchor);
   if (character) return { issueKey: null, seriesKey: '', characterKey: character };
-  if (anchor.kind === 'series') return { issueKey: null, seriesKey: anchor.key, characterKey: null };
+  if (anchor.kind === 'series') {
+    const run = noteRun(anchor);
+    return run ? { issueKey: null, seriesKey: anchor.key, characterKey: null, run } : { issueKey: null, seriesKey: anchor.key, characterKey: null };
+  }
   const key = (anchor.f && fileKeys.get(anchor.f)) || anchor.key;
   return { issueKey: key, seriesKey: seriesOfIssueKey(key), characterKey: null };
 }
