@@ -4,8 +4,13 @@ import { FolderPicker } from '../components/FolderPicker';
 import { Icon, Mark } from '../components/Icon';
 import { hasAccountSession } from '../lib/account/config';
 import { configuredAppKey, getAppKey, redirectUri } from '../lib/dropbox/auth';
+import { READER_ONLY_SHORT } from '../lib/readerOnly';
 import { STATE_DIR, useStore } from '../store/store';
 import { HomeScreenTip } from './settings/OtherDevices';
+
+function ReaderOnlyNote() {
+  return <p className="fine-print reader-only">{READER_ONLY_SHORT}</p>;
+}
 
 export function Frame({ children }: { children: React.ReactNode }) {
   return (
@@ -93,6 +98,7 @@ export function SetupView() {
       ) : null}
       {hasAccountSession() ? <AccountWithoutDropbox /> : <AccountSignIn lead />}
       <HomeScreenTip />
+      <ReaderOnlyNote />
       <details className="own-longbox" open={!!getAppKey()}>
         <summary>Setting up a Longbox of your own?</summary>
         <div className="own-longbox-body">
@@ -196,7 +202,7 @@ export function WelcomeView() {
       )}
       <p className="fine-print">
         Comics stay in your Dropbox and are read directly by this browser. Reading progress is saved to {STATE_DIR} in your Dropbox so every device
-        shares it.
+        shares it. {READER_ONLY_SHORT}
         {!configuredAppKey() ? (
           <>
             {' '}

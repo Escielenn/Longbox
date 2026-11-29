@@ -10,6 +10,7 @@ import { ago, bytes, plural } from '../lib/format';
 import { fetchLockStatus, lockThisDevice, type LockStatus } from '../lib/lock';
 import { archiveCacheUsage, clearArchives } from '../lib/storage';
 import type { ThemeChoice } from '../lib/types';
+import { READER_ONLY_FULL } from '../lib/readerOnly';
 import { APP_VERSION, versionLabel } from '../lib/version';
 import { STATE_DIR, useStore, type FitMode, type LayoutMode } from '../store/store';
 import { BackupsSection } from './settings/BackupsSection';
@@ -346,6 +347,12 @@ export function SettingsView() {
           <button type="button" className="button" onClick={openWhatsNew}>
             What’s new
           </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Your comics, your rights</strong>
+            <div className="muted">{READER_ONLY_FULL}</div>
+          </div>
         </div>
         <div className="settings-row">
           <div>

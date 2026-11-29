@@ -26,6 +26,14 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.10',
+    date: '2026-11-29',
+    changes: [
+      'Longbox now says plainly, on the first screen and in Settings, About, that it’s a reader only: it comes with no comics, and you’re responsible for having the rights to every comic you read with it.',
+      'The repository is ready to go public: a README, the MIT License, a security policy and an example settings file.',
+    ],
+  },
+  {
     version: '1.7.0-beta.9',
     date: '2026-11-29',
     changes: [

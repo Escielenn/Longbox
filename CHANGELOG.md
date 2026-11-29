@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.10 (2026-11-29)
+
+- Longbox now says plainly, on the first screen and in Settings, About, that it’s a reader only: it comes with no comics, and you’re responsible for having the rights to every comic you read with it.
+- The repository is ready to go public: a README, the MIT License, a security policy and an example settings file.
+
 ## 1.7.0-beta.9 (2026-11-29)
 
 - On the Series page, a thin bar now stays at the top as you scroll down the list, with Select, the sort order and a button back to the top. You no longer have to scroll all the way up to start picking series.

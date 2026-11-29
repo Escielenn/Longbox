@@ -124,6 +124,8 @@ def main():
             expect(page.get_by_role("heading", name="Sign in to Longbox", level=1)).to_be_visible()
             expect(page.get_by_label("Sign-in code")).to_be_visible()
             expect(page.get_by_role("heading", name="Connect Longbox to your Dropbox")).to_be_hidden()
+            # It says up front that it's only a reader, and the rights to the comics are yours to have.
+            expect(page.locator(".reader-only")).to_contain_text("reader only")
             r.shot(page, "01-setup", full=True)
             page.get_by_text("Setting up a Longbox of your own?").click()
             expect(page.get_by_role("heading", name="Connect Longbox to your Dropbox")).to_be_visible()
