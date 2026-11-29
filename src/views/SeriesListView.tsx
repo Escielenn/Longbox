@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { archiveSeries } from '../components/archive';
 import { Icon } from '../components/Icon';
 import { openDuplicates, openNameCleanup, openPublishers } from '../components/IssueSheet';
 import { LetterRail } from '../components/LetterRail';
 import { Menu } from '../components/Menu';
 import { Modal } from '../components/Modal';
+import { PinnedBar, usePinned } from '../components/PinnedBar';
 import { MergeSelected } from '../components/MergeSelected';
 import { moveComicsWithUndo } from '../components/moveComics';
 import { SelectionBar, SelectToggle, useSelection } from '../components/Selection';
@@ -60,6 +61,9 @@ export function SeriesListView() {
   const [q, setQ] = useRemembered('series.q', '');
   const selection = useSelection();
   const [merging, setMerging] = useState<string[] | null>(null);
+  // Once the toolbar scrolls away, a thin copy of its main controls pins under the masthead.
+  const toolbar = useRef<HTMLDivElement>(null);
+  const pinned = usePinned(toolbar);
 
   const publishers = useMemo(() => [...new Set(series.map((s) => s.publisher).filter(Boolean) as string[])].sort(naturalCompare), [series]);
 
@@ -86,7 +90,9 @@ export function SeriesListView() {
   }, [shown, sort]);
 
   return (
-    <div className={`page${selection.on ? ' has-selection-bar' : ''}`}>
+    // has-letter-rail is also set by the rail itself; naming it here keeps a re-render (starting
+    // to select, say) from dropping it, which would widen the list and shift every card.
+    <div className={`page${selection.on ? ' has-selection-bar' : ''}${anchors ? ' has-letter-rail' : ''}`}>
       <PageHeader
         title={
           <>
@@ -101,7 +107,7 @@ export function SeriesListView() {
           </a>
         ) : null}
       </PageHeader>
-      <div className="toolbar">
+      <div className="toolbar" ref={toolbar}>
         <div className="segmented" role="radiogroup" aria-label="Show">
           {(Object.keys(FILTERS) as FilterKey[]).map((k) => (
             <button key={k} type="button" role="radio" aria-checked={filter === k} className={filter === k ? 'is-on' : ''} onClick={() => setFilter(k)}>
@@ -145,6 +151,25 @@ export function SeriesListView() {
           />
         </div>
       </div>
+      <PinnedBar
+        shown={pinned}
+        label="Series tools"
+        title={
+          <>
+            Series <span className="count-pill">{shown.length.toLocaleString()}</span>
+            {filter !== 'all' || publisher || q.trim() ? <span className="pinned-bar-note muted">filtered</span> : null}
+          </>
+        }
+      >
+        <select className="select pinned-bar-sort" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort series">
+          {(Object.keys(SORTS) as SortKey[]).map((k) => (
+            <option key={k} value={k}>
+              {SORTS[k].label}
+            </option>
+          ))}
+        </select>
+        <SelectToggle selection={selection} label="Select series to merge or archive" />
+      </PinnedBar>
       {selection.on ? (
         <p className="select-hint muted">Pick series, then merge them into one series or archive them. Archiving hides them here; the files stay in Dropbox.</p>
       ) : (

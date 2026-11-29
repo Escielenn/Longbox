@@ -7149,3 +7149,126 @@ button.tag-chip:hover {
 .notes-chapter-export {
   margin: 0 0 12px;
 }
+
+/* --- Pinned toolbar ---------------------------------------------------------------- */
+/* A thin bar under the masthead with a long list's main controls, shown once the
+   page's own toolbar has scrolled away. Fixed, so it never moves the list. */
+:root {
+  --pinned-h: 48px;
+}
+
+.pinned-bar {
+  position: fixed;
+  top: var(--masthead-now, var(--masthead-h));
+  left: 0;
+  right: 0;
+  z-index: 19;
+  height: var(--pinned-h);
+  background: var(--card);
+  border-bottom: 1px solid var(--line-strong);
+  box-shadow: 0 4px 12px rgba(var(--shadow), 0.12);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease,
+    visibility 0s linear 0.15s;
+}
+
+.pinned-bar.is-shown {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pinned-bar,
+  .pinned-bar.is-shown {
+    transition: none;
+    transform: none;
+  }
+}
+
+.pinned-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: var(--max);
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.pinned-bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.pinned-bar-title .count-pill {
+  margin-left: 6px;
+  font-size: 13px;
+}
+
+.pinned-bar-note {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.pinned-bar-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pinned-bar .button,
+.pinned-bar .select {
+  min-height: 34px;
+  height: 34px;
+  font-size: 14px;
+}
+
+.pinned-bar .select {
+  width: auto;
+}
+
+.pinned-bar .button:not(.button-quiet) {
+  padding: 0 12px;
+}
+
+.pinned-bar-top {
+  text-decoration: none;
+  gap: 4px;
+}
+
+/* The A to Z rail starts below where the bar shows, all the time, so it never moves under a finger mid-slide. */
+.pinned-bar ~ .letter-rail {
+  top: calc(var(--masthead-now, var(--masthead-h)) + var(--pinned-h) + 10px);
+}
+
+@media (max-width: 560px) {
+  .pinned-bar-sort,
+  .pinned-bar-top-text {
+    display: none;
+  }
+}
+
+@media print {
+  .pinned-bar {
+    display: none;
+  }
+}

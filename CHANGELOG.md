@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.8 (2026-11-29)
+
+- On the Series page, a thin bar now stays at the top as you scroll down the list, with Select, the sort order and a button back to the top. You no longer have to scroll all the way up to start picking series.
+- Starting to select on a long Series list no longer nudges the cards sideways under the A to Z rail.
+
 ## 1.7.0-beta.7 (2026-11-29)
 
 - Link notes with [[ ]]: type [[ and the name of an issue, a series, a character, a creator or a storyline (Longbox offers names as you type), and the note links to it. An issue’s card, a series page and a character’s, creator’s or storyline’s page list the notes that link there, so a note on one issue can point at another and be found from it.
