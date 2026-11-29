@@ -212,6 +212,8 @@ export interface SyncedSettings {
   annotations?: boolean;
   /** The citation style notes are exported in (absent: MLA 9, the default). */
   citationStyle?: 'chicago';
+  /** Filters saved on the Notes page, under a name, in the order saved (absent: none). */
+  noteViews?: NoteView[];
   updatedAt: number;
   /**
    * When each setting last changed, so settings changed on two devices merge
@@ -229,7 +231,22 @@ export interface SettingsStamps {
   weeklyBackups?: number;
   annotations?: number;
   citationStyle?: number;
+  noteViews?: number;
   publishers?: Record<string, number>;
+}
+
+/** A filter on the Notes page, saved under a name. Each part left out means "any". */
+export interface NoteView {
+  id: string;
+  name: string;
+  /** Words to find. */
+  q?: string;
+  seriesKey?: string;
+  /** What notes are on: issue, page, series, character, or with a quotation. */
+  kind?: 'issue' | 'page' | 'series' | 'character' | 'quote' | 'run';
+  /** A subject id ("character:hazel"). */
+  subject?: string;
+  tag?: string;
 }
 
 /** Everything that syncs through Dropbox as state.json. */
@@ -347,7 +364,16 @@ export type AnnotationAnchor =
    * characterAnchor), so a Longbox that doesn't know character notes still
    * keeps them when it syncs.
    */
-  | { kind: 'series'; key: string };
+  | {
+      kind: 'series';
+      key: string;
+      /**
+       * A note on a run of issues (#1 to #6): their issue keys in the
+       * series, in order. It's on the series' page and each issue's card. A
+       * Longbox that doesn't know runs shows it as a note on the series.
+       */
+      issues?: string[];
+    };
 
 /** What a note can be about, besides where it's attached. */
 export type NoteSubjectKind = 'character' | 'creator' | 'storyline' | 'series' | 'other';

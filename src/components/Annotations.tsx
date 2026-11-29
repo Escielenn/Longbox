@@ -5,14 +5,18 @@
  * the notes are written in.
  */
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { cleanSubjects, indexAnnotations, notePage, noteQuote, noteRect, noteSubjects, parseTags, subjectId, EMPTY_INDEX, type AnnotationIndex } from '../lib/annotations';
-import { noteKeysByFile } from '../lib/annotationExport';
+import { cleanSubjects, indexAnnotations, notePage, noteRun, runAnchor, runWords, noteQuote, noteRect, noteSubjects, parseTags, subjectId, EMPTY_INDEX, type AnnotationIndex } from '../lib/annotations';
+import { issueKeyWords, noteKeysByFile } from '../lib/annotationExport';
 import { cropUrl } from '../lib/annotationImages';
 import { citePage } from '../lib/cite';
 import type { Comic, Library } from '../lib/library';
 import { searchSubjects, subjectRoute, SUBJECT_KIND_NAMES } from '../lib/subjects';
 import type { Annotation, AnnotationAnchor, NoteRect, NoteSubject, SyncedAnnotations } from '../lib/types';
 import { openReader, routeHref } from '../router';
+import { finishLink, linkBeingTyped, resolveLink, splitLinks, suggestLinks, type LinkKind } from '../lib/noteLinks';
+
+const LINK_KIND_NAMES: Record<LinkKind, string> = { issue: 'issue', series: 'series', character: 'character', creator: 'creator', storyline: 'storyline' };
+import { openIssueSheet } from './IssueSheet';
 import { useStore } from '../store/store';
 import { Icon } from './Icon';
 import { toast } from './Toast';
@@ -92,8 +96,52 @@ function safeHref(url: string): string | null {
   return /^(https?:\/\/|mailto:)/i.test(url.trim()) ? url.trim() : null;
 }
 
-/** Bold, italics, code and links inside one line of a note. */
+/** A [[link]] in a note: to the issue, series, character, creator or storyline of that name, or the name as written when there's none. */
+function NoteLink({ name }: { name: string }) {
+  const library = useStore((s) => s.library);
+  const t = resolveLink(library, name);
+  if (!t) {
+    return (
+      <span className="note-link-missing" title="Nothing in your library has this name yet">
+        {name}
+      </span>
+    );
+  }
+  const href = routeHref(t.route);
+  const comic = t.comic;
+  return (
+    <a
+      className="text-link note-link"
+      href={href}
+      onClick={
+        comic
+          ? (e) => {
+              // An issue opens its card, over its series page.
+              e.preventDefault();
+              const open = () => openIssueSheet({ kind: 'comic', id: comic.id });
+              if (window.location.hash === href) open();
+              else {
+                window.addEventListener('hashchange', open, { once: true });
+                window.location.hash = href.slice(1);
+              }
+            }
+          : undefined
+      }
+    >
+      {name}
+    </a>
+  );
+}
+
+/** Bold, italics, code and links inside one line of a note, with its [[links]]. */
 function inline(text: string, key: string): ReactNode[] {
+  const parts = splitLinks(text);
+  if (parts.length === 1) return inlineMarks(text, key);
+  return parts.flatMap((p, i): ReactNode[] => (i % 2 ? [<NoteLink key={`${key}-l${i}`} name={p.trim()} />] : inlineMarks(p, `${key}-t${i}`)));
+}
+
+/** Bold, italics, code and web links inside a piece of a line. */
+function inlineMarks(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\s][^*]*)\*|_([^_\s][^_]*)_|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\))/g;
   let last = 0;
@@ -286,6 +334,7 @@ export function NoteEditor({
   initialSubjects = [],
   initialQuote = '',
   suggestSubjects = [],
+  focusQuote = false,
   saveLabel,
   onSave,
   onCancel,
@@ -298,6 +347,8 @@ export function NoteEditor({
   initialQuote?: string;
   /** Subjects to offer before anything is typed (the issue's characters and creators). */
   suggestSubjects?: NoteSubject[];
+  /** Open on the quotation (a box drawn around a balloon to quote). */
+  focusQuote?: boolean;
   saveLabel: string;
   onSave(draft: NoteDraft): void;
   onCancel(): void;
@@ -308,13 +359,31 @@ export function NoteEditor({
   const [tags, setTags] = useState(draft ? draft.tags : initialTags.join(', '));
   const [quote, setQuote] = useState(draft ? draft.quote : initialQuote);
   const [subjects, setSubjects] = useState<NoteSubject[]>(draft ? draft.subjects : initialSubjects);
-  const [showQuote, setShowQuote] = useState(() => !!(draft?.quote || initialQuote));
+  const [showQuote, setShowQuote] = useState(() => focusQuote || !!(draft?.quote || initialQuote));
   const [showSubjects, setShowSubjects] = useState(() => !!(draft?.subjects.length || initialSubjects.length));
   const box = useRef<HTMLTextAreaElement>(null);
   const id = useId();
+  const library = useStore((s) => s.library);
+  const [caret, setCaret] = useState<number | null>(null);
+  const linking = caret != null ? linkBeingTyped(text, caret) : null;
+  const linkSuggestions = linking ? suggestLinks(library, linking.typed, 6) : [];
+  const pickLink = (name: string) => {
+    if (caret == null) return;
+    const done = finishLink(text, caret, name);
+    if (!done) return;
+    setText(done.text);
+    setCaret(done.caret);
+    requestAnimationFrame(() => {
+      const el = box.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(done.caret, done.caret);
+    });
+  };
 
+  const quoteBox = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    const el = box.current;
+    const el = focusQuote ? (quoteBox.current ?? box.current) : box.current;
     if (!el) return;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
@@ -361,7 +430,7 @@ export function NoteEditor({
       {showQuote ? (
         <label className="field note-quote-field">
           <span>Quotation: the exact words from a balloon or caption</span>
-          <textarea className="input note-quote-input" value={quote} rows={Math.min(6, Math.max(2, quote.split('\n').length))} onChange={(e) => setQuote(e.target.value)} onKeyDown={keys} />
+          <textarea ref={quoteBox} className="input note-quote-input" value={quote} rows={Math.min(6, Math.max(2, quote.split('\n').length))} onChange={(e) => setQuote(e.target.value)} onKeyDown={keys} />
         </label>
       ) : null}
       <label className="visually-hidden" htmlFor={`${id}-text`}>
@@ -373,10 +442,24 @@ export function NoteEditor({
         className="input note-input"
         value={text}
         rows={Math.min(14, Math.max(4, text.split('\n').length + 1))}
-        placeholder="Write your note. Markdown works: *italics*, **bold**, > quotations, - lists."
-        onChange={(e) => setText(e.target.value)}
+        placeholder="Write your note. Markdown works: *italics*, **bold**, > quotations, - lists. [[Saga #1]] links to an issue, a series or a character."
+        onChange={(e) => {
+          setText(e.target.value);
+          setCaret(e.target.selectionStart);
+        }}
+        onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onKeyDown={keys}
       />
+      {linkSuggestions.length ? (
+        <p className="note-tag-suggestions note-link-suggestions">
+          <span className="muted">Link to:</span>{' '}
+          {linkSuggestions.map((t) => (
+            <button key={t.id} type="button" className="tag-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => pickLink(t.name)}>
+              {t.name} <span className="muted">{LINK_KIND_NAMES[t.kind]}</span>
+            </button>
+          ))}
+        </p>
+      ) : null}
       {showSubjects ? <SubjectPicker subjects={subjects} onChange={setSubjects} suggest={suggestSubjects} /> : null}
       <label className="field note-tags-field">
         <span>Tags, separated by commas</span>
@@ -513,6 +596,18 @@ function NoteSubjectsLine({ note }: { note: Annotation }) {
   );
 }
 
+/** For a note on a run of issues, which ones. */
+function NoteRunLine({ note }: { note: Annotation }) {
+  const run = noteRun(note.anchor);
+  if (!run) return null;
+  return (
+    <p className="note-run">
+      <span className="muted">On issues</span> {runWords(run.map(issueKeyWords))}
+      {run.length > 2 ? <span className="muted"> ({run.length} issues)</span> : null}
+    </p>
+  );
+}
+
 /** One note: its quotation, text, subjects, tags and dates, with Edit and Delete. */
 export function NoteItem({
   id,
@@ -576,6 +671,7 @@ export function NoteItem({
       ) : null}
       {about}
       <NoteWhere id={id} note={note} onPage={onPage} here={here} />
+      {about ? null : <NoteRunLine note={note} />}
       {note.conflictOf ? <p className="note-conflict">The other version of a note that was changed on two devices at once. Keep what you need and delete the rest.</p> : null}
       <NoteQuote note={note} />
       {note.text.trim() ? <NoteText text={note.text} /> : null}
@@ -628,6 +724,7 @@ export function NotesSection({
   suggestSubjects,
   heading = 'Notes',
   ariaLabel,
+  runIssues,
 }: {
   anchor: AnnotationAnchor;
   label: string;
@@ -638,12 +735,18 @@ export function NotesSection({
   suggestSubjects?: NoteSubject[];
   heading?: string;
   ariaLabel?: string;
+  /** On a series page: its issues in order, to write one note on several of them. */
+  runIssues?: Array<{ key: string; label: string }>;
 }) {
   const on = useNotesEnabled();
   const notes = useStore((s) => s.annotations.notes);
   const addAnnotation = useStore((s) => s.addAnnotation);
   const draftKey = `new:${anchor.kind}:${anchor.key}`;
   const [writing, setWriting] = useState(() => !!readDraft(draftKey));
+  const runDraftKey = `new:run:${anchor.key}`;
+  const [writingRun, setWritingRun] = useState(() => !!(runIssues?.length && readDraft(runDraftKey)));
+  const [from, setFrom] = useState(0);
+  const [to, setTo] = useState(() => Math.min(5, Math.max(0, (runIssues?.length ?? 1) - 1)));
   if (!on) return null;
   const H = page ? 'h2' : 'h3';
   const live = ids.filter((id) => notes[id] && !notes[id].deleted);
@@ -666,7 +769,48 @@ export function NotesSection({
       ) : !writing ? (
         <p className="muted">No notes yet.</p>
       ) : null}
-      {writing ? (
+      {writingRun && runIssues?.length ? (
+        <div className="run-note-writer">
+          <fieldset className="run-pick">
+            <legend>Which issues</legend>
+            <label className="field">
+              <span>From</span>
+              <select className="select" value={from} onChange={(e) => setFrom(Number(e.target.value))}>
+                {runIssues.map((r, i) => (
+                  <option key={r.key} value={i}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>To</span>
+              <select className="select" value={to} onChange={(e) => setTo(Number(e.target.value))}>
+                {runIssues.map((r, i) => (
+                  <option key={r.key} value={i}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </fieldset>
+          <NoteEditor
+            draftKey={runDraftKey}
+            saveLabel="Save note"
+            suggestSubjects={suggestSubjects}
+            onSave={(d) => {
+              const [a, b] = from <= to ? [from, to] : [to, from];
+              const picked = runIssues.slice(a, b + 1);
+              const runLabel = `${label} ${runWords(picked.map((r) => issueKeyWords(r.key)))}`;
+              addAnnotation(runAnchor(anchor.key, picked.map((r) => r.key)), d.text, d.tags, runLabel, { subjects: d.subjects, quote: d.quote });
+              setWritingRun(false);
+              toast(`Note saved on ${picked.length === 1 ? '1 issue' : `${picked.length} issues`}`);
+            }}
+            onCancel={() => setWritingRun(false)}
+          />
+        </div>
+      ) : null}
+      {writingRun ? null : writing ? (
         <NoteEditor
           draftKey={draftKey}
           saveLabel="Save note"
@@ -679,10 +823,18 @@ export function NotesSection({
           onCancel={() => setWriting(false)}
         />
       ) : (
-        <button type="button" className="button" onClick={() => setWriting(true)}>
-          <Icon name="plus" size={16} />
-          Add a note
-        </button>
+        <span className="button-row">
+          <button type="button" className="button" onClick={() => setWriting(true)}>
+            <Icon name="plus" size={16} />
+            Add a note
+          </button>
+          {runIssues && runIssues.length > 1 ? (
+            <button type="button" className="button button-quiet" onClick={() => setWritingRun(true)}>
+              <Icon name="plus" size={16} />
+              Add a note on several issues
+            </button>
+          ) : null}
+        </span>
       )}
     </section>
   );

@@ -6,10 +6,10 @@
  */
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { citationGaps, notePosition, placeKey, type ExportEntry } from '../lib/annotationExport';
+import { citationGaps, issueKeyWords, notePosition, placeKey, type ExportEntry } from '../lib/annotationExport';
 import { cropUrl } from '../lib/annotationImages';
 import { citation, STYLE_NAMES, type CitationStyle } from '../lib/cite';
-import { noteQuote, noteSubjects } from '../lib/annotations';
+import { noteQuote, noteSubjects, runWords } from '../lib/annotations';
 import { NoteQuote, NoteText } from './Annotations';
 
 interface Group {
@@ -42,12 +42,12 @@ function longDate(at: number): string {
   return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
-export function Notebook({ entries, style, images, now }: { entries: ExportEntry[]; style: CitationStyle; images: Map<string, string>; now: number }) {
+export function Notebook({ entries, style, images, now, title }: { entries: ExportEntry[]; style: CitationStyle; images: Map<string, string>; now: number; title?: string }) {
   const gaps = new Set(citationGaps(entries).map((g) => g.place));
   return (
     <article className="notebook">
       <header className="notebook-head">
-        <h1>Notes from Longbox</h1>
+        <h1>{title?.trim() || 'Notes from Longbox'}</h1>
         <p>
           {longDate(now)} · {entries.length} {entries.length === 1 ? 'note' : 'notes'} · Citations in {STYLE_NAMES[style]}
         </p>
@@ -59,7 +59,7 @@ export function Notebook({ entries, style, images, now }: { entries: ExportEntry
             const place = p.entries[0].place;
             return (
               <section key={p.key} className="notebook-place">
-                <h3>{place.kind === 'series' ? 'The series' : place.kind === 'character' ? 'The character' : place.label}</h3>
+                <h3>{place.kind === 'series' ? 'The series' : place.kind === 'character' ? 'The character' : place.kind === 'run' ? `Issues ${runWords((place.run ?? []).map(issueKeyWords))}` : place.label}</h3>
                 {place.cite ? (
                   <div className="notebook-cite">
                     <NoteText text={citation(place.cite, style)} />
@@ -104,7 +104,7 @@ export function Notebook({ entries, style, images, now }: { entries: ExportEntry
  * (browsers differ on whether print() waits for it), so it can't vanish
  * before it's printed.
  */
-export async function printNotebook(entries: ExportEntry[], style: CitationStyle): Promise<void> {
+export async function printNotebook(entries: ExportEntry[], style: CitationStyle, title?: string): Promise<void> {
   const images = new Map<string, string>();
   for (const e of entries) {
     if (!e.note.crop || !notePosition(e)?.image) continue;
@@ -144,7 +144,7 @@ export async function printNotebook(entries: ExportEntry[], style: CitationStyle
             Close
           </button>
         </div>
-        <Notebook entries={entries} style={style} images={images} now={Date.now()} />
+        <Notebook entries={entries} style={style} images={images} now={Date.now()} title={title} />
       </>,
     ),
   );

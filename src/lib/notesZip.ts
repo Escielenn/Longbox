@@ -20,7 +20,7 @@ export interface ZipResult {
  */
 export async function notesZip(
   entries: ExportEntry[],
-  opts: { style: CitationStyle; app: string; getImage: (id: string, at: number) => Promise<Uint8Array | null>; now?: number },
+  opts: { style: CitationStyle; app: string; getImage: (id: string, at: number) => Promise<Uint8Array | null>; now?: number; title?: string },
 ): Promise<ZipResult> {
   const files: Zippable = {};
   const have = new Set<string>();
@@ -35,7 +35,7 @@ export async function notesZip(
     } else missingImages++;
   }
   const works = citedWorks(entries);
-  files['notes.md'] = strToU8(notesToMarkdown(entries, { style: opts.style, images: { kind: 'folder', have }, now: opts.now }));
+  files['notes.md'] = strToU8(notesToMarkdown(entries, { style: opts.style, images: { kind: 'folder', have }, now: opts.now, title: opts.title }));
   files['notes.json'] = strToU8(notesToJson(entries, opts.app, opts.now));
   if (works.length) {
     files['references/bibtex.bib'] = strToU8(toBibtex(works, 'bibtex'));

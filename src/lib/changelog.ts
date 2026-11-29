@@ -26,6 +26,18 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.7',
+    date: '2026-11-29',
+    changes: [
+      "Link notes with [[ ]]: type [[ and the name of an issue, a series, a character, a creator or a storyline (Longbox offers names as you type), and the note links to it. An issue’s card, a series page and a character’s, creator’s or storyline’s page list the notes that link there, so a note on one issue can point at another and be found from it.",
+      "Saved views on the Notes page: filter the notes the way you want (words, series, what they’re on, who they’re about, a tag), choose Save this view and give it a name. It’s a tap to open again, on all your devices.",
+      "Export a chapter: a character’s, creator’s or storyline’s page exports every note about them (named under About, or linked) as one chapter, Markdown and images, a PDF notebook or Markdown, headed “Notes on …”.",
+      "One note on a run of issues: on a series page, Add a note on several issues and pick where it starts and ends. It shows on the series page and on each of those issues’ cards, the Notes page can show only these, and exports file it under the issues it covers.",
+      "Quote a balloon in the reader: press Q (or Quote a balloon in the notes) and drag a box around the balloon or caption. Its note opens on the quotation, with the page and the box’s image already there.",
+      "A box just drawn in the reader now opens with its note ready to type in.",
+    ],
+  },
+  {
     version: '1.7.0-beta.6',
     date: '2026-11-29',
     changes: [

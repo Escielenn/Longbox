@@ -22,6 +22,8 @@ export interface DrawnRegion {
   rect: NoteRect;
   /** Its image, made as it was drawn. */
   crop: { blob: Blob; url: string } | null;
+  /** Drawn around a balloon to quote (key Q): its note opens on the quotation. */
+  quote?: boolean;
 }
 
 /** The boxes on each page of this issue, numbered as the notes panel lists them. */
@@ -136,8 +138,8 @@ export function ReaderNotes({
   pageSrc: (page: number) => string | null;
   showBoxes: boolean;
   onShowBoxes: (on: boolean) => void;
-  /** Start dragging a box on the page. */
-  onDraw: (on: boolean) => void;
+  /** Start dragging a box on the page (around a balloon to quote, with quote). */
+  onDraw: (on: boolean, quote?: boolean) => void;
   drawn: DrawnRegion | null;
   onDrawnDone: () => void;
   selected: string | null;
@@ -151,7 +153,8 @@ export function ReaderNotes({
   const { byPage, whole } = useIssueBoxes(comic);
   const [writingOn, setWritingOn] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  usePanelFocus(ref, '.reader-notes-add');
+  // A box just drawn opens with its note's first box ready to type in (the quotation, for Q).
+  usePanelFocus(ref, drawn ? '.note-editor textarea' : '.reader-notes-add');
 
   const elsewhere = [...byPage.keys()].filter((p) => !current.includes(p)).sort((a, b) => a - b);
 
@@ -193,9 +196,19 @@ export function ReaderNotes({
 
       {drawn ? (
         <section className="reader-notes-page" aria-label={`New note on page ${drawn.page + 1}`}>
-          <h3>Box on {pageWords(drawn.page, comic.pageOne).replace(/^P/, 'p')}</h3>
+          <h3>
+            {drawn.quote ? 'Quotation from' : 'Box on'} {pageWords(drawn.page, comic.pageOne).replace(/^P/, 'p')}
+          </h3>
           {drawn.crop ? <img className="note-crop" src={drawn.crop.url} alt="The part of the page you marked" /> : null}
-          <NoteEditor key={`${drawn.page}:${drawn.rect.x}:${drawn.rect.y}`} draftKey={`new:region:${comic.noteKey}:${drawn.page}`} saveLabel="Save note" suggestSubjects={suggest} onSave={saveRegion} onCancel={onDrawnDone} />
+          <NoteEditor
+            key={`${drawn.page}:${drawn.rect.x}:${drawn.rect.y}`}
+            draftKey={`new:region:${comic.noteKey}:${drawn.page}`}
+            saveLabel="Save note"
+            suggestSubjects={suggest}
+            focusQuote={drawn.quote}
+            onSave={saveRegion}
+            onCancel={onDrawnDone}
+          />
         </section>
       ) : null}
 
@@ -241,6 +254,22 @@ export function ReaderNotes({
                 >
                   <Icon name="region" size={16} />
                   Mark a region
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!pageSrc(p)}
+                  onClick={() => {
+                    onDrawnDone();
+                    onDraw(true, true);
+                  }}
+                >
+                  <Icon name="region" size={16} />
+                  Quote a balloon
+                  <span className="muted hint-keys">
+                    {' '}
+                    <kbd>Q</kbd>
+                  </span>
                 </button>
               </div>
             )}

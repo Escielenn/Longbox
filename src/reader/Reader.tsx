@@ -78,6 +78,8 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
   const notesOn = useNotesEnabled();
   const [showBoxes, setShowBoxes] = useState(() => !!prefs.noteBoxes);
   const [drawing, setDrawing] = useState(false);
+  // The box being drawn is around a balloon to quote.
+  const [quoting, setQuoting] = useState(false);
   const [drawn, setDrawn] = useState<DrawnRegion | null>(null);
   const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const issueNotes = useIssueBoxes(comic);
@@ -190,14 +192,14 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
       const src = pages[p]?.url;
       setDrawn((old) => {
         if (old?.crop) URL.revokeObjectURL(old.crop.url);
-        return { page: p, rect, crop: null };
+        return { page: p, rect, crop: null, quote: quoting };
       });
       if (!src) return;
       void makeCrop(src, rect)
         .then((blob) => setDrawn((d) => (d && d.page === p && d.rect === rect ? { ...d, crop: { blob, url: URL.createObjectURL(blob) } } : d)))
         .catch(() => undefined);
     },
-    [pages],
+    [pages, quoting],
   );
   const clearDrawn = useCallback(() => {
     setDrawn((old) => {
@@ -225,10 +227,15 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     }
   }, [notesOn, panel]);
   // The page is clear while you draw: the notes panel comes back with the box.
-  const startDrawing = useCallback((on: boolean) => {
+  const startDrawing = useCallback((on: boolean, quote = false) => {
     setDrawing(on);
+    setQuoting(on && quote);
     if (on) setPanel(null);
   }, []);
+  const startQuote = useCallback(() => {
+    clearDrawn();
+    startDrawing(true, true);
+  }, [clearDrawn, startDrawing]);
   const layerFor = (i: number) =>
     notesOn ? (
       <NoteLayer
@@ -279,6 +286,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
     setReaderPrefs,
     notesOn,
     toggleBoxes,
+    startQuote,
   });
 
   const zoomable = !continuous && (fit === 'page' || fit === 'height');
@@ -500,7 +508,7 @@ function ReaderInner({ comic, series, startAt }: { comic: Comic; series: Series 
 
       {drawing ? (
         <div className="reader-goto reader-drawing" role="status">
-          <span>Drag a box over the part of the page the note is about.</span>
+          <span>{quoting ? 'Drag a box around the balloon or caption to quote. Its note opens on the quotation.' : 'Drag a box over the part of the page the note is about.'}</span>
           <button
             type="button"
             className="button button-small"

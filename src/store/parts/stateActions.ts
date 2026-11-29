@@ -208,6 +208,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         if ('weeklyBackups' in patch) changedAt.weeklyBackups = now;
         if ('annotations' in patch) changedAt.annotations = now;
         if ('citationStyle' in patch) changedAt.citationStyle = now;
+        if ('noteViews' in patch) changedAt.noteViews = now;
         if ('publisherNames' in patch) {
           const before = s.settings.publisherNames ?? {};
           const after = patch.publisherNames ?? {};
@@ -219,6 +220,7 @@ export function stateActions({ get, updateState, settleReadingRebuild }: StateCo
         if ('comicvineKey' in patch && !patch.comicvineKey) delete settings.comicvineKey;
         if ('annotations' in patch && !patch.annotations) delete settings.annotations;
         if ('citationStyle' in patch && patch.citationStyle !== 'chicago') delete settings.citationStyle;
+        if ('noteViews' in patch && !patch.noteViews?.length) delete settings.noteViews;
         return { ...s, settings };
       });
     },

@@ -35,11 +35,13 @@ export interface KeyboardOptions {
   /** Notes are turned on: N opens their panel and O shows the boxes. */
   notesOn: boolean;
   toggleBoxes(): void;
+  /** Drag a box around a balloon, for a note that opens on its quotation. */
+  startQuote(): void;
 }
 
 /** Returns the page number being typed, if any, to go to on Enter. */
 export function useReaderKeyboard(o: KeyboardOptions): string | null {
-  const { stageRef, go, goTo, rtl, continuous, double, ready, pageCount, panel, setPanel, zoom, setZoom, showChrome, reveal, conceal, toggleFullscreen, toggleDirection, cycleFit, toggleMark, setReaderPrefs, notesOn, toggleBoxes } = o;
+  const { stageRef, go, goTo, rtl, continuous, double, ready, pageCount, panel, setPanel, zoom, setZoom, showChrome, reveal, conceal, toggleFullscreen, toggleDirection, cycleFit, toggleMark, setReaderPrefs, notesOn, toggleBoxes, startQuote } = o;
   /** A page number being typed, to go to on Enter. */
   const [typed, setTyped] = useState<string | null>(null);
 
@@ -160,6 +162,9 @@ export function useReaderKeyboard(o: KeyboardOptions): string | null {
         case 'boxes':
           if (ready) toggleBoxes();
           break;
+        case 'quote':
+          if (ready) startQuote();
+          break;
         case 'help':
           e.preventDefault();
           setPanel((p) => (p === 'keys' ? null : 'keys'));
@@ -183,7 +188,7 @@ export function useReaderKeyboard(o: KeyboardOptions): string | null {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark, typed, notesOn, toggleBoxes]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [go, goTo, rtl, continuous, pageCount, toggleFullscreen, double, setReaderPrefs, toggleDirection, cycleFit, panel, zoom.s, showChrome, reveal, conceal, ready, toggleMark, typed, notesOn, toggleBoxes, startQuote]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A typed page number that goes nowhere for a few seconds is let go.
   useEffect(() => {

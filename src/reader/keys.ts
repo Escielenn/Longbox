@@ -17,6 +17,7 @@ export type ReaderAction =
   | 'bookmark'
   | 'notes'
   | 'boxes'
+  | 'quote'
   | 'help'
   | 'escape';
 
@@ -49,6 +50,7 @@ export const READER_KEYS: ReaderKey[] = [
   { keys: ['b', 'B'], show: ['B'], what: 'Bookmark this page, or take the bookmark off', action: 'bookmark' },
   { keys: ['n', 'N'], show: ['N'], what: 'Notes on this page', action: 'notes', notes: true },
   { keys: ['o', 'O'], show: ['O'], what: 'Show or hide the boxes notes are about', action: 'boxes', notes: true },
+  { keys: ['q', 'Q'], show: ['Q'], what: 'Quote a balloon: drag a box around it, and its note opens on the quotation', action: 'quote', notes: true },
   { keys: ['?'], show: ['?'], what: 'These keys', action: 'help' },
   { keys: ['Escape'], show: ['Esc'], what: 'One step back: close a panel, undo zoom, show the controls, leave full screen, close the reader', action: 'escape' },
 ];
