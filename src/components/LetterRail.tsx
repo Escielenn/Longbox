@@ -13,7 +13,10 @@ import { letterAt, LETTERS, nearestLetter } from '../lib/letters';
 
 /** The masthead stays at the top of the window; whatever a jump lands on goes just below it. */
 function mastheadBottom(): number {
-  return document.querySelector('.masthead')?.getBoundingClientRect().bottom ?? 0;
+  const bottom = document.querySelector('.masthead')?.getBoundingClientRect().bottom ?? 0;
+  // A page with a pinned toolbar shows it once you're down the list, so leave room for it too.
+  const pinned = document.querySelector<HTMLElement>('.pinned-bar');
+  return bottom + (pinned?.offsetHeight ?? 0);
 }
 
 function reducedMotion(): boolean {

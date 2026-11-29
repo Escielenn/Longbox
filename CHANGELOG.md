@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.9 (2026-11-29)
+
+- On the Series page, a thin bar now stays at the top as you scroll down the list, with Select, the sort order and a button back to the top. You no longer have to scroll all the way up to start picking series.
+- Starting to select on a long Series list no longer nudges the cards sideways under the A to Z rail.
+
 ## 1.7.0-beta.8 (2026-11-29)
 
 - Quoting a balloon now reads it for you: when you press Q and drag a box around a balloon or caption, Longbox reads the words in it and puts them in the quotation, for you to check against the page. The reading happens on your device, so the page never leaves it. The first time, the text reader loads (about 7 MB); after that it works offline too.

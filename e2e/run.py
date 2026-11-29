@@ -222,6 +222,24 @@ def main():
             page.get_by_role("link", name="Series", exact=True).last.click()
             expect(page.locator(".series-card")).to_have_count(4)
             wait_scroll(0)
+            # Down the list, a thin bar pins under the masthead with Select in it.
+            pinned = page.get_by_role("region", name="Series tools")
+            expect(pinned).to_be_hidden()
+            page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            expect(pinned).to_be_visible()
+            page.wait_for_timeout(250)  # its fade-in
+            r.shot(page, "05b-series-pinned-bar")
+            at = page.evaluate("window.scrollY")
+            pinned.get_by_role("button", name="Select series to merge or archive").click()
+            expect(page.get_by_role("region", name="Selected")).to_be_visible()
+            expect(page.get_by_role("checkbox").first).to_be_visible()
+            # Starting to pick doesn't move the list.
+            assert abs(page.evaluate("window.scrollY") - at) <= 2
+            pinned.get_by_role("button", name="Done").click()
+            expect(page.get_by_role("region", name="Selected")).to_have_count(0)
+            pinned.get_by_role("button", name="Back to the top").click()
+            wait_scroll(0)
+            expect(pinned).to_be_hidden()
             page.get_by_label("Sort by").select_option("name")
             page.set_viewport_size({"width": 1440, "height": 900})
             page.goto(BASE + "#/series")
@@ -2081,16 +2099,19 @@ def main():
             assert rail.locator("button[tabindex='0']").count() == 1
 
             def landed(name):
-                """The card for `name` sits just below the masthead, or as near as the page scrolls (the last rows can't reach the top)."""
+                """The card for `name` sits just below the masthead and the pinned bar, or as near as the page scrolls (the last rows can't reach the top)."""
                 card = pg.locator(".series-card", has=pg.get_by_role("heading", name=name, exact=True))
                 for _try in range(40):
-                    box, mast = card.bounding_box(), pg.locator(".masthead").bounding_box()
-                    y, most = pg.evaluate("[window.scrollY, document.documentElement.scrollHeight - window.innerHeight]")
-                    want = max(0, min(box["y"] + y - (mast["y"] + mast["height"]) - 12, most)) if box else -1
+                    box = card.bounding_box()
+                    y, most, under = pg.evaluate(
+                        "[window.scrollY, document.documentElement.scrollHeight - window.innerHeight,"
+                        " document.querySelector('.masthead').getBoundingClientRect().bottom + (document.querySelector('.pinned-bar')?.offsetHeight ?? 0)]"
+                    )
+                    want = max(0, min(box["y"] + y - under - 12, most)) if box else -1
                     if box and abs(y - want) <= 3:
                         return card
                     time.sleep(0.05)
-                raise AssertionError(f"{name} isn't where a jump lands: {card.bounding_box()} under {pg.locator('.masthead').bounding_box()}, scrolled {y} of {most}")
+                raise AssertionError(f"{name} isn't where a jump lands: {card.bounding_box()} under {under}, scrolled {y} of {most}")
 
             # A tap on a letter: the first series under it (The Maxx files under M), with focus.
             rail.get_by_role("button", name="M", exact=True).click()
