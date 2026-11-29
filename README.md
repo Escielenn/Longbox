@@ -13,7 +13,17 @@ tablets and computers, and works offline for what you've downloaded.
 
 What's changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-Longbox doesn't come with any comics. It reads the files in your own Dropbox.
+## A reader, not a source of comics
+
+Longbox is a reader only. It comes with no comics, and it can't find, buy,
+download or share them: it opens files you already keep in your own Dropbox.
+**You are responsible for having the proper licenses or rights to every digital
+comic you read with Longbox**, such as DRM-free copies you bought, comics
+released under an open license, or works in the public domain.
+
+Longbox is free, open-source software, provided as is under the MIT License.
+It isn't affiliated with any comics publisher, or with Dropbox, ComicVine or
+Metron.
 
 ## Run your own
 
