@@ -26,6 +26,13 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.8',
+    date: '2026-11-29',
+    changes: [
+      'Quoting a balloon now reads it for you: when you press Q and drag a box around a balloon or caption, Longbox reads the words in it and puts them in the quotation, for you to check against the page. The reading happens on your device, so the page never leaves it. The first time, the text reader loads (about 7 MB); after that it works offline too.',
+    ],
+  },
+  {
     version: '1.7.0-beta.7',
     date: '2026-11-29',
     changes: [

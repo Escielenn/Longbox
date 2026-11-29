@@ -184,7 +184,7 @@ As built (Phase 5): each page or region note keeps a 64-bit difference hash of i
 - Saved views: `noteViews` in synced settings (the whole list merges as one setting, newest wins), each `{id, name, q?, seriesKey?, kind?, subject?, tag?}`.
 - Export by subject: the subject page exports its notes as a chapter (ZIP, PDF, Markdown) titled "Notes on <name>".
 - Notes on a run of issues: a series anchor with `issues: [issue keys]`. Indexed under the series and under each issue; a Longbox without runs shows it as a series note. Exports give it its own place ("Issues #1–#6", the series' citation).
-- Quick quotation: Q in the reader (or Quote a balloon) draws a box whose note opens on the quotation field. Longbox doesn't read the text from the image; you type the words.
+- Quick quotation: Q in the reader (or Quote a balloon) draws a box whose note opens on the quotation field. Since 1.7.0 beta 8 Longbox reads the words in the box (Tesseract, English, LSTM engine, in a worker on the device; `src/lib/ocr.ts`) and fills the quotation unless something's been typed there. Its files are served from Longbox (`build/ocrAssets.ts`, under a versioned `/assets/ocr-…/`), fetched on first use (about 7 MB: one of three engine builds plus the English data), not precached, and kept by the service worker afterwards; the CSP allows nothing else.
 
 ## 9. Questions for you
 

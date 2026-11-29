@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+import { OCR_DIR, ocrAssets } from './build/ocrAssets.ts';
 import { PDFJS_WASM_DIR, pdfjsAssets } from './build/pdfjsAssets.ts';
 import { unrarWithoutEval } from './build/unrarWithoutEval.ts';
 import react from '@vitejs/plugin-react';
@@ -11,10 +12,12 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __PDFJS_WASM__: JSON.stringify(`/${PDFJS_WASM_DIR}/`),
+    __OCR_DIR__: JSON.stringify(`/${OCR_DIR}/`),
   },
   plugins: [
     unrarWithoutEval(),
     pdfjsAssets(),
+    ocrAssets(),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -40,7 +43,8 @@ export default defineConfig({
         // would stop a locked-out device from installing updates. Pages are
         // cached as you visit them instead (network first, see below).
         globPatterns: ['**/*.{js,mjs,css,wasm,woff2,svg,png}'],
-        globIgnores: ['fonts/**', 'sw-upgrade.js'],
+        // Balloon reading (about 7 MB) is fetched only when it's first used, then kept (below).
+        globIgnores: ['fonts/**', 'sw-upgrade.js', `${OCR_DIR}/**`],
         // Reloads tabs still running a pre-lock offline copy (public/sw-upgrade.js).
         importScripts: ['sw-upgrade.js'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
@@ -49,6 +53,16 @@ export default defineConfig({
         navigateFallback: null,
         directoryIndex: null,
         runtimeCaching: [
+          {
+            // A pattern, not a function: a function is copied into the service worker as written, without OCR_DIR.
+            urlPattern: new RegExp(`/${OCR_DIR.replace(/[.]/g, '\\.')}/`),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'longbox-ocr',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 8 },
+            },
+          },
           {
             urlPattern: ({ request }) => request.mode === 'navigate',
             handler: 'NetworkFirst',

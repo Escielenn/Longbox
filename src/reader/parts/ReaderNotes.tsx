@@ -3,13 +3,14 @@
  * write one on the page or on a box you drag over a panel, the issue's
  * printed page numbering, and the rest of the issue's notes.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NoteEditor, NoteItem, pageAnchor, pageWords, useAnnotationIndex, type NoteDraft } from '../../components/Annotations';
 import { issueSubjects } from '../../lib/subjects';
 import { Icon } from '../../components/Icon';
 import { toast } from '../../components/Toast';
 import { notePage, noteRect, notesByPage } from '../../lib/annotations';
 import { saveCrop } from '../../lib/annotationImages';
+import { ocrReady, readBalloon } from '../../lib/ocr';
 import type { Comic } from '../../lib/library';
 import type { NoteRect } from '../../lib/types';
 import { useStore } from '../../store/store';
@@ -24,6 +25,44 @@ export interface DrawnRegion {
   crop: { blob: Blob; url: string } | null;
   /** Drawn around a balloon to quote (key Q): its note opens on the quotation. */
   quote?: boolean;
+}
+
+type Reading = { state: 'reading'; first: boolean } | { state: 'read'; text: string } | { state: 'none' } | { state: 'failed' };
+
+/** The words in a box drawn around a balloon (key Q), read once its image is made. */
+function useBalloonText(drawn: DrawnRegion | null): Reading | null {
+  const [reading, setReading] = useState<Reading | null>(null);
+  const blob = drawn?.quote ? drawn.crop?.blob : undefined;
+  useEffect(() => {
+    if (!blob) {
+      setReading(null);
+      return;
+    }
+    let live = true;
+    setReading({ state: 'reading', first: !ocrReady() });
+    readBalloon(blob)
+      .then((text) => live && setReading(text ? { state: 'read', text } : { state: 'none' }))
+      .catch(() => live && setReading({ state: 'failed' }));
+    return () => {
+      live = false;
+    };
+  }, [blob]);
+  return reading;
+}
+
+function readingWords(r: Reading | null): string | undefined {
+  switch (r?.state) {
+    case 'reading':
+      return r.first ? 'Reading the balloon. The first time takes a little longer while the text reader loads.' : 'Reading the balloon…';
+    case 'read':
+      return 'Read from the balloon. Check it against the page: hand lettering can fool the reader.';
+    case 'none':
+      return 'No words could be read in this box. Type the quotation instead.';
+    case 'failed':
+      return 'The balloon couldn’t be read just now. Type the quotation instead.';
+    default:
+      return undefined;
+  }
 }
 
 /** The boxes on each page of this issue, numbered as the notes panel lists them. */
@@ -151,6 +190,7 @@ export function ReaderNotes({
   const addAnnotation = useStore((s) => s.addAnnotation);
   const updateAnnotation = useStore((s) => s.updateAnnotation);
   const { byPage, whole } = useIssueBoxes(comic);
+  const reading = useBalloonText(drawn);
   const [writingOn, setWritingOn] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   // A box just drawn opens with its note's first box ready to type in (the quotation, for Q).
@@ -206,6 +246,8 @@ export function ReaderNotes({
             saveLabel="Save note"
             suggestSubjects={suggest}
             focusQuote={drawn.quote}
+            quoteFill={reading?.state === 'read' ? reading.text : undefined}
+            quoteStatus={readingWords(reading)}
             onSave={saveRegion}
             onCancel={onDrawnDone}
           />
