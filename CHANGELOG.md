@@ -3,6 +3,10 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.8 (2026-11-29)
+
+- Quoting a balloon now reads it for you: when you press Q and drag a box around a balloon or caption, Longbox reads the words in it and puts them in the quotation, for you to check against the page. The reading happens on your device, so the page never leaves it. The first time, the text reader loads (about 7 MB); after that it works offline too.
+
 ## 1.7.0-beta.7 (2026-11-29)
 
 - Link notes with [[ ]]: type [[ and the name of an issue, a series, a character, a creator or a storyline (Longbox offers names as you type), and the note links to it. An issue’s card, a series page and a character’s, creator’s or storyline’s page list the notes that link there, so a note on one issue can point at another and be found from it.
