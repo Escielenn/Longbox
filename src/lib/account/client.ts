@@ -1,13 +1,15 @@
 /**
- * Longbox accounts in the browser: signing in with a passkey (Supabase Auth),
- * invite links, and the Dropbox connection the account keeps on the server.
+ * Longbox accounts in the browser: signing in (Supabase Auth) with Google,
+ * Apple or a passkey, invite links, and the Dropbox connection the account
+ * keeps on the server.
  * Loaded only when a device uses an account (see config.ts).
  *
  * A signed-in device never holds the Dropbox refresh token: it asks the
  * longbox Edge Function for a short-lived access token whenever it needs one.
  */
 import { GoTrueClient, isAuthError } from '@supabase/auth-js';
-import { FUNCTION_URL, SESSION_KEY, SUPABASE_KEY, SUPABASE_URL } from './config';
+import type { UserIdentity } from '@supabase/auth-js';
+import { FUNCTION_URL, PROVIDER_RETURN, SESSION_KEY, SUPABASE_KEY, SUPABASE_URL, type Provider } from './config';
 
 let client: GoTrueClient | null = null;
 
@@ -18,6 +20,9 @@ export function auth(): GoTrueClient {
     storageKey: SESSION_KEY,
     persistSession: true,
     autoRefreshToken: true,
+    // Google and Apple come back with a one-time code that only this browser can trade
+    // for a session (it holds the matching secret), rather than tokens in the address.
+    flowType: 'pkce',
     // Dropbox's sign-in comes back with ?code= in the address, which isn't Supabase's to read.
     detectSessionInUrl: false,
   });
@@ -131,6 +136,83 @@ export async function signOutHere(): Promise<void> {
   } catch {
     /* storage unavailable */
   }
+}
+
+// --- Google and Apple ----------------------------------------------------------------
+
+export const PROVIDER_NAMES: Record<Provider, string> = { google: 'Google', apple: 'Apple' };
+
+/** Where Google or Apple send the browser back to: this page, marked so Longbox knows the code is Supabase's. */
+function returnUrl(kind: 'signin' | 'link'): string {
+  return `${window.location.origin}${window.location.pathname}?${PROVIDER_RETURN}=${kind}`;
+}
+
+/** What a Google or Apple sign-in's failure means for the person looking at it. */
+function providerError(err: unknown, provider?: Provider): AccountError {
+  const code = (err as { code?: string })?.code ?? '';
+  const message = err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err ?? '');
+  const who = provider ? PROVIDER_NAMES[provider] : 'That account';
+  if (code === 'signup_disabled' || /signups? not allowed/i.test(message))
+    return new AccountError('not_member', `${provider ? `That ${who} account` : 'That account'} isn’t part of a Longbox account yet. Sign in another way (a sign-in code from a device that’s signed in), then link it in Settings, Longbox account.`);
+  if (code === 'provider_disabled' || /provider is not enabled|unsupported provider/i.test(message))
+    return new AccountError('provider_disabled', `Signing in with ${who} isn’t switched on for this Longbox yet.`);
+  if (code === 'manual_linking_disabled') return new AccountError('manual_linking_disabled', 'Linking another sign-in isn’t switched on for this Longbox yet (Supabase, Authentication, Sign In / Providers, Allow manual linking).');
+  if (code === 'identity_already_exists') return new AccountError('identity_already_exists', `That ${who} account is already linked to a Longbox account.`);
+  if (code === 'single_identity_not_deletable') return new AccountError('single_identity_not_deletable', 'That’s the only way your account signs in, so it stays.');
+  if (code === 'flow_state_not_found' || code === 'flow_state_expired' || code === 'bad_code_verifier')
+    return new AccountError('expired', 'That sign-in started in another browser or took too long. Try again from here.');
+  if (/access_denied|cancel/i.test(code + ' ' + message)) return new AccountError('cancelled', 'The sign-in was cancelled.');
+  return new AccountError(code || 'auth', message || `Signing in with ${who} didn’t work.`);
+}
+
+/** Send the browser to Google or Apple to sign in. Returns when the redirect starts. */
+export async function signInWithProvider(provider: Provider): Promise<void> {
+  const { data, error } = await auth().signInWithOAuth({ provider, options: { redirectTo: returnUrl('signin'), skipBrowserRedirect: true } });
+  if (error || !data?.url) throw providerError(error, provider);
+  window.location.assign(data.url);
+}
+
+/** Add Google or Apple as another way into the signed-in account. Returns when the redirect starts. */
+export async function linkProvider(provider: Provider): Promise<void> {
+  const { data, error } = await auth().linkIdentity({ provider, options: { redirectTo: returnUrl('link'), skipBrowserRedirect: true } });
+  if (error || !data?.url) throw providerError(error, provider);
+  window.location.assign(data.url);
+}
+
+/**
+ * If the page was opened by Google or Apple coming back (through Supabase),
+ * trade the code for a session here. Null when it wasn't; otherwise which
+ * kind of return it was. The address is cleaned up either way.
+ */
+export async function completeProviderReturn(): Promise<'signin' | 'link' | null> {
+  const url = new URL(window.location.href);
+  const kind = url.searchParams.get(PROVIDER_RETURN);
+  if (kind !== 'signin' && kind !== 'link') return null;
+  // An error can come back in the query or (from some providers) in the fragment, where the router would trip on it.
+  const fragment = new URLSearchParams(url.hash.startsWith('#/') ? '' : url.hash.replace(/^#/, ''));
+  const code = url.searchParams.get('code');
+  const error = url.searchParams.get('error') ?? fragment.get('error');
+  const errorCode = url.searchParams.get('error_code') ?? fragment.get('error_code');
+  const description = url.searchParams.get('error_description') ?? fragment.get('error_description');
+  for (const k of [PROVIDER_RETURN, 'code', 'error', 'error_code', 'error_description', 'state']) url.searchParams.delete(k);
+  const hash = url.hash.startsWith('#/') ? url.hash : kind === 'link' ? '#/settings' : '';
+  window.history.replaceState(null, '', `${url.pathname}${url.search}${hash}`);
+  if (error || !code) throw providerError({ code: errorCode ?? error ?? 'auth', message: description ?? '' });
+  const { error: exchangeError } = await auth().exchangeCodeForSession(code);
+  if (exchangeError) throw providerError(exchangeError);
+  return kind;
+}
+
+/** The ways into the signed-in account: its email (from invite links and codes), Google, Apple. */
+export async function identities(): Promise<UserIdentity[]> {
+  const { data, error } = await auth().getUserIdentities();
+  if (error) throw providerError(error);
+  return data?.identities ?? [];
+}
+
+export async function unlinkProvider(identity: UserIdentity): Promise<void> {
+  const { error } = await auth().unlinkIdentity(identity);
+  if (error) throw providerError(error, identity.provider as Provider);
 }
 
 // --- Invite links ------------------------------------------------------------------

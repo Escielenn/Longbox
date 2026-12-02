@@ -3,7 +3,7 @@
  * (directly, or through a Longbox account), and letting go of it again.
  */
 import { readCode } from '../../lib/account/codes';
-import { hasAccountSession } from '../../lib/account/config';
+import { hasAccountSession, LINK_NOTICE_KEY, providerReturnKind } from '../../lib/account/config';
 import { dropbox } from '../../lib/dropbox/api';
 import { AuthError, beginSignIn, completeSignInFromUrl, getAppKey, loadTokens, revokeToken, setAppKey } from '../../lib/dropbox/auth';
 import { isSyncedCollection, isSyncedLists, isSyncedMeta, isSyncedState } from '../../lib/merge';
@@ -32,6 +32,7 @@ type SessionActions = Pick<
   | 'signOut'
   | 'loadMember'
   | 'signInWithPasskey'
+  | 'signInWithProvider'
   | 'signInWithCode'
   | 'accountSignedIn'
   | 'keepDropboxWithAccount'
@@ -132,8 +133,37 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
     }
   }
 
+  /** Google or Apple just sent the browser back: finish signing in (or linking) before anything else reads the address. */
+  async function completeProviderReturn(): Promise<void> {
+    const kind = providerReturnKind();
+    if (!kind) return;
+    const notice = (text: string, tone: 'info' | 'error') => {
+      try {
+        window.sessionStorage.setItem(LINK_NOTICE_KEY, JSON.stringify({ text, tone }));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    const acct = await accountCode();
+    try {
+      await acct.completeProviderReturn();
+      if (kind === 'link') {
+        notice('Linked. You can sign in with it on any device now.', 'info');
+        return;
+      }
+      // Signed in to Supabase, but only a Longbox member's sign-in counts.
+      if (!(await get().loadMember()))
+        set({ authError: 'That account isn’t part of a Longbox account yet. Sign in another way (a sign-in code from a device that’s signed in), then link it in Settings, Longbox account.' });
+    } catch (err) {
+      if (err instanceof acct.AccountError && err.code === 'cancelled') return;
+      if (kind === 'link') notice(messageOf(err), 'error');
+      else set({ authError: messageOf(err) });
+    }
+  }
+
   return {
     async boot() {
+      if (providerReturnKind()) await completeProviderReturn();
       try {
         const tokens = await completeSignInFromUrl();
         if (tokens) {
@@ -259,6 +289,12 @@ export function sessionActions({ get, set, sync, forgetLocalLibrary, scheduleWee
       set({ authError: null });
       await (await accountCode()).signInWithPasskey();
       await get().accountSignedIn();
+    },
+
+    async signInWithProvider(provider) {
+      set({ authError: null });
+      // Leaves the page: the sign-in finishes in boot(), when Google or Apple send the browser back.
+      await (await accountCode()).signInWithProvider(provider);
     },
 
     async signInWithCode(input) {

@@ -6,6 +6,7 @@ import type { AnnotationPatch } from '../../lib/annotations';
 import type { Annotation, AnnotationAnchor, ComicMeta, ComicOverride, CvArc, CvIssueDetail, CvVolume, FileEntry, IssueNote, ReadingListItem, SeriesOverride, SyncedAnnotations, SyncedCollection, SyncedLists, SyncedMeta, SyncedSettings, SyncedState, ThemeChoice } from '../../lib/types';
 import type { Backup } from '../../lib/backup';
 import type { DropboxBackup } from '../../lib/dropbox/backups';
+import type { Provider } from '../../lib/account/config';
 
 export type Phase = 'boot' | 'setup' | 'signed-out' | 'folders' | 'ready';
 
@@ -117,13 +118,15 @@ export interface StoreActions {
   loadMember(): Promise<Member | null>;
   /** Sign in to a Longbox account with a passkey; this device then reads the account's Dropbox. */
   signInWithPasskey(): Promise<void>;
+  /** Sign in to a Longbox account with Google or Apple: leaves the page, and finishes when it comes back (in boot). */
+  signInWithProvider(provider: Provider): Promise<void>;
   /**
    * Sign in with a sign-in code made on another device (or a pasted sign-in
    * link); this device then reads the account's Dropbox. Resolves 'join' and
    * signs nothing in when the code is an invite to make an account.
    */
   signInWithCode(code: string): Promise<'signed-in' | 'join'>;
-  /** An account was just signed in here (a passkey, a code or an invite link): take its Dropbox, or ask for one. */
+  /** An account was just signed in here (Google, Apple, a passkey, a code or an invite link): take its Dropbox, or ask for one. */
   accountSignedIn(): Promise<void>;
   /** Keep this device's Dropbox connection with the account, so other devices can use it. */
   keepDropboxWithAccount(): Promise<void>;

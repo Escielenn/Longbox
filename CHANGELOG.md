@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.11 (2026-12-02)
+
+- Sign in with Google or Apple: where this Longbox has them switched on, the sign-in screen offers Sign in with Google and Sign in with Apple. Link either to your account in Settings, Longbox account, and any device can sign in with it, no code or passkey needed.
+- A Google or Apple account with the same email as your Longbox account signs in to it straight away. One with a different email signs in once you link it in Settings.
+
 ## 1.7.0-beta.10 (2026-11-29)
 
 - Longbox now says plainly, on the first screen and in Settings, About, that it’s a reader only: it comes with no comics, and you’re responsible for having the rights to every comic you read with it.

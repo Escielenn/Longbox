@@ -6039,6 +6039,30 @@ a.order-title:hover {
   font-weight: 400;
 }
 
+/* Signing in with Google or Apple */
+
+.signin-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sign-in-methods {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.sign-in-methods li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 /* Signing in with a code, and making one */
 
 .signin-code-form {
