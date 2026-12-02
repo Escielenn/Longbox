@@ -29,9 +29,39 @@ export function passkeysSupported(): boolean {
   return typeof window !== 'undefined' && !!window.PublicKeyCredential && window.isSecureContext;
 }
 
+/** The sign-in providers Longbox offers where its Supabase project has them switched on. */
+export type Provider = 'google' | 'apple';
+export const PROVIDERS: Provider[] = ['google', 'apple'];
+
+/** Marks the address Google or Apple send the browser back to, so it isn't taken for Dropbox's return. */
+export const PROVIDER_RETURN = 'longbox_auth';
+
+/** Whether this page was opened by Google or Apple coming back, and for what (without loading the account code). */
+export function providerReturnKind(): 'signin' | 'link' | null {
+  try {
+    const kind = new URL(window.location.href).searchParams.get(PROVIDER_RETURN);
+    return kind === 'signin' || kind === 'link' ? kind : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the outcome of linking Google or Apple waits for Settings to show it, across the trip there and back. */
+export const LINK_NOTICE_KEY = 'longbox.account.linkNotice';
+
 export interface ServerInfo {
   /** Passkeys are switched on for this Longbox's accounts (a setting in its Supabase project). */
   passkeys: boolean;
+  /** Google and Apple sign-in switched on in its Supabase project. */
+  providers: Provider[];
+}
+
+/** Which of Google and Apple the Supabase project has switched on (its public auth settings). */
+function providersOn(): Promise<Provider[]> {
+  return fetch(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_KEY } })
+    .then((res) => (res.ok ? (res.json() as Promise<{ external?: Record<string, unknown> }>) : {}))
+    .then((r: { external?: Record<string, unknown> }) => PROVIDERS.filter((p) => r.external?.[p] === true))
+    .catch(() => [] as Provider[]);
 }
 
 let serverInfoAsked: Promise<ServerInfo> | null = null;
@@ -41,18 +71,25 @@ let serverInfoAsked: Promise<ServerInfo> | null = null;
  * the account code); nothing is on offer while it can't be reached.
  */
 export function serverInfo(): Promise<ServerInfo> {
+  if (serverInfoAsked) return serverInfoAsked;
   // A plain GET, so the browser needn't ask permission first (no preflight).
-  serverInfoAsked ??= fetch(`${FUNCTION_URL}/health`)
+  const health = fetch(`${FUNCTION_URL}/health`)
     .then((res) => (res.ok ? (res.json() as Promise<{ passkeys?: unknown }>) : {}))
-    .then((r: { passkeys?: unknown }) => ({ passkeys: r.passkeys === true }))
-    .catch(() => {
-      serverInfoAsked = null; // offline: ask again next time
-      return { passkeys: false };
-    });
+    .then((r: { passkeys?: unknown }) => r.passkeys === true)
+    .catch(() => null);
+  serverInfoAsked = Promise.all([health, providersOn()]).then(([passkeys, providers]) => {
+    if (passkeys === null && !providers.length) serverInfoAsked = null; // offline: ask again next time
+    return { passkeys: passkeys === true, providers };
+  });
   return serverInfoAsked;
 }
 
 /** Whether this device can sign in with a passkey: the browser can, and this Longbox has them switched on. */
 export async function passkeysOffered(): Promise<boolean> {
   return passkeysSupported() && (await serverInfo()).passkeys;
+}
+
+/** Which of Google and Apple this Longbox offers for signing in. */
+export async function providersOffered(): Promise<Provider[]> {
+  return (await serverInfo()).providers;
 }

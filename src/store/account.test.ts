@@ -1,5 +1,6 @@
 /**
- * Longbox accounts in the store: a new device signs in with a passkey and reads
+ * Longbox accounts in the store: a new device signs in with a passkey (or
+ * Google or Apple) and reads
  * the account's Dropbox; connecting Dropbox while signed in hands the
  * connection to the account; signing a device out leaves the account's
  * connection for the others.
@@ -25,6 +26,8 @@ const acct = vi.hoisted(() => ({
   set: null as Tokens | null,
   calls: [] as string[],
   revoked: [] as string[],
+  returnKind: null as 'signin' | 'link' | null,
+  returnError: null as string | null,
 }));
 
 vi.mock('../lib/storage', async () => (await import('./testMocks')).storageMock());
@@ -52,6 +55,8 @@ vi.mock('../lib/account/config', () => ({
   SUPABASE_URL: 'https://example.supabase.co',
   SUPABASE_KEY: 'sb_publishable_x',
   FUNCTION_URL: 'https://example.supabase.co/functions/v1/longbox',
+  LINK_NOTICE_KEY: 'longbox.account.linkNotice',
+  providerReturnKind: () => acct.returnKind,
 }));
 vi.mock('../lib/account/client', () => {
   class AccountError extends Error {
@@ -86,6 +91,12 @@ vi.mock('../lib/account/client', () => {
       acct.calls.push('me');
       if (acct.serverSignedOut) throw new AccountError('signed_out', 'Sign in again.');
       return { user: { id: 'u1', email: 'jason@example.com' }, member: { name: 'Jason', role: 'owner', since: '' }, dropbox: linkedTo(), appKey: 'ownerkey1234' };
+    },
+    async completeProviderReturn() {
+      acct.calls.push(`return ${acct.returnKind}`);
+      if (acct.returnError) throw new AccountError('expired', acct.returnError);
+      acct.session = true;
+      return acct.returnKind;
     },
     async signInWithPasskey() {
       acct.calls.push('passkey');
@@ -124,7 +135,7 @@ const library = () => {
 
 beforeEach(() => {
   reset();
-  Object.assign(acct, { session: false, serverSignedOut: false, linked: true, appKey: null, oauth: null, local: null, set: null, calls: [], revoked: [] });
+  Object.assign(acct, { session: false, serverSignedOut: false, linked: true, appKey: null, oauth: null, local: null, set: null, calls: [], revoked: [], returnKind: null, returnError: null });
   tokens.signedIn = false;
   tokens.accountId = null;
 });
@@ -141,6 +152,39 @@ describe('Longbox accounts on a device', () => {
     expect(useStore.getState().member).toMatchObject({ name: 'Jason', role: 'owner', dropbox: { accountId: 'dbid:B' } });
     await vi.waitFor(() => expect(useStore.getState().files.map((f) => f.id)).toEqual(['id:s1']));
     await useStore.getState().saveNow();
+  });
+
+  it('a device coming back from Google or Apple finishes signing in and reads the account’s Dropbox', async () => {
+    library();
+    acct.returnKind = 'signin';
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(acct.calls.slice(0, 2)).toEqual(['return signin', 'me']);
+    await vi.waitFor(() => expect(useStore.getState().phase).toBe('ready'));
+    expect(acct.set).toMatchObject({ accessToken: 'from-account', viaAccount: true });
+    expect(useStore.getState().authError).toBeNull();
+    await vi.waitFor(() => expect(useStore.getState().files.map((f) => f.id)).toEqual(['id:s1']));
+    await useStore.getState().saveNow();
+  });
+
+  it('a Google or Apple sign-in that isn’t a member’s signs straight back out and says why', async () => {
+    acct.returnKind = 'signin';
+    acct.serverSignedOut = true;
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(acct.calls.slice(0, 3)).toEqual(['return signin', 'me', 'sign out']);
+    expect(acct.session).toBe(false);
+    expect(useStore.getState().phase).toBe('setup');
+    expect(useStore.getState().authError).toMatch(/isn’t part of a Longbox account yet/);
+  });
+
+  it('a failed return from Google or Apple shows its reason and signs nothing in', async () => {
+    acct.returnKind = 'signin';
+    acct.returnError = 'That sign-in started in another browser or took too long. Try again from here.';
+    const useStore = await freshPage();
+    await useStore.getState().boot();
+    expect(acct.session).toBe(false);
+    expect(useStore.getState().authError).toBe(acct.returnError);
   });
 
   it('a device signs in with a code made on another, and reads the account’s Dropbox', async () => {

@@ -1,16 +1,17 @@
 /**
  * Settings, Longbox account: who's signed in here, the Dropbox the account
- * keeps, sign-in codes for other devices, passkeys (where this Longbox has
- * them switched on), and for the owner the people who use this Longbox and
+ * keeps, sign-in codes for other devices, Google and Apple sign-in and
+ * passkeys (where this Longbox has them switched on), and for the owner the people who use this Longbox and
  * their invite links.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { AccountSignIn, usePasskeysOffered } from '../../components/AccountSignIn';
+import { AccountSignIn, usePasskeysOffered, useProvidersOffered } from '../../components/AccountSignIn';
 import { Icon } from '../../components/Icon';
 import { SignInCodeMaker } from '../../components/SignInCode';
 import { toast } from '../../components/Toast';
 import type { MadeInvite, Passkey, PendingInvite, Person } from '../../lib/account/client';
-import { hasAccountSession, serverInfo } from '../../lib/account/config';
+import { hasAccountSession, LINK_NOTICE_KEY, serverInfo, type Provider } from '../../lib/account/config';
+import type { UserIdentity } from '@supabase/auth-js';
 import { dropbox } from '../../lib/dropbox/api';
 import { useStore } from '../../store/store';
 import { CopyField } from '../Onboarding';
@@ -57,6 +58,90 @@ function PasskeysOff({ owner }: { owner: boolean }) {
           ? ` To sign in with Face ID or Touch ID as well, switch on Passkeys in this Longbox’s Supabase project (Authentication, then Passkeys, with ${window.location.host} as the site), then come back here to save one.`
           : ''}
       </p>
+    </div>
+  );
+}
+
+const PROVIDER_NAME: Record<string, string> = { google: 'Google', apple: 'Apple' };
+
+/** What linking Google or Apple came to, left by the trip there and back (see boot). */
+function takeLinkNotice(): { text: string; tone: 'info' | 'error' } | null {
+  try {
+    const raw = window.sessionStorage.getItem(LINK_NOTICE_KEY);
+    window.sessionStorage.removeItem(LINK_NOTICE_KEY);
+    return raw ? (JSON.parse(raw) as { text: string; tone: 'info' | 'error' }) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Google and Apple as ways into the account: which are linked, and linking (or unlinking) them. */
+function SignInMethods() {
+  const offered = useProvidersOffered();
+  const [list, setList] = useState<UserIdentity[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setList(await (await accountCode()).identities());
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+  useEffect(() => {
+    const notice = takeLinkNotice();
+    if (notice?.tone === 'error') setError(notice.text);
+    else if (notice) toast(notice.text);
+    void load();
+  }, [load]);
+  const linked = (list ?? []).filter((i) => i.provider === 'google' || i.provider === 'apple');
+  const unlinked = offered.filter((p) => !linked.some((i) => i.provider === p));
+  if (!offered.length && !linked.length) return null;
+  return (
+    <div className="account-block">
+      <h3 className="account-heading">Google and Apple</h3>
+      <p className="muted">Link Google or Apple to your account and any device can sign in with it, no code needed.</p>
+      <Problem text={error} />
+      {linked.length ? (
+        <ul className="sign-in-methods">
+          {linked.map((i) => (
+            <li key={i.identity_id}>
+              <span>
+                <strong>{PROVIDER_NAME[i.provider]}</strong>
+                {typeof i.identity_data?.email === 'string' ? <span className="muted"> {i.identity_data.email}</span> : null}
+              </span>
+              <button
+                type="button"
+                className="button button-small button-quiet"
+                disabled={busy || (list?.length ?? 0) < 2}
+                onClick={() => {
+                  if (!window.confirm(`Stop signing in with ${PROVIDER_NAME[i.provider]}? Devices already signed in stay signed in.`)) return;
+                  void attempt(
+                    async () => {
+                      await (await accountCode()).unlinkProvider(i);
+                      await load();
+                      toast(`${PROVIDER_NAME[i.provider]} unlinked`);
+                    },
+                    setError,
+                    setBusy,
+                  );
+                }}
+              >
+                Unlink
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {list && unlinked.length ? (
+        <div className="signin-providers">
+          {unlinked.map((p: Provider) => (
+            <button key={p} type="button" className="button" disabled={busy} onClick={() => void attempt(async () => (await accountCode()).linkProvider(p), setError, setBusy)}>
+              Link {PROVIDER_NAME[p]}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -389,6 +474,7 @@ export function AccountSection({ lockOn }: { lockOn: boolean }) {
             </div>
           </div>
           <AnotherDevice />
+          <SignInMethods />
           <Passkeys owner={member.role === 'owner'} />
           {member.role === 'owner' ? <People lockOn={lockOn} /> : null}
         </>
