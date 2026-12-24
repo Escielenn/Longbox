@@ -6,6 +6,7 @@
  * while it's still on its way waits for it rather than downloading it twice;
  * closing the reader stops it.
  */
+import { blobFromBytes } from '../lib/bigBlob';
 import { phoneLike } from '../lib/device';
 import { dropbox } from '../lib/dropbox/api';
 import { isOfflineCopy } from '../lib/offline';
@@ -53,7 +54,7 @@ export async function prefetchComic(file: FileEntry, budgetMB: number): Promise<
       })
       // Copied for keeping before a reader waiting for it hands the bytes to its worker.
       .then(
-        ({ bytes }) => ({ bytes, copy: new Blob([bytes as BlobPart]) }),
+        ({ bytes }) => ({ bytes, copy: blobFromBytes(bytes) }),
         () => null,
       );
     inflight.set(file.hash, job);

@@ -6,7 +6,7 @@
  * for older Safari.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import type { ByteSource } from './bytes';
+import { BlobSource, type ByteSource } from './bytes';
 import { ArchiveError } from './errors';
 
 type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -65,8 +65,9 @@ export async function openPdf(data: ArrayBuffer | Uint8Array): Promise<OpenPdf> 
 }
 
 /**
- * Open a PDF in Dropbox, reading only the ranges PDF.js asks for: enough for
- * its first page's cover without downloading the whole file.
+ * Open a PDF in Dropbox (or a very big one on this device), reading only the
+ * ranges PDF.js asks for: enough for its first page's cover without
+ * downloading the whole file.
  */
 export async function openPdfRanges(src: ByteSource): Promise<OpenPdf> {
   const pdf = await pdfjs();
@@ -126,8 +127,8 @@ export interface PdfReading {
   close(): void;
 }
 
-export async function readPdf(data: ArrayBuffer): Promise<PdfReading> {
-  const { doc, close } = await openPdf(data);
+export async function readPdf(data: ArrayBuffer | Blob): Promise<PdfReading> {
+  const { doc, close } = data instanceof Blob ? await openPdfRanges(new BlobSource(data)) : await openPdf(data);
   const pages = Array.from({ length: doc.numPages }, (_, i) => `page ${String(i + 1).padStart(4, '0')}`);
   if (!pages.length) {
     close();

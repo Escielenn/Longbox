@@ -5,6 +5,7 @@
  * again.
  */
 import SevenZipWasm from 'sevenzip-wasm';
+import { blobFromBytes, blobToBuffer } from '../bigBlob';
 import { ArchiveError } from './errors';
 
 type Emscripten = {
@@ -78,7 +79,7 @@ function failure(log: string[], err?: unknown): ArchiveError {
  * worker), so it isn't copied into 7-Zip's memory.
  */
 export async function extract7z(
-  data: ArrayBuffer,
+  data: ArrayBuffer | Blob,
   wanted: (name: string, names: string[]) => boolean = () => true,
 ): Promise<{ names: string[]; files: Array<{ name: string; bytes: Uint8Array }> }> {
   const log: string[] = [];
@@ -87,10 +88,10 @@ export async function extract7z(
   const fs = sz.FS as Emscripten['FS'] & { filesystems: { WORKERFS?: unknown } };
   if ('FileReaderSync' in globalThis && fs.filesystems.WORKERFS) {
     fs.mkdir('/in');
-    fs.mount(fs.filesystems.WORKERFS, { blobs: [{ name: 'archive.7z', data: new Blob([data]) }] }, '/in');
+    fs.mount(fs.filesystems.WORKERFS, { blobs: [{ name: 'archive.7z', data: data instanceof Blob ? data : blobFromBytes(new Uint8Array(data)) }] }, '/in');
     archive = '/in/archive.7z';
   } else {
-    fs.writeFile(archive, new Uint8Array(data));
+    fs.writeFile(archive, new Uint8Array(data instanceof Blob ? await blobToBuffer(data) : data));
   }
   let code: number;
   try {

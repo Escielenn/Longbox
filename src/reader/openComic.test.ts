@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ComicData } from '../lib/bigBlob';
 import { asksFirst, openComic, openFailure, PHONE_CONFIRM_BYTES, type LoadStep, type OpenDeps } from './openComic';
 
 const file = { id: 'id:saga1', hash: 'h-saga1', size: 1000 };
@@ -13,7 +14,7 @@ function deps(over: Partial<OpenDeps<string>> = {}) {
       return { bytes: new Uint8Array(1000) };
     }),
     keep: vi.fn(async (hash, copy, budget) => void kept.push({ hash, size: copy.size, budget })),
-    open: vi.fn(async (data: ArrayBuffer) => `opened ${data.byteLength} bytes`),
+    open: vi.fn(async (data: ComicData) => (data instanceof Blob ? `opened a Blob of ${data.size}` : `opened ${data.byteLength} bytes`)),
     ...over,
   };
   return { d, kept };
@@ -48,6 +49,26 @@ describe('opening a comic in the reader (H4)', () => {
     expect(kept).toEqual([{ hash: 'h-saga1', size: 1000, budget: 500 * 1024 * 1024 }]);
   });
 
+  it('opens a very big comic from a Blob, which a browser can hand to a worker at any size', async () => {
+    const { d, kept } = deps();
+    const opts = { signal: new AbortController().signal, live: () => true, onStep: () => undefined, bigBytes: 1000 };
+    expect(await openComic(file, d, { ...opts, budgetMB: 500 })).toBe('opened a Blob of 1000');
+    expect(kept).toHaveLength(1);
+    // The same when it's too big to keep.
+    expect(await openComic(file, d, { ...opts, budgetMB: 0 })).toBe('opened a Blob of 1000');
+    expect(kept).toHaveLength(1);
+  });
+
+  it('says what to do when the browser has no room for a very big comic', () => {
+    expect(openFailure(new DOMException('The requested file could not be read', 'NotReadableError'))).toMatch(/disk space/);
+  });
+
+  it('opens a comic too big for the space allowed without copying it', async () => {
+    const { d } = deps({ download: vi.fn(async () => ({ bytes: new Uint8Array(500 * 1024 * 1024 + 1) })) });
+    expect(await run(d).done).toBe(`opened ${500 * 1024 * 1024 + 1} bytes`);
+    expect(d.keep).not.toHaveBeenCalled();
+  });
+
   it('doesn’t keep a second copy of one fetched ahead', async () => {
     const { d } = deps({ download: vi.fn(async () => ({ bytes: new Uint8Array(1000), kept: true })) });
     expect(await run(d).done).toBe('opened 1000 bytes');
@@ -57,8 +78,8 @@ describe('opening a comic in the reader (H4)', () => {
   it('keeps a copy of the bytes before the worker takes them', async () => {
     const { d, kept } = deps({
       // The worker takes the buffer over: afterwards it reads as empty.
-      open: vi.fn(async (data: ArrayBuffer) => {
-        structuredClone(data, { transfer: [data] });
+      open: vi.fn(async (data: ComicData) => {
+        structuredClone(data, { transfer: [data as ArrayBuffer] });
         return 'opened';
       }),
     });

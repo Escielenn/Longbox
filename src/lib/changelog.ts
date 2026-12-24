@@ -26,6 +26,14 @@ export function changeGroups(entry: ChangelogEntry): ChangelogGroup[] {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '1.7.0-beta.12',
+    date: '2026-12-24',
+    changes: [
+      'Comics of 2 GB and more now open, instead of stopping with an error about a “Blob” or “ArrayBuffer”: CBZ, CBR, CB7, CBT and PDF alike.',
+      'A comic that big kept on this device, from recent reading or for offline, opens from there instead of downloading again. Keeping one from recent reading needs Keep recent comics, in Settings, set to 4 GB.',
+    ],
+  },
+  {
     version: '1.7.0-beta.10',
     date: '2026-11-29',
     changes: [
