@@ -3,6 +3,11 @@
 What changed in each version of Longbox, newest first. The app shows the same
 list under Settings, About, What's new (from `src/lib/changelog.ts`).
 
+## 1.7.0-beta.12 (2026-12-24)
+
+- Comics of 2 GB and more now open, instead of stopping with an error about a “Blob” or “ArrayBuffer”: CBZ, CBR, CB7, CBT and PDF alike.
+- A comic that big kept on this device, from recent reading or for offline, opens from there instead of downloading again. Keeping one from recent reading needs Keep recent comics, in Settings, set to 4 GB.
+
 ## 1.7.0-beta.10 (2026-11-29)
 
 - Longbox now says plainly, on the first screen and in Settings, About, that it’s a reader only: it comes with no comics, and you’re responsible for having the rights to every comic you read with it.

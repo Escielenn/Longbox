@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readerArchive } from '../lib/archive/client';
+import { headOf } from '../lib/bigBlob';
 import { parseComicInfo } from '../lib/comicInfo';
 import { coverNeedsFixing, META_VERSION, settleCover } from '../lib/covers';
 import { dropbox } from '../lib/dropbox/api';
@@ -89,7 +90,7 @@ export function useComicArchive(file: FileEntry | null) {
             },
             keep: cacheArchive,
             open: async (data) => {
-              if (detectFormat(new Uint8Array(data, 0, Math.min(DETECT_BYTES, data.byteLength))) !== 'pdf') return readerArchive.open(id, data);
+              if (detectFormat(await headOf(data, DETECT_BYTES)) !== 'pdf') return readerArchive.open(id, data);
               const { readPdf } = await import('../lib/archive/pdf');
               const reading = await readPdf(data);
               if (!live) {

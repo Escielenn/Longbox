@@ -1,3 +1,4 @@
+import type { ComicData } from '../lib/bigBlob';
 import type { RarWant } from '../lib/archive/peek';
 import type { ArchiveFormat } from '../lib/archive/detect';
 
@@ -23,7 +24,7 @@ export interface ThumbResult {
 }
 
 export type WorkerRequest =
-  | { type: 'open'; id: number; session: string; data: ArrayBuffer }
+  | { type: 'open'; id: number; session: string; data: ComicData }
   | { type: 'page'; id: number; session: string; index: number }
   | { type: 'close'; id: number; session: string }
   | { type: 'rarFirst'; id: number; data: ArrayBuffer; want: RarWant }

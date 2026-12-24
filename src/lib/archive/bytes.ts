@@ -15,6 +15,21 @@ export class BufferSource implements ByteSource {
   }
 }
 
+/** Reads parts of a Blob as they're asked for, so a very big comic never has to be in memory whole. */
+export class BlobSource implements ByteSource {
+  readonly size: number;
+  constructor(private readonly blob: Blob) {
+    this.size = blob.size;
+  }
+  async read(offset: number, length: number): Promise<Uint8Array> {
+    return new Uint8Array(await this.blob.slice(offset, offset + length).arrayBuffer());
+  }
+}
+
+export function sourceOf(data: ArrayBuffer | Blob): ByteSource {
+  return data instanceof Blob ? new BlobSource(data) : new BufferSource(new Uint8Array(data));
+}
+
 export type RangeFetcher = (start: number, endExclusive: number) => Promise<Uint8Array>;
 
 /**

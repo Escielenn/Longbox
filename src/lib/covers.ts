@@ -27,6 +27,7 @@ import { makeThumbnail, THUMB_WIDTH } from './covers/thumbnail';
 import { dropbox, DropboxError } from './dropbox/api';
 import { AuthError } from './dropbox/auth';
 import { bytes as formatBytes } from './format';
+import { blobToBuffer } from './bigBlob';
 import { getCachedArchive, getCoverBlob, kvGet, kvSet, listCoverHashes, putCoverBlob, removeCoverBlob } from './storage';
 import type { ComicMeta, FileEntry } from './types';
 
@@ -331,7 +332,8 @@ function pumpWhole() {
 
 async function coverFromWholeFile(job: Job): Promise<void> {
   const { file } = job;
-  let data = await getCachedArchive(file.hash);
+  const kept = await getCachedArchive(file.hash);
+  let data = kept instanceof Blob ? await blobToBuffer(kept) : kept;
   if (!data) {
     if (!job.manual) autoWholeBytes += file.size;
     const { bytes } = await dropbox.download(file.id, { expectedSize: file.size });

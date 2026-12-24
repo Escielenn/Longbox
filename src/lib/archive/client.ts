@@ -1,6 +1,7 @@
 /** Main-thread handle on an archive worker. */
 import type { RarWant } from './peek';
 import type { OpenResult, PageResult, ThumbResult, WorkerEvent, WorkerRequest, WorkerResponse } from '../../workers/protocol';
+import type { ComicData } from '../bigBlob';
 import type { WholeCover } from './whole';
 
 export class ArchiveWorkerError extends Error {
@@ -62,9 +63,9 @@ export class ArchiveClient {
     };
   }
 
-  /** Hands the archive bytes to the worker (the buffer is transferred, not copied). */
-  open(session: string, data: ArrayBuffer): Promise<OpenResult> {
-    return this.call<OpenResult>({ type: 'open', session, data }, [data]);
+  /** Hands the archive to the worker (a buffer is transferred, not copied; a Blob goes by reference). */
+  open(session: string, data: ComicData): Promise<OpenResult> {
+    return this.call<OpenResult>({ type: 'open', session, data }, data instanceof Blob ? [] : [data]);
   }
 
   page(session: string, index: number): Promise<PageResult> {

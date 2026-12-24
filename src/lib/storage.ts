@@ -4,6 +4,7 @@
  * Nothing here leaves the device; Dropbox is the shared copy.
  */
 import { createStore, del, delMany, entries, get, keys, set, setMany, clear, type UseStore } from 'idb-keyval';
+import { comicDataFromBlob, type ComicData } from './bigBlob';
 
 let kvStore: UseStore | null = null;
 let coverDb: UseStore | null = null;
@@ -148,7 +149,7 @@ interface ArchiveIndexEntry {
 
 const ARCHIVE_INDEX = 'archiveIndex';
 
-export async function getCachedArchive(hash: string): Promise<ArrayBuffer | null> {
+export async function getCachedArchive(hash: string): Promise<ComicData | null> {
   try {
     const blob = await get<Blob>(hash, archives());
     if (!blob) return null;
@@ -158,7 +159,7 @@ export async function getCachedArchive(hash: string): Promise<ArrayBuffer | null
       hit.usedAt = Date.now();
       await kvSet(ARCHIVE_INDEX, index);
     }
-    return await blob.arrayBuffer();
+    return await comicDataFromBlob(blob);
   } catch {
     return null;
   }

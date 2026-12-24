@@ -9,6 +9,7 @@
  * each other's records.
  */
 import { clear, createStore, del, get, set, type UseStore } from 'idb-keyval';
+import { blobFromBytes, comicDataFromBlob, type ComicData } from './bigBlob';
 import { dropbox } from './dropbox/api';
 import { kvGet, kvSet } from './storage';
 import type { FileEntry } from './types';
@@ -127,11 +128,11 @@ export async function isOfflineCopy(hash: string): Promise<boolean> {
 }
 
 /** This device's offline copy of a comic, if it has one. */
-export async function getOfflineArchive(hash: string): Promise<ArrayBuffer | null> {
+export async function getOfflineArchive(hash: string): Promise<ComicData | null> {
   try {
     if (!(await isOfflineCopy(hash))) return null;
     const blob = await get<Blob>(hash, store());
-    return blob ? await blob.arrayBuffer() : null;
+    return blob ? await comicDataFromBlob(blob) : null;
   } catch {
     return null;
   }
@@ -248,7 +249,7 @@ async function run(): Promise<void> {
         const kept = await changeIndex(async (ix) => {
           const groups = [...job.groups].filter((g) => ix.groups[g]);
           if (!groups.length) return false;
-          await set(job.file.hash, new Blob([bytes as BlobPart]), store());
+          await set(job.file.hash, blobFromBytes(bytes), store());
           const existing = ix.entries.find((e) => e.hash === job.file.hash);
           if (existing) existing.groups = [...new Set([...existing.groups, ...groups])];
           else ix.entries.push({ hash: job.file.hash, fileId: job.file.id, size: job.file.size, addedAt: Date.now(), groups });
